@@ -30,6 +30,9 @@ ENGINE_DIRS = ('third_party/3ds-link', 'tools', 'phase0/tools', 'phase0/title_co
                'third_party/cafeglsl_fallback/windows-x86_64', 'third_party/nlohmann', 'third_party/system_archives', 'toolchain/network_ppc', 'third_party/stb', 'third_party/cafeglsl_ppc/cafeglsl-1.0.0-rc1-wiiu-ppc', 'toolchain/aac_ppc')
 ENGINE_FILES = ('builder/multiplayer-defaults.json', 'third_party/cafeglsl/glslcompiler.exe', 'third_party/cafeglsl/libwinpthread-1.dll', 'third_party/cafeglsl/zlib1.dll',
                 'third_party/3dsrecomp/LICENSE')
+# Qt 6.12: Qt 6.11.3 left some Windows PCs' windows white and "Not Responding" (a tester's RX 580, 2026-11-30); 6.12 opens there, and
+# its colour-profile calls that abort under Steam Proton are answered by gui.quiet_wine_color_profiles. requirements-windows.txt says the same.
+WINDOWS_QT = '6.12.0'
 WORK = os.path.join(HERE, 'build_app')  # PyInstaller's own work folder, gone afterwards
 NAME = '3Dii U Builder'
 # what the build's scripts import that the window's code doesn't (they're run from the repository by path, so PyInstaller can't see them)
@@ -216,6 +219,20 @@ def unconfirmed(compat, games, catalog_games=None):
     return sorted(g['slug'] for k, g in compat.items() if not k.startswith('_') and g['status'] == 'Complete' and not listed(g['slug']))
 
 
+def made_sounds():
+    """the window's sounds, made here once (seconds of Python a user's first start must not spend), in the work folder"""
+    import sounds
+    folder = tempfile.mkdtemp(prefix='3diiu-sounds-')  # beside nothing PyInstaller cleans; the system's temp folder clears it
+    real = sounds.BUNDLED
+    sounds.BUNDLED = folder  # what's made here, not what a source run kept
+    try:
+        made = sounds.load(folder, make_ambient=True)
+    finally:
+        sounds.BUNDLED = real
+    assert all(made[n] is not None for n in sounds.NAMES), 'a sound could not be made'
+    return folder
+
+
 def release_tag(argv, version):
     """the tag after --release, or '' without one; an exit if it isn't one of this version's"""
     if '--release' not in argv:
@@ -243,8 +260,8 @@ def archive_app(name):
 
 def main():
     import PySide6
-    if sys.platform == 'win32' and PySide6.__version__ != '6.11.3':
-        sys.exit('Windows packages require the Proton-tested Qt 6.11.3 runtime. '
+    if sys.platform == 'win32' and PySide6.__version__ != WINDOWS_QT:
+        sys.exit(f'Windows packages require the Qt {WINDOWS_QT} runtime they were tested with. '
                  'Run: python -m pip install -r builder/requirements-windows.txt')
     import PyInstaller.__main__
     import gui
@@ -269,6 +286,7 @@ def main():
             '--add-data', f'{os.path.join(HERE, "HOMEBREW_GUIDE.txt")}{os.pathsep}.',
             '--add-data', f'{os.path.join(HERE, "faq.nl.json")}{os.pathsep}.',
             '--add-data', f'{os.path.join(HERE, "lang")}{os.pathsep}lang',  # the window's translations (gui.ui_strings)
+            '--add-data', f'{made_sounds()}{os.pathsep}sounds',  # its clicks and ambient loop, ready-made (sounds.py)
             '--add-data', f'{os.path.join(HERE, "icon.png")}{os.pathsep}.',
             '--add-data', f'{os.path.join(HERE, "bin", "makerom.exe")}{os.pathsep}bin',
             '--collect-submodules', 'pyctr', '--hidden-import', 'gui', '--hidden-import', 'covers', '--hidden-import', 'cia_to_decrypted_3ds', '--hidden-import', 'wup_update']
@@ -298,6 +316,9 @@ def main():
         f.write(readme)
     shutil.copyfile(os.path.join(HERE, 'app_notices.txt'), os.path.join(app, 'Third-party notices.txt'))
     shutil.copyfile(os.path.join(HERE, 'HOMEBREW_GUIDE.txt'), os.path.join(app, 'Homebrew import guide.txt'))
+    # the same app under a name of its own, which starts drawn without the graphics card's driver (app.py, SAFE_MODE): for a PC whose
+    # window stays white. The exe carries its code; the copy shares _internal and engine with it.
+    shutil.copy2(os.path.join(app, NAME + '.exe'), os.path.join(app, f'{NAME} (safe mode).exe'))
     import aroma_support
     module = os.environ.get('THREEDII_AROMA_MODULE')
     source = os.environ.get('THREEDII_AROMA_SOURCE')

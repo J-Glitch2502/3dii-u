@@ -420,6 +420,266 @@ def theme():
             'modern': {'light': modern_light, 'dark': modern_dark}}
 
 
+ART_BEZEL = 'Game art'  # the bezel line's word for one made from the game's art
+
+
+def art_bezel(source, out, icon=None, case_scan=False):
+    """A GamePad bezel made from a game's art, written to out as a PNG of 854x480: the picture filling it, softly blurred and dimmed, so the
+    screens in its middle stand out and the black beside them becomes the game's colours. source: a picture's path; icon: the game's own
+    icon's rows, for a game with no picture. Whether it could be made."""
+    from PySide6.QtGui import QLinearGradient, QPainter
+    w, h = 854, 480
+    src = QImage(source) if source else QImage()
+    if src.isNull() and icon:
+        src = QImage(len(icon[0]), len(icon), QImage.Format_RGB32)
+        for y, row in enumerate(icon):
+            for x, (r, g, b) in enumerate(row):
+                src.setPixel(x, y, QColor(r, g, b).rgb())
+    if src.isNull():
+        return False
+    if case_scan:  # a GameTDB scan of the case's front: its white NINTENDO 3DS band on the right and the rating along the bottom left out
+        src = src.copy(0, 0, int(src.width() * 0.885), int(src.height() * 0.9))
+    cover = src.scaled(w, h, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+    cover = cover.copy((cover.width() - w) // 2, (cover.height() - h) // 2, w, h)
+    # a light blur: down to a third and up smooth, twice. The GamePad shows only the strips beside its screens, so the art stays known there
+    soft = cover
+    for size in (w // 3, w // 4):
+        soft = soft.scaled(size, max(1, size * h // w), Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+        soft = soft.scaled(w, h, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+    canvas = QImage(w, h, QImage.Format_RGB32)
+    canvas.fill(QColor(0, 0, 0))
+    painter = QPainter(canvas)
+    painter.setRenderHint(QPainter.SmoothPixmapTransform)
+    painter.drawImage(0, 0, soft)
+    painter.fillRect(0, 0, w, h, QColor(0, 0, 0, 70))  # dimmed: the game's screens stay what the eye goes to
+    for x0, x1 in ((0, 140), (w, w - 140)):  # and darker towards the edges, as a frame
+        g = QLinearGradient(x0, 0, x1, 0)
+        g.setColorAt(0, QColor(0, 0, 0, 120))
+        g.setColorAt(1, QColor(0, 0, 0, 0))
+        painter.fillRect(min(x0, x1), 0, 140, h, g)
+    painter.end()
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    return canvas.save(out, 'PNG')
+
+
+# ---- the window's log and how it's drawn. Some PCs showed only a white window (an RX 580, 2026-11-30): Qt draws through Direct3D 11 on a
+# render thread of its own, which some AMD drivers and overlays don't take. So the window draws on its own thread ("basic"), and a window that
+# draws nothing starts again in the next mode, kept in the settings: Direct3D, then OpenGL, then Qt's software painter (light, no effects).
+GRAPHICS = ('auto', 'opengl', 'software')
+GRAPHICS_ENV = ('QSG_RENDER_LOOP', 'QSG_RHI_BACKEND', 'QT_QUICK_BACKEND', 'QSG_INFO')
+set_by_us = set()  # the variables graphics() set, left out when the app starts itself again
+
+
+def log_path():
+    return os.path.join(os.path.dirname(settings_file()), 'window.log')
+
+
+def log(line):
+    """a line in window.log: the PC, how the window is drawn, Qt's warnings and errors, and a crash's traceback. Opened for each line and
+    closed again, so the file is never held: another program can read it, and its folder be removed. Never fails."""
+    try:
+        path = log_path()
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        if os.path.isfile(path) and os.path.getsize(path) > 1 << 20:  # the last start's and this one's, not every start's
+            os.replace(path, path[:-4] + '.old.log')
+        with open(path, 'a', encoding='utf-8') as f:
+            f.write(time.strftime('%Y-%m-%d %H:%M:%S ') + private(str(line)).rstrip() + '\n')
+    except Exception:
+        pass
+
+
+def main_graphics_card():
+    """(name, PCI vendor number) of the card that drives the main screen, read from Windows before Qt starts; ('', '') where it can't be
+    told. Qt draws through that card unless told otherwise."""
+    if not WIN:
+        return '', ''
+    import ctypes
+    from ctypes import wintypes
+
+    class DISPLAY_DEVICEW(ctypes.Structure):
+        _fields_ = [('cb', wintypes.DWORD), ('DeviceName', wintypes.WCHAR * 32), ('DeviceString', wintypes.WCHAR * 128),
+                    ('StateFlags', wintypes.DWORD), ('DeviceID', wintypes.WCHAR * 128), ('DeviceKey', wintypes.WCHAR * 128)]
+    try:
+        user32 = ctypes.WinDLL('user32')
+        for i in range(64):
+            d = DISPLAY_DEVICEW()
+            d.cb = ctypes.sizeof(d)
+            if not user32.EnumDisplayDevicesW(None, i, ctypes.byref(d), 0):
+                break
+            if d.StateFlags & 0x4:  # DISPLAY_DEVICE_PRIMARY_DEVICE
+                vendor = d.DeviceID.upper().split('VEN_', 1)[1][:4] if 'VEN_' in d.DeviceID.upper() else ''
+                return d.DeviceString, vendor
+    except (OSError, AttributeError, ValueError):
+        pass
+    return '', ''
+
+
+def graphics(st):
+    """sets how Qt draws the window, before it starts, from the settings' mode; a variable the player set by hand is left as it is. The mode."""
+    mode = st.get('graphics', 'auto')
+    mode = mode if mode in GRAPHICS else 'auto'
+    wanted = {'QSG_RENDER_LOOP': 'basic', 'QSG_INFO': '1'}  # one thread, and Qt says which card and which API it took (into the log)
+    if mode == 'opengl':
+        wanted['QSG_RHI_BACKEND'] = 'opengl'
+    elif mode == 'software':
+        wanted['QT_QUICK_BACKEND'] = 'software'
+    for k, v in wanted.items():
+        if k not in os.environ:
+            os.environ[k] = v
+            set_by_us.add(k)
+    return mode
+
+
+# Qt's Windows plugin (qwindows.dll, Qt 6.12) asks mscms.dll for each screen's colour profile. Wine and Proton have those four functions as
+# stubs that end the process when called, so the Builder never opened under Steam Proton with Qt 6.12. Under Wine only, they are made to
+# answer "no profile" before Qt starts: Qt then takes sRGB, as a real Windows without a profile gives it. On Windows nothing is touched.
+WINE_COLOR_FUNCTIONS = ('GetColorProfileFromHandle', 'CloseColorProfile', 'WcsCreateIccProfile', 'OpenColorProfileW')
+
+
+def under_wine():
+    if not WIN:
+        return False
+    import ctypes
+    try:
+        return hasattr(ctypes.WinDLL('ntdll'), 'wine_get_version')
+    except (OSError, AttributeError):
+        return False
+
+
+def quiet_wine_color_profiles():
+    """Under Wine: each of mscms.dll's WINE_COLOR_FUNCTIONS answers 0 (no profile, failure) instead of aborting. The names patched."""
+    if not under_wine():
+        return []
+    import ctypes
+    from ctypes import wintypes
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    kernel.GetProcAddress.restype = ctypes.c_void_p
+    kernel.GetProcAddress.argtypes = [wintypes.HMODULE, ctypes.c_char_p]
+    kernel.VirtualProtect.argtypes = [ctypes.c_void_p, ctypes.c_size_t, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
+    kernel.FlushInstructionCache.argtypes = [wintypes.HANDLE, ctypes.c_void_p, ctypes.c_size_t]
+    kernel.GetCurrentProcess.restype = wintypes.HANDLE
+    try:
+        mscms = ctypes.WinDLL('mscms')  # the same module Qt's plugin links when it loads
+    except OSError:
+        return []
+    answer = b'\x31\xc0\xc3' if ctypes.sizeof(ctypes.c_void_p) == 8 else b'\x31\xc0\xc2\x08\x00'  # xor eax,eax; ret
+    patched = []
+    for name in WINE_COLOR_FUNCTIONS:
+        address = kernel.GetProcAddress(mscms._handle, name.encode())
+        if not address:
+            continue
+        old = wintypes.DWORD()
+        if kernel.VirtualProtect(address, len(answer), 0x40, ctypes.byref(old)):  # PAGE_EXECUTE_READWRITE
+            ctypes.memmove(address, answer, len(answer))
+            kernel.VirtualProtect(address, len(answer), old.value, ctypes.byref(old))
+            kernel.FlushInstructionCache(kernel.GetCurrentProcess(), address, len(answer))
+            patched.append(name)
+    return patched
+
+
+def drawn_mode(st):
+    """how this window is drawn: the settings' mode, or software where Qt was told so from outside (the safe-mode exe, app.py, or a
+    variable set by hand), which can't draw the effects"""
+    if os.environ.get('QT_QUICK_BACKEND') == 'software':
+        return 'software'
+    return st.get('graphics') if st.get('graphics') in GRAPHICS else 'auto'
+
+
+def starting_mode(st):
+    """The settings for this start: a mode whose last start never drew its window (closed by hand, or it crashed) gives way to the next one,
+    and this start is marked as not drawn yet (App.windowShown clears it). Saved; returned. Every card starts in automatic; a PC whose window
+    stays white has "3Dii U Builder (safe mode).exe" (app.py)."""
+    mode = st.get('graphics') if st.get('graphics') in GRAPHICS else 'auto'
+    st['graphics'] = mode
+    if st.get('graphics_pending') == mode and mode != GRAPHICS[-1]:
+        later = GRAPHICS[GRAPHICS.index(mode) + 1]
+        log(f'the last start in {mode} drew nothing: now {later}')
+        mode = st['graphics'] = later
+    st['graphics_pending'] = mode
+    save_settings(st)
+    return st
+
+
+watchdog = None  # the open log file faulthandler writes into while the first frame is awaited
+
+
+def watch_start(seconds=15):
+    """If the window hasn't drawn its first frame after seconds, every thread's Python stack goes into window.log, from a thread of
+    faulthandler's own: it shows where a start hangs, even one stuck in a graphics driver. App.windowShown calls it off."""
+    global watchdog
+    import faulthandler
+    try:
+        watchdog = open(log_path(), 'a', encoding='utf-8')
+        watchdog.write(time.strftime('%Y-%m-%d %H:%M:%S ') + f'watching the start: a stack follows if no frame comes in {seconds} s\n')
+        watchdog.flush()
+        faulthandler.dump_traceback_later(seconds, repeat=False, file=watchdog)
+    except (OSError, ValueError, RuntimeError):
+        watchdog = None
+
+
+def watch_end():
+    global watchdog
+    import faulthandler
+    try:
+        faulthandler.cancel_dump_traceback_later()
+    except Exception:
+        pass
+    if watchdog:
+        try:
+            watchdog.close()
+        except OSError:
+            pass
+        watchdog = None
+
+
+def start_logging(qt, mode):
+    """window.log from here on: what PC and which Qt, the mode, then every message of Qt's and an uncaught exception's traceback"""
+    import platform
+    from PySide6 import __version__ as pyside
+    from PySide6.QtCore import qInstallMessageHandler, QtMsgType
+    log(f'---- {APP} {VERSION} ({updater.own_tag() or "test build"}) on {platform.platform()}, Python {platform.python_version()}, '
+        f'PySide6 {pyside}')
+    log(f'graphics: {drawn_mode({"graphics": mode})}; ' + ', '.join(f'{k}={os.environ[k]}' for k in GRAPHICS_ENV if k in os.environ))
+    for screen in qt.screens():
+        log(f'screen {screen.name()}: {screen.size().width()}x{screen.size().height()} at {screen.devicePixelRatio():g}x')
+    kinds = {QtMsgType.QtDebugMsg: 'debug', QtMsgType.QtInfoMsg: 'info', QtMsgType.QtWarningMsg: 'warning', QtMsgType.QtCriticalMsg: 'error',
+             QtMsgType.QtFatalMsg: 'fatal'}
+    previous = None
+
+    def handler(kind, context, message):
+        if kind != QtMsgType.QtDebugMsg or 'scenegraph' in (context.category or '') or message.startswith(('Using ', 'Graphics API', 'Adapter')):
+            log(f'qt {kinds.get(kind, kind)}: {message}')
+        if previous:
+            previous(kind, context, message)
+    previous = qInstallMessageHandler(handler)
+    hook = sys.excepthook
+
+    def crashed(kind, value, tb):
+        import traceback
+        log('crash:\n' + ''.join(traceback.format_exception(kind, value, tb)))
+        hook(kind, value, tb)
+    sys.excepthook = crashed
+
+
+def restart_env():
+    """the environment for starting this app again: without the bootloader's state, nor the drawing variables it set itself"""
+    env = updater.fresh_env()
+    for k in set_by_us:
+        env.pop(k, None)
+    return env
+
+
+def start_again():
+    """this app, started anew with the same arguments (it reads the settings again); whether it started"""
+    argv = [sys.executable] + (sys.argv[1:] if FROZEN else sys.argv)
+    try:
+        subprocess.Popen(argv, env=restart_env(), creationflags=0x00000008 if WIN else 0)  # DETACHED_PROCESS: it outlives this one
+        return True
+    except OSError as e:
+        log(f'starting again failed: {e}')
+        return False
+
+
 def build_compat_list(compat):
     """Unified cross-platform compatibility records for Wii U and Cemu."""
     wiiu = {program_id: g for program_id, g in compat.items() if not program_id.startswith('_')}
@@ -529,6 +789,8 @@ class App(QObject):
     wiiuAddress, wiiuState = _p(str, 'wiiuAddress'), _p(str, 'wiiuState')
     soundFx, soundMusic, fxVolume, musicVolume = _p(bool, 'soundFx'), _p(bool, 'soundMusic'), _p(int, 'fxVolume'), _p(int, 'musicVolume')
     libraryList = _p(bool, 'libraryList')
+    autoBezel, bezelUrl = _p(bool, 'autoBezel'), _p(str, 'bezelUrl')
+    graphicsMode, liteGraphics, graphicsPending = _p(str, 'graphicsMode'), _p(bool, 'liteGraphics'), _p(str, 'graphicsPending')
     for _name, _signal in _signals.items():
         locals()[_name + 'Changed'] = _signal  # a class body's namespace: each signal a member, as Qt needs
     del _p, _name, _signal
@@ -581,7 +843,10 @@ class App(QObject):
                        saveEditing=False, saveFiles=[], saveFile='', saveHex='', savePage=0, savePages=0, saveBackups=[], saveValue='',
                        saveFound='', saveFoundAt=-1, saveSize=0, coverChoices=[], coverState='', wiiuAddress=self.st.get('wiiu_address', ''), wiiuState='',
                        soundFx=self.st.get('sound_fx', True) is not False, soundMusic=self.st.get('sound_music', True) is not False,
-                       fxVolume=int(self.st.get('fx_volume', 70)), musicVolume=int(self.st.get('music_volume', 35)), libraryList=self.st.get('library_list', True) is not False)
+                       fxVolume=int(self.st.get('fx_volume', 70)), musicVolume=int(self.st.get('music_volume', 35)), libraryList=self.st.get('library_list', True) is not False,
+                       autoBezel=self.st.get('auto_bezel', False) is True, bezelUrl='',
+                       graphicsMode=drawn_mode(self.st),
+                       liteGraphics=self.st.get('lite', False) is True or drawn_mode(self.st) == 'software', graphicsPending='')
         self.player = sounds.Player(os.path.join(os.path.dirname(settings_file()), 'sounds'))
         self.apply_sound()
         self.release, self.update_job, self.check_job, self.update_stop, self.shown, self.ask_again = None, None, None, threading.Event(), False, False
@@ -758,6 +1023,44 @@ class App(QObject):
         with p.lock:
             p.fx_on, p.fx_volume = self._s['soundFx'], self._s['fxVolume'] / 100
             p.music_on, p.music_volume = self._s['soundMusic'], (self._s['musicVolume'] / 100) ** 1.5
+
+    @Slot(str)
+    def setGraphics(self, mode):
+        """how the window is drawn from the next start on: auto (Direct3D), opengl, or software (no effects)"""
+        if mode not in GRAPHICS:
+            return
+        self.st['graphics'] = mode
+        self.st.pop('graphics_pending', None)
+        save_settings(self.st)
+        log(f'graphics set to {mode} for the next start')
+        self.set(graphicsPending=mode if mode != self._s['graphicsMode'] else '')
+
+    @Slot(bool)
+    def setLite(self, on):
+        """light effects: no blur, no shadows, no drifting colour; for a slow or troublesome card"""
+        self.st['lite'] = bool(on)
+        save_settings(self.st)
+        self.set(liteGraphics=bool(on) or drawn_mode(self.st) == 'software')
+
+    @Slot()
+    def restartApp(self):
+        if self.busy():
+            self.tell('A build is running', 'Restart once the build has finished, or cancel it first.', 'warn')
+            return
+        if start_again():
+            self.stop_for_close()
+            QApplication.quit()
+
+    @Slot()
+    def openLog(self):
+        """the folder with window.log, the log selected, to send along with a report"""
+        path = log_path()
+        log('the log was opened from the window')
+        if WIN:
+            subprocess.Popen(['explorer', '/select,', path])
+        else:
+            from PySide6.QtGui import QDesktopServices
+            QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.dirname(path)))
 
     @Slot(bool)
     def setLibraryList(self, on):
@@ -1025,7 +1328,7 @@ class App(QObject):
         from urllib.parse import urlencode
         body = (f'**Game:** {h.get("name", "")} (`{h.get("title", "").upper()}`)\n**Builder:** {h.get("version", VERSION)} on '
                 f'{"Windows" if WIN else sys.platform}\n**When:** {h.get("when", "")}\n\n**What the build said:**\n```\n{private(h.get("detail", ""))}\n```\n\n'
-                '**What happened:**\n\n(Attach the build log from the Builds page if you can.)\n')
+                '**What happened:**\n\n(Attach the build log from the Builds page, and window.log from Settings > Graphics > Open the log, if you can.)\n')
         from PySide6.QtGui import QDesktopServices
         QDesktopServices.openUrl(QUrl('https://github.com/J-Glitch2502/3dii-u/issues/new?' + urlencode(dict(title=f'Build failed: {h.get("name", "")}', body=body))))
 
@@ -1265,7 +1568,44 @@ class App(QObject):
         self.bezel = path
         if self.game and remember:
             self.keep_for_game('pad_bezel', path)
-        self.set(bezelText=CUSTOM if path else NO_BEZEL, hasBezel=bool(path))
+        made = bool(path) and os.path.basename(path).startswith('bezel_')
+        self.set(bezelText=ART_BEZEL if made else CUSTOM if path else ART_BEZEL if self._s.get('autoBezel') else NO_BEZEL, hasBezel=bool(path),
+                 bezelUrl=QUrl.fromLocalFile(path).toString() if path else '')
+
+    def bezel_source(self):
+        """the picture a bezel of the game's art is made from: its start-up art, else its GameTDB cover, else none (its icon then)"""
+        if self.art and os.path.isfile(self.art):
+            return self.art
+        code = covers.game_code(getattr(self.game, 'product', '') or '')
+        cover = os.path.join(covers_folder(), code + '.jpg') if code else ''
+        return cover if cover and os.path.isfile(cover) else None
+
+    def make_art_bezel(self):
+        """the open game's bezel of its art, in the covers folder; its path, or None"""
+        out = os.path.join(covers_folder(), f'bezel_{self.game.title_id:016x}.png')
+        source = self.bezel_source()
+        scan = bool(source) and covers.is_case_scan(source, covers_folder())
+        return out if art_bezel(source, out, getattr(self.game, 'icon', None), scan) else None
+
+    @Slot()
+    def artBezel(self):
+        """a GamePad bezel made from the game's art, kept for it"""
+        if not self.game:
+            return
+        path = self.make_art_bezel()
+        if not path:
+            self.tell("The game's art can't be used", 'There is no picture of it yet. Choose start-up art first, or a picture for the bezel.', 'warn')
+            return
+        self.set_bezel(path)
+
+    @Slot(bool)
+    def setAutoBezel(self, on):
+        """every game without a bezel of its own gets one made from its art when it's built"""
+        self.st['auto_bezel'] = bool(on)
+        save_settings(self.st)
+        self.set(autoBezel=bool(on))
+        if not self.bezel:
+            self.set(bezelText=ART_BEZEL if on else NO_BEZEL)
 
     def keep_for_game(self, key, path):
         """a path chosen for the open game (settings[key][title id]), or forgotten with None"""
@@ -2036,6 +2376,10 @@ class App(QObject):
         if self.shown:
             return
         self.shown = True
+        if self.st.pop('graphics_pending', None) is not None:  # the mode it was started in draws: kept
+            save_settings(self.st)
+        log('the window drew its first frame')
+        watch_end()
         try:  # create()'s connection to every frame: the first was the one wanted
             QObject.disconnect(self.frames)
         except Exception:  # started() must run whatever happens to the connection
@@ -2255,8 +2599,9 @@ class App(QObject):
             argv += ['--art', self.art, '--tdb', covers_folder()]
         if self.icon_art:
             argv += ['--icon-art', self.icon_art]
-        if self.bezel:
-            argv += ['--pad-bezel', self.bezel]
+        bezel = self.bezel or (self.make_art_bezel() if self._s['autoBezel'] and getattr(self.game, 'title_id', None) is not None else None)
+        if bezel:
+            argv += ['--pad-bezel', bezel]
         if self.pad_art:
             argv += ['--pad-art', self.pad_art]
         if self.game_sound:
@@ -2508,8 +2853,17 @@ def place(win):
 
 def create(argv=None):
     """the application, its window and the App behind it, not yet running"""
+    log(f'---- starting {APP} {VERSION} ({updater.own_tag() or "test build"})')  # before Qt: a start that hangs in it still shows here
+    card = main_graphics_card()
+    log(f'main graphics card: {card[0] or "unknown"} (vendor {card[1] or "?"})')
+    watch_start()
+    mode = graphics(starting_mode(load_settings()))
+    quieted = quiet_wine_color_profiles()  # before QApplication: its screens are read as it starts
     QApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
     qt = QApplication(argv or sys.argv)
+    start_logging(qt, mode)
+    if quieted:
+        log('under Wine: colour profiles answered as none (' + ', '.join(quieted) + ')')
     qt.setApplicationName(APP)
     qt.setWindowIcon(QIcon(QPixmap.fromImage(draw_icon(256))))
     if WIN:
@@ -2526,8 +2880,13 @@ def create(argv=None):
         state.st['layout'] = 'modern'
         save_settings(state.st)
         engine.load(window_qml('modern'))
+    if not engine.rootObjects():
+        log('the window could not be loaded')
     for win in engine.rootObjects():  # its first frame on screen is when it has really been shown (App.windowShown)
         quick = shiboken6.wrapInstance(shiboken6.getCppPointer(win)[0], QQuickWindow)
+        quick.sceneGraphInitialized.connect(lambda q=quick: log(f'drawn with {q.rendererInterface().graphicsApi().name}'),
+                                            Qt.ConnectionType.DirectConnection)
+        quick.sceneGraphError.connect(lambda error, message: log(f'scene graph error {error}: {message}'))
         # it comes at every frame, from the render thread: windowShown ends the connection at the first
         state.frames = quick.frameSwapped.connect(state.windowShown, Qt.ConnectionType.QueuedConnection)
     return qt, engine, state
@@ -2555,7 +2914,25 @@ def run():
     # The first frame is the sign the window came up. A window started minimised draws none, so a timer says it for one that isn't showing.
     # One that is showing and has still drawn nothing is broken, and is left unconfirmed: updater sets that version aside.
     qt.aboutToQuit.connect(state.stop_for_close)  # not a swap: the new window is shown before the old one closes
-    QTimer.singleShot(10000, lambda: None if not engine.rootObjects() or engine.rootObjects()[-1].isExposed() else state.windowShown())
+    def check():
+        if state.shown or not engine.rootObjects():
+            return
+        if not engine.rootObjects()[-1].isExposed():  # minimised: no frame was owed
+            state.windowShown()
+            return
+        mode = state.st.get('graphics', 'auto')
+        if mode in GRAPHICS and mode != GRAPHICS[-1]:
+            later = GRAPHICS[GRAPHICS.index(mode) + 1]
+            log(f'the window drew nothing in 10 s with {mode}: starting again with {later}')
+            state.st['graphics'] = later
+            state.st.pop('graphics_pending', None)
+            save_settings(state.st)
+            if start_again():
+                state.stop_for_close()
+                qt.quit()
+        else:
+            log('the window drew nothing in 10 s, in every mode')
+    QTimer.singleShot(10000, check)
     code = qt.exec()
     del engine  # before the App it shows, or its bindings read a gone app on the way out
     return code

@@ -121,6 +121,68 @@ try:
     state.resetGameOptions()
     assert '0004000000033500' not in state.st['extras'] and not state.hasMod
     state.game = None
+    # how the window is drawn: a mode whose last start drew nothing gives way to the next, once; the first frame keeps it
+    st = {'graphics': 'auto', 'graphics_pending': 'auto'}
+    assert gui.starting_mode(st)['graphics'] == 'opengl' and st['graphics_pending'] == 'opengl'
+    assert gui.starting_mode(st)['graphics'] == 'software'
+    assert gui.starting_mode(st)['graphics'] == 'software', 'past the last mode'
+    st = {'graphics': 'opengl'}
+    assert gui.starting_mode(st)['graphics'] == 'opengl' and st['graphics_pending'] == 'opengl', 'a mode that drew was moved on'
+    kept_backend = os.environ.pop('QT_QUICK_BACKEND', None)
+    try:
+        assert gui.drawn_mode({'graphics': 'auto'}) == 'auto'
+        os.environ['QT_QUICK_BACKEND'] = 'software'  # as the safe-mode exe starts
+        assert gui.drawn_mode({'graphics': 'auto'}) == 'software', 'the safe-mode exe would draw effects it cannot'
+    finally:
+        os.environ.pop('QT_QUICK_BACKEND', None)
+        if kept_backend is not None:
+            os.environ['QT_QUICK_BACKEND'] = kept_backend
+    name, vendor = gui.main_graphics_card()
+    assert not gui.WIN or (name and len(vendor) == 4), (name, vendor)
+    gui.watch_start(60)
+    gui.watch_end()
+    assert gui.watchdog is None
+    kept = dict(os.environ)
+    try:
+        for k in gui.GRAPHICS_ENV:
+            os.environ.pop(k, None)
+        os.environ['QSG_RHI_BACKEND'] = 'd3d12'  # set by hand: left as it is
+        assert gui.graphics({'graphics': 'software'}) == 'software'
+        assert os.environ['QT_QUICK_BACKEND'] == 'software' and os.environ['QSG_RENDER_LOOP'] == 'basic' and os.environ['QSG_RHI_BACKEND'] == 'd3d12'
+        assert 'QSG_RHI_BACKEND' not in gui.set_by_us and 'QT_QUICK_BACKEND' not in gui.restart_env()
+    finally:
+        os.environ.clear()
+        os.environ.update(kept)
+        gui.set_by_us.clear()
+    state.setGraphics('software')
+    assert json.load(open(settings))['graphics'] == 'software' and state.graphicsPending == 'software'
+    state.setGraphics('nonsense')
+    assert json.load(open(settings))['graphics'] == 'software'
+    state.setLite(True)
+    assert state.liteGraphics and json.load(open(settings))['lite'] is True
+    gui.log('a line for the test, from C:' + os.sep + 'nowhere')
+    assert 'a line for the test' in open(gui.log_path(), encoding='utf-8').read()
+    # Qt 6.12 under Wine: its colour-profile calls answer "no profile". On Windows nothing is touched; under Wine (faked here, in this process
+    # alone) each of the four functions Qt's plugin imports starts with xor eax,eax; ret
+    assert gui.quiet_wine_color_profiles() == [] or gui.under_wine(), 'Windows had its colour-profile functions changed'
+    if gui.WIN and not gui.under_wine():
+        import ctypes
+        real = gui.under_wine
+        gui.under_wine = lambda: True
+        try:
+            done = gui.quiet_wine_color_profiles()
+        finally:
+            gui.under_wine = real
+        assert sorted(done) == sorted(gui.WINE_COLOR_FUNCTIONS), done
+        mscms = ctypes.WinDLL('mscms')
+        f = mscms.WcsCreateIccProfile
+        f.restype, f.argtypes = ctypes.c_void_p, [ctypes.c_void_p, ctypes.c_uint32]
+        assert f(None, 0) in (None, 0), 'a patched function answered something'
+        k = ctypes.WinDLL('kernel32')
+        k.GetProcAddress.restype = ctypes.c_void_p
+        k.GetProcAddress.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+        address = k.GetProcAddress(mscms._handle, b'OpenColorProfileW')
+        assert ctypes.string_at(address, 3) == bytes((0x31, 0xC0, 0xC3))
     print('window features ok')
 finally:
     shutil.rmtree(base, ignore_errors=True)

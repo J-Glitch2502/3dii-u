@@ -229,6 +229,9 @@ def cannot_start(why=MISSING):
     sys.exit(1)
 
 
+SAFE_MODE = '(safe mode)'  # in the name of the copy of the app that starts without the graphics card (make_app.py)
+
+
 def main():
     hand_over()
     use_engine(find_root())
@@ -247,6 +250,10 @@ def main():
         argv = sys.argv[1:]
         headless(lambda: run_script(argv))
     else:
+        if FROZEN and SAFE_MODE in os.path.basename(sys.executable).lower():
+            # "3Dii U Builder (safe mode).exe": drawn by Qt's software painter, which never asks the graphics card's driver (a white,
+            # "Not Responding" window on players' AMD cards, 2026-12-01). A variable set by hand still wins, and Settings can change it.
+            os.environ.setdefault('QT_QUICK_BACKEND', 'software')
         if not unpacked_whole():
             cannot_start()
         if not one_version():
