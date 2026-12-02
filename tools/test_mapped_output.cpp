@@ -100,5 +100,47 @@ int main() {
     assert(call(uds, true, 64, 64, 12, 0x4fe8) == kernel::RES_INVALID_ADDRESS);
     for (u32 at = 0x4000; at < 0x5100; at++) assert(memory[at] == 0xcc);
     assert(call(ssl, false, 0, 0, 12, 0) == 0);
-    puts("mapped output: real UDS/SSL IPC rejects bad bounds/permissions without writes; valid replies preserve descriptors and canaries");
+
+    kernel::Boss boss("boss:U");
+    std::fill(memory.begin(), memory.end(), 0xcc);
+    w32(0x1000, 0x000e0000);
+    kernel::IPC task_ids(nullptr, 0x1000, nullptr);
+    boss.handle(task_ids);
+    assert(r32(0x1000) == 0x000e0040 && r32(0x1004) == 0);
+
+    auto receive_property = [&](u32 id, u32 requested, u32 capacity, u32 rights) {
+        std::fill(memory.begin(), memory.end(), 0xcc);
+        memset(gptr(0x1000), 0, 0x100);
+        w32(0x1000, 0x00160082);
+        w32(0x1004, id);
+        w32(0x1008, requested);
+        w32(0x100c, capacity << 4 | rights);
+        w32(0x1010, 0x4000);
+        kernel::IPC ipc(nullptr, 0x1000, nullptr);
+        boss.handle(ipc);
+    };
+
+    receive_property(0x35, 2, 2, 14);
+    assert(r32(0x1000) == 0x00160082 && r32(0x1004) == 0 && r32(0x1008) == 2);
+    assert(r32(0x100c) == (2u << 4 | 14u) && r32(0x1010) == 0x4000);
+    assert(memory[0x4000] == 0 && memory[0x4001] == 0 && memory[0x4002] == 0xcc);
+
+    receive_property(0x35, 8, 2, 14);
+    assert(r32(0x1000) == 0x00160082 && r32(0x1004) == kernel::RES_INVALID_COMBINATION && r32(0x1008) == 0);
+    assert(r32(0x100c) == (2u << 4 | 14u) && r32(0x1010) == 0x4000 && memory[0x4000] == 0xcc);
+
+    receive_property(0x36, 0x400, 0x400, 12);
+    assert(r32(0x1000) == 0x00160082 && r32(0x1004) == 0 && r32(0x1008) == 0x400);
+    assert(r32(0x100c) == (0x400u << 4 | 12u) && r32(0x1010) == 0x4000);
+    for (u32 at = 0x4000; at < 0x4400; at++) assert(memory[at] == 0);
+    assert(memory[0x3fff] == 0xcc && memory[0x4400] == 0xcc);
+
+    receive_property(0x99, 16, 16, 12);
+    assert(r32(0x1000) == 0x00160082 && r32(0x1004) == 0xd900182f && r32(0x1008) == 0);
+    assert(r32(0x100c) == (16u << 4 | 12u) && r32(0x1010) == 0x4000 && memory[0x4000] == 0xcc);
+
+    receive_property(0x35, 2, 2, 10);
+    assert(r32(0x1000) == 0x00160082 && r32(0x1004) == kernel::RES_INVALID_COMBINATION && r32(0x1008) == 0);
+    assert(r32(0x100c) == (2u << 4 | 10u) && r32(0x1010) == 0x4000 && memory[0x4000] == 0xcc);
+    puts("mapped output: UDS/SSL permissions and BOSS task-list IPC replies preserve bounds, descriptors and canaries");
 }
