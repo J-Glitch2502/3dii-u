@@ -120,10 +120,14 @@ int main() {
         boss.handle(ipc);
     };
 
-    receive_property(0x35, 8, 8, 14);
+    receive_property(0x35, 2, 2, 14);
     assert(r32(0x1000) == 0x00160082 && r32(0x1004) == 0 && r32(0x1008) == 2);
-    assert(r32(0x100c) == (8u << 4 | 14u) && r32(0x1010) == 0x4000);
+    assert(r32(0x100c) == (2u << 4 | 14u) && r32(0x1010) == 0x4000);
     assert(memory[0x4000] == 0 && memory[0x4001] == 0 && memory[0x4002] == 0xcc);
+
+    receive_property(0x35, 8, 2, 14);
+    assert(r32(0x1000) == 0x00160082 && r32(0x1004) == kernel::RES_INVALID_COMBINATION && r32(0x1008) == 0);
+    assert(r32(0x100c) == (2u << 4 | 14u) && r32(0x1010) == 0x4000 && memory[0x4000] == 0xcc);
 
     receive_property(0x36, 0x400, 0x400, 12);
     assert(r32(0x1000) == 0x00160082 && r32(0x1004) == 0 && r32(0x1008) == 0x400);

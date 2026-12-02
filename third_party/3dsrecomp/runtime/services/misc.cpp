@@ -413,7 +413,7 @@ struct Boss : Service {
             case 0x36: actual = std::min<u32>(requested, 0x400); break;  // TaskIdList
             default: result = 0xD900182F; break;                         // Unimplemented property
             }
-            if (const u32 error = ipc.mapped_output_error(3, actual)) result = error;
+            if (const u32 error = ipc.mapped_output_error(3, requested)) result = error;
             if (!result && actual) memset(gptr(address), 0, actual);
             ipc.result(result, 2, 2);
             ipc.set(2, result ? 0 : actual);
