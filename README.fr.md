@@ -1,5 +1,7 @@
 # 3Dii U
 
+🇫🇷 [Lire en français](README.fr.md)
+
 *Traduction française par [I-Playz-S](https://github.com/I-Playz-S)*
 
 3Dii U transforme les jeux Nintendo 3DS que vous possédez en jeux Wii U. Il recompile le code ARM du jeu en C, compile celui-ci pour le processeur PowerPC de la Wii U, traduit les appels du GPU de la 3DS vers le GPU de la Wii U, et empaquette le résultat sous forme d'un titre installable avec WUP Installer GX2 sur une Wii U moddée.
