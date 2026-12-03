@@ -538,7 +538,8 @@ def may_hand_over(args, environ):
     """Whether a start with these arguments (python's own flags already taken off) may hand over: only a window may. A build or a script
     the window starts must run on that window's own engine, with its output reaching the window. And one hop only: a version started by
     a hand-over never hands over again, however its paths are spelled."""
-    return HANDED_OVER not in environ and not (args and (args[0] == '--pipeline' or args[0].endswith('.py')))
+    # --service is the engine of the C# window (service.py): the window hands over, as the window it is, so its engine never does
+    return HANDED_OVER not in environ and not (args and (args[0] in ('--pipeline', '--service') or args[0].endswith('.py')))
 
 
 def tidy():
