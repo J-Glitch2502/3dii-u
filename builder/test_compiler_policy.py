@@ -60,7 +60,7 @@ def build_shaders(*args): pass
             title_id, unique = 0x0004000000033500, 0x00033500
             product, name = 'CTR-P-AQEE', 'Policy test'
             encrypted = lambda self: False
-            dlp_source = lambda self: None
+            optional_content_source = lambda self, index, label: None
             read_names = lambda self: None
             f = mock.Mock()
 

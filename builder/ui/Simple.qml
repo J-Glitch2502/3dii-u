@@ -116,6 +116,13 @@ ApplicationWindow {
             Button { text: "Homebrew import guide"; visible: app.outputFormat === "homebrew"; onClicked: app.homebrewGuide() }
             Item { Layout.fillWidth: true }
         }
+        CheckBox {
+            visible: app.outputFormat !== "homebrew" || app.homebrewParts !== "shaders"
+            text: "Compile missing shaders on Wii U"
+            checked: app.compileShaderMisses
+            enabled: !win.busy
+            onToggled: app.setCompileShaderMisses(checked)
+        }
         RowLayout {
             visible: app.outputFormat === "wup-update"
             Label { text: "WUP update:" }

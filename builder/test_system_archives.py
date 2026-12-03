@@ -105,7 +105,7 @@ with tempfile.TemporaryDirectory() as tmp:
         title_id, unique = 0x0004000000086300, 0x00086300
         product, name = 'CTR-P-TEST', 'Archive import test'
         encrypted = lambda self: False
-        dlp_source = lambda self: None
+        optional_content_source = lambda self, index, label: None
         read_names = lambda self: None
         f = mock.Mock()
 

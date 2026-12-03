@@ -4,6 +4,7 @@
 #include <climits>
 #include <deque>
 
+#include "../loader.h"
 #include "../mii_select.h"
 #include "../service.h"
 #include "../swkbd.h"
@@ -43,13 +44,40 @@ struct AptState {
 AptState apt;
 }  // namespace
 
+static bool (*prepare_home_launch)(u64) = nullptr;
+static bool (*start_home_launch)(u64) = nullptr;
+static u64 prepared_home_title = 0;
+
+void configure_home_menu_launch(bool (*prepare)(u64), bool (*start)(u64)) {
+    prepare_home_launch = prepare;
+    start_home_launch = start;
+}
+
+static bool (*start_manual_launch)(const u8 *, u32) = nullptr;
+static std::vector<u8> manual_startup_argument;
+
+void configure_manual_launch(bool (*start)(const u8 *, u32)) {
+    start_manual_launch = start;
+}
+
+void set_manual_startup_argument(const u8 *data, u32 size) {
+    manual_startup_argument.assign(data, data + size);
+}
+
+static bool is_home_menu();
+
+static u32 active_guest_applet() {
+    if (!manual_startup_argument.empty()) return 0x115;
+    return is_home_menu() ? 0x101u : 0x300u;
+}
+
 static void send_parameter(Parameter p) {
     apt.params.push_back(std::move(p));
     apt.param_ev->signal();
 }
 
 // Library applets run as HLE: they answer the capture-buffer request and finish at once.
-static void applet_receive(u32 id, u32 signal, u32 ptr, u32 size) {
+static void applet_receive(u32 sender, u32 id, u32 signal, u32 ptr, u32 size) {
     if (signal == 2) {  // Request: wants a shared memory block for the screen capture
         u32 cap = size >= 4 ? r32(ptr) : 0x1000;
         if (!cap) cap = 0x1000;
@@ -60,7 +88,7 @@ static void applet_receive(u32 id, u32 signal, u32 ptr, u32 size) {
             capture->size = cap;
             capture->backing = mem::hle_alloc(cap);
         }
-        send_parameter({id, 0x300, 3, capture, {}});  // Response
+        send_parameter({id, sender, 3, capture, {}});  // Response
     }
 }
 
@@ -284,7 +312,7 @@ static void applet_run(u32 id, std::vector<u8> buf, ObjPtr mem = nullptr) {
     } else {
         LOG("[apt] library applet %x: finishing immediately\n", id);
     }
-    send_parameter({id, 0x300, 10, nullptr, std::move(buf)});  // WakeupByExit
+    send_parameter({id, active_guest_applet(), 10, nullptr, std::move(buf)});  // WakeupByExit
 }
 
 }  // namespace kernel
@@ -308,7 +336,7 @@ void swkbd::finish(const std::string &text, bool ok) {
     std::u16string t = utf16(text);
     run_when_quiescent([w, t, ok] {
         swkbd_result(w->cfg, w->mem, t, ok);
-        send_parameter({w->id, 0x300, 10, nullptr, std::move(w->cfg)});  // WakeupByExit
+        send_parameter({w->id, active_guest_applet(), 10, nullptr, std::move(w->cfg)});  // WakeupByExit
     });
     schedule_async();
 }
@@ -350,6 +378,20 @@ void apt_notify(u32 signal) {
     apt.notif->signal();
 }
 
+static bool is_home_menu() {
+    switch (g_game.program_id) {
+    case 0x0004003000008202ull:
+    case 0x0004003000008F02ull:
+    case 0x0004003000009802ull:
+    case 0x000400300000A102ull:
+    case 0x000400300000A902ull:
+    case 0x000400300000B102ull:
+        return true;
+    default:
+        return false;
+    }
+}
+
 struct AptService : Service {
     SERVICE_CHECKPOINT(AptService)
     using Service::Service;
@@ -366,7 +408,8 @@ struct AptService : Service {
             set_handles(ipc);
             if (!apt.initialized) {
                 apt.initialized = true;
-                send_parameter({0, 0x300, 1, nullptr, {}});  // Wakeup
+                send_parameter({manual_startup_argument.empty() ? 0u : 0x101u,
+                                active_guest_applet(), 1, nullptr, manual_startup_argument});  // Wakeup
             }
             break;
         case 0x0003:  // Enable
@@ -378,21 +421,32 @@ struct AptService : Service {
             ipc.set(2, 0);       // active applet pos: app
             ipc.set(3, 0);       // requested applet id
             ipc.set(4, 0x101);   // home menu
-            ipc.set(5, 0x300);   // active: application
+            ipc.set(5, is_home_menu() ? 0x101 : 0x300);
             break;
         case 0x0006: {  // GetAppletInfo(app_id)
             ipc.ok(7);
-            ipc.set64(2, 0x0004003000008F02ull);
+            ipc.set64(2, is_home_menu() ? g_game.program_id : 0x0004003000008F02ull);
             ipc.set(4, 0);  // media type
-            ipc.set(5, 1);  // registered
-            ipc.set(6, 1);  // loaded
+            const bool registered = !is_home_menu() || ipc[1] == 0x100 || ipc[1] == 0x101;
+            ipc.set(5, registered);
+            ipc.set(6, registered);
             ipc.set(7, 0);  // attributes
             break;
         }
-        case 0x0009:  // IsRegistered(app_id)
+        case 0x0009: {  // IsRegistered(app_id)
+            const bool home_menu = is_home_menu();
+            const u32 app_id = ipc[1];
+            const bool registered = (app_id == 0x300 && !home_menu) || app_id == 0x101 ||
+                                    (apt.lib_applet && app_id == apt.lib_applet);
+            static unsigned home_menu_queries = 0;
+            if (home_menu && home_menu_queries < 32) {
+                ++home_menu_queries;
+                LOG("[apt] HOME Menu IsRegistered id=%x registered=%u\n", app_id, unsigned(registered));
+            }
             ipc.ok(2);
-            ipc.set(2, ipc[1] == 0x300 || ipc[1] == 0x101 || (apt.lib_applet && ipc[1] == apt.lib_applet) ? 1 : 0);
+            ipc.set(2, registered);
             break;
+        }
         case 0x000B:  // InquireNotification
             ipc.ok(2);
             ipc.set(2, apt.notifications.empty() ? 0 : apt.notifications.front());
@@ -401,11 +455,47 @@ struct AptService : Service {
         case 0x000C: {  // SendParameter(src, dst, signal, size, handle, buffer)
             u32 dst = ipc[2], signal = ipc[3], size = ipc[4];
             LOG("[apt] SendParameter src=%x dst=%x signal=%x size=%x\n", ipc[1], dst, signal, size);
-            if ((dst & 0xF00) == 0x200 || (dst & 0xF00) == 0x400) applet_receive(dst, signal, ipc[8], size);
+            if ((dst & 0xF00) == 0x200 || (dst & 0xF00) == 0x400) applet_receive(ipc[1], dst, signal, ipc[8], size);
             if ((dst & 0xF00) == 0x100) system_applet_receive(dst, signal);
             ipc.ok();
             break;
         }
+        case 0x0015: {  // PrepareToStartApplication
+            if (!is_home_menu()) {
+                unimplemented(ipc);
+                break;
+            }
+            const u64 title = u64(ipc[1]) | (u64(ipc[2]) << 32);
+            const u32 media = ipc[3] & 0xff;
+            prepared_home_title = 0;
+            LOG("[apt] HOME Menu requested application %016llx media=%u\n",
+                (unsigned long long)title, media);
+            if (media == 1 && prepare_home_launch && prepare_home_launch(title)) {
+                prepared_home_title = title;
+                ipc.ok();
+            } else {
+                ipc.result(0xFFFFFFFFu);
+            }
+            break;
+        }
+        case 0x001B: {  // StartApplication
+            if (!is_home_menu()) {
+                unimplemented(ipc);
+                break;
+            }
+            const u64 title = prepared_home_title;
+            prepared_home_title = 0;
+            if (title && start_home_launch && start_home_launch(title)) ipc.ok();
+            else ipc.result(0xFFFFFFFFu);
+            break;
+        }
+        case 0x001A:  // PrepareToStartNewestHomeMenu
+        case 0x0020:  // StartNewestHomeMenu
+            // The active HOME Menu already runs in the standard memory mode.
+            // Do not report a successful reboot that will never take place.
+            if (is_home_menu()) ipc.result(0xC8A0CFFCu);  // applet already exists
+            else ipc.ok();
+            break;
         case 0x0016:  // PreloadLibraryApplet(id)
         case 0x0018:  // PrepareToStartLibraryApplet(id)
         case 0x0019:  // PrepareToStartSystemApplet(id)
@@ -423,6 +513,13 @@ struct AptService : Service {
         case 0x001F: {  // StartSystemApplet(id, size, handle, buffer): absent, see system_applet_receive
             u32 id = ipc[1], size = ipc[2], src = ipc[6];
             LOG("[apt] Start%sApplet %x size %x\n", ipc.cmd() == 0x1F ? "System" : "Library", id, size);
+            if (ipc.cmd() == 0x001F && id == 0x115 && is_home_menu() && start_manual_launch) {
+                if (size == 0x18 && guest_readable_locked(src, size) && start_manual_launch(gptr(src), size))
+                    ipc.ok();
+                else
+                    ipc.result(0xC8A0CFEFu);
+                break;
+            }
             std::vector<u8> buf(gptr(src), gptr(src) + size);
             if (ipc.cmd() != 0x1F) applet_run(id, buf, get_object(ipc[4]));
             ipc.ok();
@@ -499,6 +596,14 @@ struct AptService : Service {
             ipc.ok(2, 2);
             ipc.set(2, 0);
             ipc.static_desc(3, 0, std::min<u32>(size, 0x1000));
+            break;
+        }
+        case 0x0105: {  // IsTitleAllowed(program ID, media type)
+            const u64 title_id = u64(ipc[1]) | (u64(ipc[2]) << 32);
+            const bool allowed = !is_home_menu() ||
+                                 ((ipc[3] & 0xff) == 1 && !converter_title_icon(title_id).empty());
+            ipc.ok(2);
+            ipc.set(2, allowed);
             break;
         }
         case 0x0101:  // CheckNew3DSApp

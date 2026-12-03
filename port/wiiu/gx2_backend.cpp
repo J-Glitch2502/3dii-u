@@ -4,6 +4,7 @@
 //
 // Surfaces hold PICA window rows: row 0 is y = 0, the bottom of the image, which is also how textures are sampled (t = 0 at row
 // 0). So a render target can be sampled as a texture as it is. Screens are rotated into place when they are presented.
+#include "launcher_shader_store.h"
 #include <coreinit/cache.h>
 #include <coreinit/debug.h>
 #include <coreinit/memdefaultheap.h>
@@ -476,41 +477,48 @@ constexpr size_t GFD_RESIDENT_LIMIT = 16u << 20;
 std::vector<u8> gfd_resident;
 u32 st_shipped_vs_reuses, st_shipped_ps_reuses;
 
-static void gfd_scan(const u8 *d, u32 n, const u8 *idx, u32 idx_size) {
+static const char *gfd_scan(const u8 *d, u32 n, const u8 *idx, u32 idx_size) {
     auto be32 = [&](u32 at) { return (u32)d[at] << 24 | (u32)d[at + 1] << 16 | (u32)d[at + 2] << 8 | d[at + 3]; };
     gfd_index::Index parsed;
-    if (const char *error = gfd_index::scan(d, n, parsed)) FATAL("shaders.gsh: %s\n", error);
+    if (const char *error = gfd_index::scan(d, n, parsed)) return error;
+    if (!idx || idx_size < 32) return "missing shader index";
+    auto index_word = [&](u32 at) { return (u32)idx[at] << 24 | (u32)idx[at + 1] << 16 | (u32)idx[at + 2] << 8 | idx[at + 3]; };
+    if (index_word(0) != kShaderIndexMagic || index_word(4) != kShaderIndexVersion) return "wrong shader index version";
+    const u32 pixels = index_word(8), vertices = index_word(12), entries = (idx_size - 32) / 16;
+    if (pixels > entries || vertices > entries - pixels) return "truncated shader index";
+    u32 most_vs = shader_budget::kDefaultVertex;
+    std::vector<bool> used_vs(parsed.vs.size()), used_ps(parsed.ps.size());
+    auto use = [&](bool vertex, u32 index) -> bool {
+        const auto &shaders = vertex ? parsed.vs : parsed.ps;
+        auto &used = vertex ? used_vs : used_ps;
+        if (index >= shaders.size()) return false;
+        if (used[index]) return true;
+        used[index] = true;
+        const auto &s = shaders[index];
+        const u32 h = be32(s.head_at + 4), p = s.prog_len ? be32(s.prog_at + 4) : 0;
+        if (s.head_len - h < 4 || !s.prog_len) return false;
+        const u32 declared = be32(s.head_at + h) & 255;
+        u32 required;
+        if (!program_registers(d + s.prog_at + p, s.prog_len - p, declared, required) || required != declared)
+            return false;
+        if (vertex) most_vs = std::max(most_vs, required);
+        return true;
+    };
+    // Invalid GSX bodies remain in GSH after Builder removes their IDX entries; only reachable programs need a partition.
+    const u32 fallback = index_word(28);
+    if (fallback >= parsed.ps.size() || parsed.ps.size() - fallback < 2 ||
+        !use(true, index_word(16)) || !use(true, index_word(20)) ||
+        !use(false, index_word(24)) || !use(false, fallback) || !use(false, fallback + 1))
+        return "invalid built-in shader program";
+    for (u32 i = 0; i < pixels + vertices; i++)
+        if (!use(i >= pixels, index_word(32 + 16 * i + 8)))
+            return "invalid indexed shader program";
     gfd_vs = std::move(parsed.vs);
     gfd_ps = std::move(parsed.ps);
     gfd_file_head.assign(d, d + parsed.header_len);
     gfd_end.assign(d + parsed.end_at, d + parsed.end_at + parsed.end_len);
-    if (!idx || idx_size < 32) FATAL("shaders.idx is missing\n");
-    auto index_word = [&](u32 at) { return (u32)idx[at] << 24 | (u32)idx[at + 1] << 16 | (u32)idx[at + 2] << 8 | idx[at + 3]; };
-    if (index_word(0) != kShaderIndexMagic || index_word(4) != kShaderIndexVersion) FATAL("shaders.idx is the wrong version\n");
-    const u32 pixels = index_word(8), vertices = index_word(12), entries = (idx_size - 32) / 16;
-    if (pixels > entries || vertices > entries - pixels) FATAL("shaders.idx is truncated\n");
-    u32 most_vs = shader_budget::kDefaultVertex;
-    std::vector<bool> used_vs(gfd_vs.size()), used_ps(gfd_ps.size());
-    auto use = [&](bool vertex, u32 index) {
-        const auto &shaders = vertex ? gfd_vs : gfd_ps;
-        auto &used = vertex ? used_vs : used_ps;
-        if (index >= shaders.size()) FATAL("shaders.idx references missing %s program %u\n", vertex ? "vertex" : "pixel", index);
-        if (used[index]) return;
-        used[index] = true;
-        const auto &s = shaders[index];
-        const u32 h = be32(s.head_at + 4), p = s.prog_len ? be32(s.prog_at + 4) : 0;
-        if (s.head_len - h < 4 || !s.prog_len) FATAL("shaders.gsh has an incomplete shader %u\n", index);
-        const u32 declared = be32(s.head_at + h) & 255;
-        u32 required;
-        if (!program_registers(d + s.prog_at + p, s.prog_len - p, declared, required) || required != declared)
-            FATAL("shaders.gsh %s program %u has invalid layout/register references (declared %u, maximum %u)\n", vertex ? "vertex" : "pixel", index, declared, shader_budget::kOrdinary);
-        if (vertex) most_vs = std::max(most_vs, required);
-    };
-    // Invalid GSX bodies remain in GSH after Builder removes their IDX entries; only reachable programs need a partition.
-    use(true, index_word(16)); use(true, index_word(20));
-    use(false, index_word(24)); use(false, index_word(28)); use(false, index_word(28) + 1);
-    for (u32 i = 0; i < pixels + vertices; i++) use(i >= pixels, index_word(32 + 16 * i + 8));
     require_vs_registers(most_vs);
+    return nullptr;
 }
 
 // one shader's blocks as a GFD file of their own, its blocks numbered as the first of their kind
@@ -578,10 +586,10 @@ GX2PixelShader *load_ps(u32 index) {
 
 // This separate optional pack keeps shaders.gsh below its resident-size cap.
 // Its programs are copied to GX2 memory lazily; no SD reads occur during draws.
-void load_bounded_fallbacks() {
+void load_bounded_fallbacks(const char *path) {
     for (auto &lit : ps_uber_bounded_index) for (auto &mask : lit)
         for (auto &stages : mask) for (auto &index : stages) index = MISSED;
-    FILE *file = fopen("fs:/vol/content/fallback-shaders.bin", "rb");
+    FILE *file = fopen(path, "rb");
     if (!file) return;  // packs from before bounded fallbacks remain valid
     u32 header[3];
     std::array<u64, 2048> keys;
@@ -666,16 +674,46 @@ void load_extra_pixel_shaders() {
 
 void load_shader_tables() {
     static std::vector<u8> idx;
-    idx = read_whole("fs:/vol/content/shaders.idx", 0);
-    shipped_set_id = fnv64(idx.data(), idx.size());
-    {
-        std::vector<u8> file = read_whole("fs:/vol/content/shaders.gsh", 0);
-        if (file.empty()) FATAL("shaders.gsh is missing\n");
-        gfd_scan(file.data(), (u32)file.size(), idx.data(), (u32)idx.size());
+    std::string folder = "fs:/vol/content";
+#ifdef RECOMP_MODULES
+    folder = g_game.dir;
+#endif
+    const std::array<std::string, 3> bundled{folder + "/shaders.gsh", folder + "/shaders.idx", folder + "/fallback-shaders.bin"};
+    auto paths = bundled;
+#ifdef RECOMP_MODULES
+    auto shared = wiiu::launcher_shader_files(g_game.program_id, folder);
+    if (!shared.front().empty()) paths = std::move(shared);
+#endif
+    const auto load_pack = [&]() -> const char * {
+        idx = read_whole(paths[1].c_str(), 0);
+        auto file = read_whole(paths[0].c_str(), 0);
+        if (file.empty()) return "missing shader pack";
+        if (const char *error = gfd_scan(file.data(), (u32)file.size(), idx.data(), (u32)idx.size()))
+            return error;
+        shipped_set_id = fnv64(idx.data(), idx.size());
         if (file.size() <= GFD_RESIDENT_LIMIT) gfd_resident = std::move(file);
+        return nullptr;
+    };
+    const char *pack_error = load_pack();
+#ifdef RECOMP_MODULES
+    if (pack_error && paths != bundled) {
+        auto previous = wiiu::launcher_shader_files(g_game.program_id, folder, true);
+        if (!previous.front().empty() && previous != paths) {
+            OSReport("[3dii-u shader] imported pack rejected: %s; trying previous pack\n", pack_error);
+            paths = std::move(previous);
+            pack_error = load_pack();
+        }
     }
+#endif
+    if (pack_error && paths != bundled) {
+        OSReport("[3dii-u shader] imported pack rejected: %s; trying bundled pack\n", pack_error);
+        paths = bundled;
+        pack_error = load_pack();
+    }
+    if (pack_error) FATAL("shaders.gsh: %s\n", pack_error);
+    const auto &gsh = paths[0];
     if (gfd_resident.empty()) {
-        gfd_file = fopen("fs:/vol/content/shaders.gsh", "rb");
+        gfd_file = fopen(gsh.c_str(), "rb");
         if (!gfd_file) FATAL("shaders.gsh is missing\n");
         OSReport("[3dii-u shader] large pack uses streamed reads\n");
     } else {
@@ -717,7 +755,7 @@ void load_shader_tables() {
     for (auto &lit : ps_uber_family) for (auto *shader : lit) if (shader) generic_pixel_shaders.insert(shader);
     if (ps_uber) generic_pixel_shaders.insert(ps_uber);
     if (ps_uber_lit) generic_pixel_shaders.insert(ps_uber_lit);
-    load_bounded_fallbacks();
+    load_bounded_fallbacks(paths[2].c_str());
     // Missing exact states use a generic fragment shader while the compiler
     // prepares a specialized one. Older packs without bounded families retain
     // the full generic shader, including all active lighting and TEV stages.
@@ -4163,7 +4201,12 @@ void present() {
     GX2SetDRCEnable(TRUE);
     publish_draw_trace();
     st_flips++;
-    if (st_flips == 1) OSReport("[3dii-u startup] first GPU present submitted\n");
+    if (st_flips == 1) {
+        OSReport("[3dii-u startup] first GPU present submitted\n");
+#ifdef RECOMP_MODULES
+        wiiu::launcher_module_presented();
+#endif
+    }
     use_counter++;
     turn_budget = TURN_BYTES;
     forget_unused();
@@ -5651,7 +5694,10 @@ void gfx_vblank() { vblank_pending = true; }
 // ---- options menu state; the input thread changes it, the GPU thread draws it
 // A game that's held to a frame rate (cap_game) has a line to let it run free, between the volume and quitting: its cutscenes are timed for
 // that rate, the rest of it may look better without (the user, 2026-11-14)
-static bool menu_can_restart;
+static bool menu_can_restart, menu_can_open_converter_home;
+static bool menu_converter_home;
+void menu_enable_converter_home() { menu_can_open_converter_home = true; }
+bool menu_wants_converter_home() { return menu_converter_home; }
 static overlay::Rows menu_rows() {
     return overlay::Rows(cap_game,
 #ifdef RECOMP_RESUMABLE
@@ -5664,7 +5710,7 @@ static overlay::Rows menu_rows() {
 #else
         true,
 #endif
-        menu_can_restart);
+        menu_can_restart, menu_can_open_converter_home);
 }
 static volatile bool menu_is_open;
 static volatile int menu_item, menu_speed = 100, menu_volume = 100;
@@ -5814,6 +5860,7 @@ void menu_input(u32 pressed, bool toggle) {
             } else menu_confirm = menu_item;
         }
 #endif
+        if (menu_item == rows.home) menu_converter_home = true;
         if (menu_item == rows.quit) menu_quit = true;
     }
 }
@@ -5888,6 +5935,7 @@ static void draw_menu_on(GX2ColorBuffer *cb) {
     items[item_count++] = checkpoint::has_state() ? "LOAD STATE" : "LOAD STATE (EMPTY)";
 #endif
     items[item_count++] = "NETWORK SETTINGS";
+    if (menu_can_open_converter_home) items[item_count++] = "CLOSE GAME AND RETURN TO 3DS HOME";
     items[item_count++] = "QUIT TO WII U MENU";
     for (int i = 0; i < item_count; i++) {
         draw_text(w, h, items[i], 165, top + i * rowh + 4, count > 10 ? 3 : 4);
@@ -5978,6 +6026,7 @@ static void draw_menu_on(GX2ColorBuffer *cb) {
     labels[rows.backup] = "Back Up Save to SD Card";
     labels[rows.restore] = confirm == rows.restore ? "Confirm Restore Next Start" : "Restore Newest Backup Next Start";
     if (rows.restart >= 0) labels[rows.restart] = confirm == rows.restart ? "Confirm Restart" : "Restart Game";
+    if (rows.home >= 0) labels[rows.home] = "Close Game and Return to 3DS HOME";
     labels[quit] = "Return to Wii U Menu";
     values[quit] = "";
 
