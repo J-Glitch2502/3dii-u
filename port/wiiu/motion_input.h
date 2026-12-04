@@ -6,7 +6,7 @@
 namespace wiiu {
 
 struct MotionFilter {
-    float gyro_sens = 0.4f;        // aiming scale; lower = slower reticle
+    float gyro_sens[3] = {0.4f, 0.4f, 0.6f};  // x = pitch (vertical), y = roll, z = yaw (horizontal)
     float gyro_deadzone = 0.008f;  // turns/s (~2.9 deg/s), kills rest noise
     float gyro_alpha = 0.4f;       // light smoothing, ~2-3 frames of lag at 60 Hz
     float accel_alpha = 0.25f;     // gravity reference doesn't need to be fast
@@ -37,7 +37,7 @@ inline void motion_input(MotionFilter &f, const Vec3 &acc, const Vec3 &gyro,
         // VPAD: turns/second. HID: 14.375 raw units per degree/second.
         float v = gv[i];
         float mag = std::max(std::fabs(v) - f.gyro_deadzone, 0.0f);
-        v = std::copysign(mag, v) * f.gyro_sens;
+		v = std::copysign(mag, v) * f.gyro_sens[i];
         f.g[i] += f.gyro_alpha * (v - f.g[i]);
         angular[i] = raw(f.g[i], 360.0f * 14.375f);
     }

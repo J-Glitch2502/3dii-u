@@ -13,7 +13,9 @@ struct Vec3 { float x, y, z; };
 // A fresh (zeroed) state per call keeps the contract tests stateless and exact.
 static wiiu::MotionFilter identity_filter() {
     wiiu::MotionFilter f;
-    f.gyro_sens = 1.0f;
+    f.gyro_sens[0] = 1.0f;
+    f.gyro_sens[1] = 1.0f;
+    f.gyro_sens[2] = 1.0f;
     f.gyro_deadzone = 0.0f;
     f.gyro_alpha = 1.0f;
     f.accel_alpha = 1.0f;
@@ -53,7 +55,9 @@ int main() {
     {
         // Sensitivity scales gyro only.
         wiiu::MotionFilter f = identity_filter();
-        f.gyro_sens = 0.5f;
+        f.gyro_sens[0] = 0.5f;
+        f.gyro_sens[1] = 1.0f;
+        f.gyro_sens[2] = 1.0f;
         wiiu::motion_input(f, Vec3{0, 0, 1}, Vec3{1, 0, 0}, a, g);
         assert(a[2] == 512);
         assert(g[0] == 2587);  // 0.5 * 5175 = 2587.5, truncated
