@@ -291,7 +291,7 @@ def bezel_pixels(path):
 
 
 def make_title(title, game, rpx, shaders, title_id, name, product, archives=ARCHIVES, art=None, icon_art=None, style='picture', released='', case_scan=False,
-               pad_bezel=None, pad_art=None, boot_sound=None, screen_art=None, *, include_shaders=True):
+               pad_bezel=None, pad_art=None, boot_sound=None, screen_art=None, *, include_shaders=True, embed_system_archives=True):
     """title: the folder to make. game: the unpacked game (exheader.bin, code.bin, romfs.bin, exefs/icon.bin). rpx and shaders: what the build made.
     art: a picture for the start-up screens. The Wii U Menu icon uses the game's SMDH with Virtual Console bands unless icon_art supplies
     a complete custom icon (shown as supplied, without bands). style: 'picture' shows art as it is on the start-up screens,
@@ -324,7 +324,8 @@ def make_title(title, game, rpx, shaders, title_id, name, product, archives=ARCH
     icon_bin = os.path.join(game, 'exefs', 'icon.bin')
     if not os.path.isfile(icon_bin):
         icon_bin = os.path.join(game, 'icon.bin')
-    icon = icon_pixels(icon_bin)
+    has_icon = os.path.isfile(icon_bin)
+    icon = icon_pixels(icon_bin) if has_icon else [[BACKGROUND] * 48 for _ in range(48)]
     meta_dir = os.path.join(title, 'meta')
     write_art_tga(os.path.join(meta_dir, 'iconTex.tga'), vc_icon_pixels(icon), 32)
     write_tga(os.path.join(meta_dir, 'bootLogoTex.tga'), icon, 170, 42, 32, 0, (0, 0, 0))
@@ -384,13 +385,15 @@ def make_title(title, game, rpx, shaders, title_id, name, product, archives=ARCH
     content = os.path.join(title, 'content')
     for f in ('exheader.bin', 'code.bin', 'romfs.bin'):
         link(os.path.join(game, f), os.path.join(content, f))
-    link(icon_bin, os.path.join(content, 'exefs_icon.bin'))
-    for f in os.listdir(archives):
-        link(os.path.join(archives, f), os.path.join(content, f))
-    font = unpacked_shared_font(os.path.join(archives, SHARED_FONT + '.romfs'))
-    if font:  # the console reads it as it is, with nothing to search or decompress while the game starts (services/misc.cpp)
-        with open(os.path.join(content, 'shared_font.bcfnt'), 'wb') as f:
-            f.write(font)
+    if has_icon:
+        link(icon_bin, os.path.join(content, 'exefs_icon.bin'))
+    if embed_system_archives:
+        for f in os.listdir(archives):
+            link(os.path.join(archives, f), os.path.join(content, f))
+        font = unpacked_shared_font(os.path.join(archives, SHARED_FONT + '.romfs'))
+        if font:  # the console reads it as it is, with nothing to search or decompress while the game starts (services/misc.cpp)
+            with open(os.path.join(content, 'shared_font.bcfnt'), 'wb') as f:
+                f.write(font)
     for f in (('shaders.gsh', 'shaders.idx') if include_shaders else ()):
         shutil.copyfile(os.path.join(shaders, f), os.path.join(content, f))
     if include_shaders:

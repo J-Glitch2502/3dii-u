@@ -502,6 +502,8 @@ class App(QObject):
     sysOk, sysText = _p(bool, 'sysOk'), _p(str, 'sysText')
     buildText, buildCustom = _p(str, 'buildText'), _p(bool, 'buildCustom')
     outputFormat, homebrewParts = _p(str, 'outputFormat'), _p(str, 'homebrewParts')
+    launcherShaderStorage = _p(str, 'launcherShaderStorage')
+    compileShaderMisses = _p(bool, 'compileShaderMisses')
     wupUpdateParts = _p(str, 'wupUpdateParts')
     wupBaseVersion = _p(int, 'wupBaseVersion')
     wupUpdateVersion = _p(int, 'wupUpdateVersion')
@@ -571,7 +573,9 @@ class App(QObject):
                        menuShortcut=shortcut if pipeline.valid_menu_shortcut(shortcut) else '',
                        note='Pick one of your 3DS games to start. The builder reads its name and icon, and asks about its update and DLC.',
                        updateText='None', hasUpdate=False, dlcText='None', hasDlc=False, modText='None', hasMod=False, artText=NO_ART, hasArt=False, artUrl='', artOwn=False, iconText=NO_ART, hasIconArt=False, iconArtUrl='', tileUrl='', bezelText=NO_BEZEL, hasBezel=False, padArtText=NO_PAD_ART, hasPadArt=False, gameSoundText=NO_GAME_SOUND, hasGameSound=False, saveText=NO_SAVE, hasSave=False, artKeySet=bool(self.st.get('sgdb_key')), soundSet=os.path.isfile(BOOT_SOUND), artStyle=self.st.get('art_style', 'console'), gameMenu=self.st.get('game_menu', True) is not False, library=[], keysOk=False, keysNeeded=False, keysText='', otpOk=False,
-                       otpText='', sysOk=False, sysText='', outputFormat=self.st.get('output_format', 'wup') if self.st.get('output_format') in ('wup','wup-update','homebrew') else 'wup', homebrewParts=self.st.get('homebrew_parts', 'full') if self.st.get('homebrew_parts') in ('full','binary','shaders','both') else 'full', wupBaseText=self.st.get('wup_base_manifest') or 'Choose the .base.json from the installed full WUP', hasWupBase=bool(self.st.get('wup_base_manifest')), wupUpdateParts=self.st.get('wup_update_parts','both') if self.st.get('wup_update_parts') in ('binary','both') else 'both', target=self.st.get('target', 'card'), destText='', cards=[], building=False, view='form', stages=[],
+                       launcherShaderStorage=self.st.get('launcher_shader_storage') if self.st.get('launcher_shader_storage') in pipeline.launcher_shaders.DEVICES else 'usb',
+                       compileShaderMisses=self.st.get('compile_shader_misses', True),
+                       otpText='', sysOk=False, sysText='', outputFormat=self.st.get('output_format', 'wup') if self.st.get('output_format') in ('wup','wup-update','homebrew','launcher-shaders') else 'wup', homebrewParts=self.st.get('homebrew_parts', 'full') if self.st.get('homebrew_parts') in ('full','binary','shaders','both') else 'full', wupBaseText=self.st.get('wup_base_manifest') or 'Choose the .base.json from the installed full WUP', hasWupBase=bool(self.st.get('wup_base_manifest')), wupUpdateParts=self.st.get('wup_update_parts','both') if self.st.get('wup_update_parts') in ('binary','both') else 'both', target=self.st.get('target', 'card'), destText='', cards=[], building=False, view='form', stages=[],
                        stage=-1, failed=False, progress=0.0, detail='', log='', resultText='', where='', dialog=None, version=VERSION,
                        buildName='', queueItems=[], queuePending=0, queueRunning=False,
                        rootOk=bool(pipeline.ROOT) and os.path.isfile(os.path.join(pipeline.ROOT, 'tools', 'win', 'build3ds.py')),
@@ -1900,10 +1904,24 @@ class App(QObject):
             self.refresh_files()
 
     @Slot(str)
+    def setLauncherShaderStorage(self, value):
+        if value in pipeline.launcher_shaders.DEVICES:
+            self.st['launcher_shader_storage'] = value
+            save_settings(self.st)
+            self.set(launcherShaderStorage=value)
+
+    @Slot(str)
     def setOutputFormat(self, value):
-        if self._s['building'] or value not in ('wup','wup-update','homebrew'): return
+        if self._s['building'] or value not in ('wup','wup-update','homebrew','launcher-shaders'): return
         self.st['output_format'] = value
         self.set(outputFormat=value)
+        save_settings(self.st)
+
+    @Slot(bool)
+    def setCompileShaderMisses(self, value):
+        if self._s['building']: return
+        self.st['compile_shader_misses'] = value
+        self.set(compileShaderMisses=value)
         save_settings(self.st)
 
     @Slot(str)
@@ -2262,12 +2280,12 @@ class App(QObject):
             self.tell('The build engine is missing', 'The engine folder next to 3Dii U Builder.exe holds the recompiler and its toolchain. Copy the '
                                                      'whole 3Dii U Builder folder again, engine folder included.', 'error')
             return
-        if self._s['outputFormat'] != 'homebrew' and not otp_ok(self.st.get('otp', '')):
+        if self._s['outputFormat'] in ('wup', 'wup-update') and not otp_ok(self.st.get('otp', '')):
             self.tell('otp.bin is missing', 'Choose your Wii U\'s otp.bin: it should be exactly 1024 bytes.', 'warn')
             return
         ftp = self.st.get('wiiu_address', '') if self._s['target'] == 'wiiu' else ''
-        if ftp and self._s['outputFormat'] == 'homebrew':
-            self.tell('Homebrew destination', 'Choose a folder or SD card for a Homebrew build.')
+        if self._s['target'] == 'wiiu' and self._s['outputFormat'] in ('homebrew', 'launcher-shaders'):
+            self.tell('Output destination', 'Choose a folder or SD card for this output.')
             return None
         if self._s['target'] == 'wiiu':
             if not ftp:
@@ -2282,7 +2300,7 @@ class App(QObject):
             self.destWanted.emit()
             self.tell('Where should it go?', 'Choose an SD card or a folder for the game.', 'warn')
             return
-        partial = self._s['outputFormat'] == 'homebrew' and self._s['homebrewParts'] != 'full'
+        partial = self._s['outputFormat'] == 'launcher-shaders' or (self._s['outputFormat'] == 'homebrew' and self._s['homebrewParts'] != 'full')
         if not partial: self.find_system(True)
         if not partial and not dumps.have_system_archives(pipeline.ARCHIVES):
             self.tell('The 3DS system files are missing', HELP['system'][1], 'warn')
@@ -2292,7 +2310,9 @@ class App(QObject):
         card = self._s['target'] == 'card'
         argv += ['--game', self.game.path, '--output-format', self._s['outputFormat'],
                  '--card' if self._s['target'] == 'card' else '--out', dest, '--keys', self.st['keys']]
-        if self._s['outputFormat'] != 'homebrew': argv += ['--otp', self.st['otp']]
+        if self._s['outputFormat'] in ('wup', 'wup-update'): argv += ['--otp', self.st['otp']]
+        if self._s['outputFormat'] == 'launcher-shaders':
+            argv += ['--launcher-shader-storage', self._s['launcherShaderStorage']]
         if self._s['outputFormat'] == 'wup':
             argv += ['--wup-base-version', str(self._s['wupBaseVersion'])]
         elif self._s['outputFormat'] == 'wup-update':
@@ -2300,6 +2320,8 @@ class App(QObject):
                      '--wup-update-version', str(self._s['wupUpdateVersion'])]
             argv += ['--wup-base-manifest', manifest]
         elif self._s['outputFormat'] == 'homebrew': argv += ['--homebrew-parts', self._s['homebrewParts']]
+        if not self._s['compileShaderMisses'] and not (self._s['outputFormat'] == 'homebrew' and self._s['homebrewParts'] == 'shaders'):
+            argv += ['--precompiled-shaders-only']
         system = self.st.get('system', '')
         if system:
             argv += ['--emulator', system]
@@ -2319,7 +2341,7 @@ class App(QObject):
             argv += ['--pad-art', self.pad_art]
         if self.game_sound:
             argv += ['--boot-sound', self.game_sound]
-        if self.save_in:
+        if self.save_in and self._s['outputFormat'] != 'launcher-shaders':
             argv += ['--save', self.save_in]
         if self._s['gameMenu'] and self._s['menuStyle'] == 'classic':
             argv += ['--menu-style', 'classic']
@@ -2490,6 +2512,8 @@ class App(QObject):
             if job.output_format == 'homebrew':
                 msg = (f'Homebrew is ready at {where}. Launch its icon with Aroma.' if job.homebrew_parts == 'full' else
                        f'Homebrew update files are ready in {where}. Follow the included Homebrew import guide to apply them to your existing WUHB.')
+            elif job.output_format == 'launcher-shaders':
+                msg = f'Shader update exported to {where}.'
             elif job.output_format == 'wup-update':
                 msg += ' Install the update to the same device as the matching base game. Keep the base game and its saves installed.'
             else: msg += ' If an older build of it is installed, delete that first.'

@@ -51,6 +51,24 @@ class DlpContentTest(unittest.TestCase):
         self.assertTrue(self.copy(card(ncch(self.body))))
         self.assertEqual(self.output.read_bytes(), self.body)
 
+    def test_manual_uses_partition_one_and_is_packaged_separately(self):
+        manual = ncch(self.body)
+        image = bytearray(card() + manual)
+        struct.pack_into('<II', image, 0x128, 2, len(manual) // 0x200)
+        self.image.write_bytes(image)
+        dump = dumps.Dump(str(self.image))
+        try:
+            self.assertTrue(dumps.copy_manual(dump, str(self.root)))
+            self.assertFalse(dumps.copy_dlp(dump, str(self.root)))
+        finally:
+            dump.f.close()
+        out = self.root / 'build'
+        (out / 'title/content').mkdir(parents=True)
+        info = dict(slug='test', title_id=TITLE, name='Synthetic', product='TEST')
+        with mock.patch.object(pipeline, 'tool', return_value=mock.Mock()):
+            pipeline.make_title(str(self.root), str(out), info)
+        self.assertEqual((out / 'title/content/manual.romfs').read_bytes(), self.body)
+
     def test_cia_uses_content_index_not_row(self):
         child = ncch(self.body)
         self.image.write_bytes(bytes(0x200) + child)
@@ -73,7 +91,7 @@ class DlpContentTest(unittest.TestCase):
         with mock.patch.object(dumps.decrypt, '_full_decrypted', side_effect=decrypt):
             self.assertTrue(self.copy(card(encrypted)))
         self.assertEqual(self.output.read_bytes(), self.body)
-        self.assertFalse(list(self.root.glob('.dlp-*')))
+        self.assertFalse(list(self.root.glob('.content-*')))
 
     def test_bad_envelopes_preserve_last_output(self):
         good = card(ncch(self.body))
@@ -93,7 +111,7 @@ class DlpContentTest(unittest.TestCase):
                     self.copy(data)
                 self.assertEqual(self.output.read_bytes(), b'last good archive')
                 self.assertFalse(Path(str(self.output) + '.part').exists())
-                self.assertFalse(list(self.root.glob('.dlp-*')))
+                self.assertFalse(list(self.root.glob('.content-*')))
 
     def test_short_read_during_copy_preserves_output(self):
         original = dumps.FileSlice.pread

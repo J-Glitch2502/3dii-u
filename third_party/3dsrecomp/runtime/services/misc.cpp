@@ -193,10 +193,14 @@ struct Ac : Service {
             ipc.static_desc(2, 0, 0x200);
             break;
         }
-        case 0x0004:  // ConnectAsync
+        case 0x0004: {  // ConnectAsync
+            // The completion event follows the PID and copy-handle descriptors.
+            // Word 5 describes the config buffer.
+            const auto event = get<Event>(ipc[4]);
             ipc.ok();
-            if (auto ev = get<Event>(ipc[5])) ev->signal();
+            if (event) event->signal();
             break;
+        }
         case 0x0005:  // GetConnectResult
             ipc.result(0xE0A09D2E);  // not connected
             break;
@@ -392,6 +396,7 @@ struct Boss : Service {
             ipc.ok(2);
             ipc.set(2, 0);
             break;
+        case 0x0404:  // GetAppNewFlag
         case 0x0006:  // GetOptoutFlag
             ipc.ok(2);
             ipc.set(2, 0);
@@ -400,6 +405,50 @@ struct Boss : Service {
             ipc.ok();
             break;
         }
+        default:
+            unimplemented(ipc);
+        }
+    }
+};
+
+// There are no automatic download tasks in the local Converter library.
+struct Nim : Service {
+    SERVICE_CHECKPOINT(Nim)
+    using Service::Service;
+    void handle(IPC &ipc) override {
+        switch (ipc.cmd()) {
+        case 0x0005:  // GetBackgroundEventForMenu
+        case 0x0006:  // GetBackgroundEventForNews
+            ipc.ok(1, 2);
+            ipc.handles(2, {std::make_shared<Event>()});
+            break;
+        case 0x000A:  // GetBackgroundProgress
+            // The offline service has no active download. Initialize the entire
+            // progress record, which HOME reads even when the request has no input.
+            ipc.ok(11);
+            for (u32 word = 2; word <= 11; ++word) ipc.set(word, 0);
+            break;
+        case 0x0014:  // CancelAsyncCall: offline requests complete immediately.
+            ipc.ok();
+            break;
+        case 0x0011:  // UpdateAutoTitleDownloadTasksAsync
+        case 0x0012: {  // StartPendingAutoTitleDownloadTasksAsync
+            auto complete = std::make_shared<Event>();
+            complete->signal();
+            ipc.ok(1, 2);
+            ipc.handles(2, {complete});
+            break;
+        }
+        case 0x0013:  // GetAsyncResult
+            ipc.ok(3);
+            ipc.set(2, 0);
+            ipc.set(3, 0);
+            break;
+        case 0x0015:  // IsPendingAutoTitleDownloadTasks
+        case 0x0016:  // GetNumAutoTitleDownloadTasks
+            ipc.ok(2);
+            ipc.set(2, 0);
+            break;
         default:
             unimplemented(ipc);
         }
@@ -467,10 +516,13 @@ struct Mic : Service {
             pos += step;
             if (end - pos < step) {
                 buf_full->signal();
-                if (!loop) stop();
+                if (loop) pos = start;
+                else stop();
             }
         }
-        w32(mem->backing + mem->size - 4, pos);
+        // MIC publishes an offset within the sampling window. A looping
+        // reader needs a cursor within the ring even at the exact wrap point.
+        w32(mem->backing + mem->size - 4, pos - start);
         if (sampling) {
             // Keep the sampling clock across a late callback, with bounded catch-up after a long pause.
             const u64 now = now_ns(), catch_up = 9 * tick_period;
@@ -504,6 +556,7 @@ struct Mic : Service {
                 loop = ipc[5] & 1;
                 sampling = true;
                 sample_remainder = 0;
+                w32(mem->backing + mem->size - 4, 0);
                 LOG("[mic] sampling at %u Hz, encoding %u, %u bytes%s\n", rate, encoding, end - start, loop ? ", looped" : "");
                 mic_host_start();
                 const u32 g = generation;
@@ -1049,6 +1102,85 @@ struct Am : Service {
     void handle(IPC &ipc) override {
         const u32 not_found = 0xD8A08078;  // AM, invalid state, not found
         switch (ipc.cmd()) {
+        case 0x0001: {  // GetNumPrograms(media)
+            const auto titles = (ipc[1] & 0xff) == 1 ? converter_library_titles() : std::vector<u64>{};
+            ipc.ok(2);
+            ipc.set(2, static_cast<u32>(titles.size()));
+            break;
+        }
+        case 0x0002: {  // GetProgramList(count, media, [title IDs])
+            const u8 media = static_cast<u8>(ipc[2]);
+            const auto titles = media == 1 ? converter_library_titles() : std::vector<u64>{};
+            const u32 count = std::min<u32>(ipc[1], titles.size());
+            VLOG("[am] GetProgramList media=%u requested=%u available=%u\n",
+                 unsigned(media), ipc[1], static_cast<u32>(titles.size()));
+            if (count && ipc.mapped_output_error(3, count * 8)) {
+                ipc.result(RES_INVALID_COMBINATION, 2);
+                ipc.set(2, 0);
+                break;
+            }
+            for (u32 i = 0; i < count; ++i) w64(ipc[4] + i * 8, titles[i]);
+            ipc.ok(2);
+            ipc.set(2, count);
+            break;
+        }
+        case 0x0003: {  // GetProgramInfos(media, count, [title IDs], [title infos])
+            const u32 count = ipc[2], ids = ipc[4], out = ipc[6];
+            if (count > UINT32_MAX / 24 || count * 8 > ipc[3] >> 4 ||
+                !guest_readable(ids, count * 8) || ipc.mapped_output_error(5, count * 24)) {
+                ipc.result(RES_INVALID_COMBINATION);
+                break;
+            }
+            for (u32 i = 0; i < count; ++i) {
+                const u64 title = r64(ids + i * 8);
+                const u32 entry = out + i * 24;
+                w64(entry, title);
+                w64(entry + 8, 0);
+                w32(entry + 16, 0);
+                w32(entry + 20, 0);
+            }
+            ipc.ok(1, 4);
+            for (int i = 0; i < 4; ++i) ipc.set(2 + i, ipc[3 + i]);
+            break;
+        }
+        case 0x0008:  // GetNumTickets
+            ipc.ok(2);
+            ipc.set(2, static_cast<u32>(converter_library_titles().size()));
+            break;
+        case 0x0009: {  // GetTicketList: report local Converter library ownership.
+            const auto titles = converter_library_titles();
+            const size_t start = std::min<size_t>(ipc[2], titles.size());
+            const u32 count = std::min<size_t>(ipc[1], titles.size() - start);
+            if (count && ipc.mapped_output_error(3, count * 8)) {
+                ipc.result(RES_INVALID_COMBINATION, 2);
+                ipc.set(2, 0);
+                break;
+            }
+            for (u32 i = 0; i < count; ++i) w64(ipc[4] + i * 8, titles[start + i]);
+            ipc.ok(2, 2);
+            ipc.set(2, count);
+            ipc.set(3, ipc[3]);
+            ipc.set(4, ipc[4]);
+            break;
+        }
+        case 0x0013:  // NeedsCleanup
+            ipc.ok(2);
+            ipc.set(2, 0);
+            break;
+        case 0x0019:  // QueryAvailableTitleDatabase
+            ipc.ok(2);
+            ipc.set(2, (ipc[1] & 0xff) <= 1);
+            break;
+        case 0x0025: {  // CheckContentRights for locally supplied titles
+            const u64 title = u64(ipc[1]) | (u64(ipc[2]) << 32);
+            const bool present = title == g_game.program_id || !system_archive_path(title).empty() ||
+                                 !converter_title_icon(title).empty();
+            VLOG("[am] CheckContentRights title=%016llx index=%u present=%u\n",
+                 (unsigned long long)title, ipc[3] & 0xffff, unsigned(present));
+            ipc.ok(2);
+            ipc.set(2, present && (ipc[3] & 0xffff) == 0);
+            break;
+        }
         case 0x1001: {  // GetDLCContentInfoCount(media type, title id)
             auto r = dlc_contents((u64)ipc[2] | (u64)ipc[3] << 32);
             if (r.empty()) {
@@ -1143,6 +1275,8 @@ void register_misc() {
     register_service(std::make_shared<Ndm>("ndm:u"));
     register_service(std::make_shared<Cecd>("cecd:u"));
     register_service(std::make_shared<Boss>("boss:U"));
+    register_service(std::make_shared<Boss>("boss:P"));
+    register_service(std::make_shared<Nim>("nim:u"));
     register_service(std::make_shared<Mic>("mic:u"));
     register_service(std::make_shared<Ir>("ir:USER"));
     register_service(std::make_shared<Iru>("ir:u"));
@@ -1150,6 +1284,7 @@ void register_misc() {
     if (!register_room_uds())
 #endif
     register_service(std::make_shared<Uds>("nwm::UDS"));
+    register_service(std::make_shared<Am>("am:sys"));
     register_service(std::make_shared<Am>("am:app"));  // was Generic: NSMB2's Coin Rush read its own request back as thousands of DLC tickets (2026-11-07)
     register_service(std::make_shared<DlpSrvr>("dlp:SRVR"));
     register_service(std::make_shared<DlpFkcl>("dlp:FKCL"));

@@ -1,6 +1,7 @@
 """Failure injection for replacing a built WUP or its SD-card copy; all files are synthetic."""
 import os
 import hashlib
+import json
 from pathlib import Path
 import struct
 import subprocess
@@ -14,6 +15,7 @@ import pipeline
 
 def fake_title(_game_dir, out, *_args, **_kwargs):
     title = Path(out) / 'title'
+    (title / 'content').mkdir(parents=True, exist_ok=True)
     for folder, name in (('code', 'app.xml'), ('meta', 'meta.xml')):
         (title / folder).mkdir(parents=True, exist_ok=True)
         (title / folder / name).write_text('<title><title_version>0</title_version></title>', encoding='ascii')
@@ -45,6 +47,95 @@ class OutputTests(unittest.TestCase):
     def tearDown(self):
         assert self.source.resolve().is_relative_to(self.root) and self.target.resolve().is_relative_to(self.root)
         self.temp.cleanup()
+
+    def test_launcher_shader_package_publishes_only_complete_exports(self):
+        shaders = self.root / 'shaders'
+        shaders.mkdir()
+        game = self.root / 'game'
+        game.mkdir()
+        for name in ('code.bin', 'exheader.bin'):
+            (game / name).write_bytes(name.encode())
+        for name in ('shaders.gsh', 'shaders.idx'):
+            (shaders / name).write_bytes(name.encode())
+        inputs = {'program_id': '0004000000033500', 'game_version': 0, 'update': None, 'dlc': None}
+        with self.assertRaises(FileNotFoundError):
+            pipeline.export_launcher_shaders(self.root, shaders, game, inputs)
+        inbox = self.root / '3ds-converter' / 'inbox'
+        self.assertEqual(list(inbox.iterdir()), [])
+
+        (shaders / 'fallback-shaders.bin').write_bytes(b'GX2 fallback')
+        package = pipeline.export_launcher_shaders(self.root, shaders, game, inputs)
+        self.assertEqual(list(inbox.iterdir()), [package])
+        manifest = json.loads((package / 'manifest.json').read_text())
+        self.assertEqual(manifest['kind'], 'shaders')
+        self.assertEqual(manifest['storage'], 'sd')
+        self.assertEqual(manifest['inputs'], inputs)
+        self.assertEqual(set(manifest['files']), {'shaders.gsh', 'shaders.idx', 'fallback-shaders.bin'})
+        for name, record in manifest['files'].items():
+            payload = (package / name).read_bytes()
+            self.assertEqual(record, {'size': len(payload), 'sha256': hashlib.sha256(payload).hexdigest()})
+        installed = {'library_namespace': manifest['library_namespace'], 'inputs': inputs,
+                     'effective': [{'path': name, 'sha256': digest} for name, digest in manifest['program_sha256'].items()]}
+        store = self.root / 'shader-store'
+        first = pipeline.launcher_shaders.install(package, store, installed, manifest['shader_contract'])
+        (shaders / 'shaders.idx').write_bytes(b'new index')
+        update = pipeline.export_launcher_shaders(self.root, shaders, game, inputs, storage='usb')
+        self.assertEqual(json.loads((update / 'manifest.json').read_text())['storage'], 'usb')
+        active = store / 'games' / inputs['program_id'] / 'active.json'
+        (update / 'shaders.idx').write_bytes(b'bad index')
+        with self.assertRaisesRegex(ValueError, 'checksum'):
+            pipeline.launcher_shaders.install(update, store, installed, manifest['shader_contract'])
+        self.assertEqual(json.loads(active.read_text()), {'current': first, 'previous': None})
+        (update / 'shaders.idx').write_bytes(b'new index')
+        second = pipeline.launcher_shaders.install(update, store, installed, manifest['shader_contract'])
+        self.assertEqual(json.loads(active.read_text()), {'current': second, 'previous': first})
+        self.assertEqual(len(list((store / 'blobs').iterdir())), 4)
+        previous_index = store / 'blobs' / manifest['files']['shaders.idx']['sha256']
+        previous_index.write_bytes(b'modifiedxxx')
+        with self.assertRaisesRegex(ValueError, 'checksum'):
+            pipeline.launcher_shaders.rollback(store, installed, manifest['shader_contract'])
+        self.assertEqual(json.loads(active.read_text()), {'current': second, 'previous': first})
+        previous_index.write_bytes(b'shaders.idx')
+        self.assertEqual(pipeline.launcher_shaders.rollback(store, installed, manifest['shader_contract']), first)
+        self.assertEqual(json.loads(active.read_text()), {'current': first, 'previous': second})
+
+
+
+    def test_preserved_programs_and_effective_content_have_distinct_hashes(self):
+        from types import SimpleNamespace
+        retained = self.root / 'retained'
+        content = self.root / 'content'
+        content.mkdir()
+        for index, role in enumerate(('base', 'update')):
+            code = bytes([index + 1]) * 32
+            header = bytes(0x800)
+            ncch_header = bytearray(0x200)
+            ncch_header[0x160:0x180] = hashlib.sha256(header[:0x400]).digest()
+            dump = SimpleNamespace(program=lambda: SimpleNamespace(
+                pread=lambda offset, size: header if offset else ncch_header))
+            with mock.patch.object(pipeline.dumps, 'exefs_files', return_value={'.code': code, 'icon': b'icon'}), mock.patch.object(pipeline.dumps, 'copy_romfs'):
+                pipeline.dumps.extract_program(dump, str(content), preserve_program=retained / role)
+        (content / 'code.bin').write_bytes(b'modded code')
+        (content / 'romfs.bin').write_bytes(b'base assets')
+        (content / 'update_romfs.bin').write_bytes(b'update assets')
+        entries = self.root / 'functions.txt'
+        entries.write_text('0x100000\n')
+        pipeline.package_conversion_inputs(retained, content, {'program_id': 'test'}, 'resumable', entries)
+        manifest = json.loads((content / 'conversion-inputs/manifest.json').read_text())
+        self.assertEqual(manifest['mode'], 'resumable')
+        self.assertEqual(manifest['library_namespace'], pipeline.CONVERTER_LIBRARY_NAMESPACE)
+        retained_paths = {record['path'] for record in manifest['retained']}
+        self.assertTrue({'conversion-inputs/base/code.bin', 'conversion-inputs/update/code.bin',
+                         'conversion-inputs/base/exefs/00.bin', 'conversion-inputs/update/exefs/00.bin',
+                         'conversion-inputs/functions.txt'} <= retained_paths)
+        self.assertNotEqual((content / 'conversion-inputs/base/code.bin').read_bytes(),
+                            (content / 'conversion-inputs/update/code.bin').read_bytes())
+        self.assertEqual({record['path'] for record in manifest['effective']},
+                         {'code.bin', 'exheader.bin', 'romfs.bin', 'update_romfs.bin'})
+        for record in manifest['retained'] + manifest['effective']:
+            payload = (content / record['path']).read_bytes()
+            self.assertEqual(record['size'], len(payload))
+            self.assertEqual(record['sha256'], hashlib.sha256(payload).hexdigest())
 
     def test_disk_estimate_for_unpacked_cemu_checks(self):
         gib = 1 << 30
@@ -178,7 +269,7 @@ def build_shaders(*args): pass
             title_id, unique = 0x0004000000086300, 0x00086300
             product, name = 'CTR-P-TEST', 'Retry test'
             encrypted = lambda self: False
-            dlp_source = lambda self: None
+            optional_content_source = lambda self, index, label: None
             read_names = lambda self: None
             f = mock.Mock()
 
@@ -223,7 +314,6 @@ def build_shaders(*args): pass
             self.assertEqual(completed[0].read_bytes(), fake_tmd(b'completed WUP'))
 
     def test_compiler_policy_and_discovery_without_learned_assets(self):
-        import json
         import types
         with open(Path(__file__).with_name('compat.json'), encoding='utf-8') as f:
             profile = json.load(f)['0004000000033500']
@@ -253,7 +343,17 @@ def build_shadergen(*args): return 'unused'
 def build_code(g, args):
     global built
     built = g
-def build_shaders(*args): pass
+    g.runtime_flags = args.extra_flags
+    g.module_runtime = getattr(args, 'module_runtime', False)
+def build_game_module(g, args):
+    module = g.out + '/module.rpl'
+    with open(module, 'wb') as output:
+        output.write(b'factory module')
+    return module
+def functions_list(g):
+    return g.extra_functions
+def build_shaders(g, args):
+    g.pc_shaders_built = True
 ''')
         upstream = engine / 'tools/upstream.txt'
         learned = engine / 'games' / profile['slug'] / 'functions.txt'
@@ -264,7 +364,7 @@ def build_shaders(*args): pass
             title_id, unique = 0x0004000000033500, 0x00033500
             product, name = 'CTR-P-AQEE', 'Policy test'
             encrypted = lambda self: False
-            dlp_source = lambda self: None
+            optional_content_source = lambda self, index, label: None
             read_names = lambda self: None
             f = mock.Mock()
 
@@ -282,6 +382,7 @@ def build_shaders(*args): pass
             (False, True, True, False, None, None, True, True),
             (False, False, False, True, '0x100000\n', '0x100000\n', False, True),
             (False, False, True, True, None, None, True, True),
+            (False, False, False, False, None, None, False, True),
         ]
         for number, (cold, updated, explicit, changed, local, other, mixed, discover) in enumerate(cases):
             with self.subTest(case=number):
@@ -292,7 +393,12 @@ def build_shaders(*args): pass
                 build = self.root / f'build-{number}'
                 argv = ['pipeline.py', '--game', 'made-up.3ds', '--otp', 'unused', '--out', str(self.root / 'out'), '--keep']
                 argv += (['--cold'] if cold else []) + (['--update', 'update.cia'] if updated else [])
+                if cold:
+                    argv += ['--precompiled-shaders-only']
                 argv += (['--mixed'] if explicit else []) + (['--mod', 'mod.zip'] if changed else [])
+                module_base = number == len(cases) - 1
+                if module_base:
+                    argv += ['--module-base']
                 with ExitStack() as stack:
                     for owner, name, value in ((pipeline, 'ROOT', str(engine)), (pipeline, 'WORK', str(engine)),
                             (pipeline, 'BUILD', str(build)), (pipeline, 'WORK_GAMES', str(build / 'builder_work')),
@@ -304,16 +410,24 @@ def build_shaders(*args): pass
                             (pipeline.shutil, 'disk_usage', mock.Mock(free=1 << 40))):
                         stack.enter_context(mock.patch.object(owner, name, return_value=value))
                     stack.enter_context(mock.patch.object(pipeline.dumps, 'Dump', side_effect=lambda p: update if p == 'update.cia' else game))
-                    stack.enter_context(mock.patch.object(pipeline.dumps, 'extract_program', side_effect=lambda d, p, _: (Path(p) / 'code.bin').write_bytes(b'code')))
+                    stack.enter_context(mock.patch.object(pipeline.dumps, 'extract_program', side_effect=lambda d, p, _, **kw: (Path(p) / 'code.bin').write_bytes(b'code')))
                     stack.enter_context(mock.patch.object(pipeline.mods, 'Mod', return_value=types.SimpleNamespace(changes_code=lambda: changed, close=lambda: None)))
                     stack.enter_context(mock.patch.object(pipeline.mods, 'apply'))
                     stack.enter_context(mock.patch.object(pipeline.wup_update, 'remember_base', return_value={}))
                     stack.enter_context(mock.patch.object(pipeline, 'make_title', side_effect=fake_title))
+                    retained = stack.enter_context(mock.patch.object(pipeline, 'package_conversion_inputs'))
                     stack.enter_context(mock.patch.object(pipeline, 'pack_wup'))
                     commands = stack.enter_context(mock.patch.object(pipeline.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, '')))
                     pipeline.main()
                     built = pipeline.sys.modules['build3ds'].built
                     self.assertEqual(built.mixed_called, mixed)
+                    expected_flags = '-DRECOMP_MODULES' if module_base else '-DRECOMP_PRECOMPILED_SHADERS_ONLY' if cold else None
+                    self.assertEqual(built.runtime_flags, expected_flags)
+                    self.assertEqual(built.module_runtime, module_base)
+                    if module_base:
+                        retained.assert_called_once()
+                        self.assertEqual((Path(built.out) / 'title/content/converter-factory.rpl').read_bytes(), b'factory module')
+                    self.assertTrue(built.pc_shaders_built)
                     self.assertEqual([Path(c.args[0][1]).name for c in commands.call_args_list],
                                      ['find_entries.py', 'cro_entries.py'] if discover else [])
                     self.assertEqual(Path(built.extra_functions).exists(), local is not None and bool(local) and not (cold or updated or changed))

@@ -65,6 +65,7 @@ class UpdateTests(unittest.TestCase):
     self.assertFalse((out/'content/no_menu').exists())
     links=json.loads((out/'.3dii-base-links.json').read_text())['files']
     self.assertEqual(links[u.BASE_MARKER],65)
+    self.assertEqual(links[u.BASE_BUILD_TIME],(base/'content'/u.BASE_BUILD_TIME).stat().st_size)
     self.assertNotIn('language.txt',links)
     self.assertNotIn('menu_shortcut.txt',links)
     self.assertNotIn('no_menu',links)

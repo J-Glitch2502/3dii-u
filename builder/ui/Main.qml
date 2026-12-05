@@ -30,7 +30,7 @@ ApplicationWindow {
     property bool showLog: false
     property int openFaq: -1
     readonly property bool narrow: width < 1100
-    readonly property bool missingFiles: !app.otpOk || !app.sysOk || (app.keysNeeded && !app.keysOk)
+    readonly property bool missingFiles: (app.outputFormat !== "launcher-shaders" && (!app.otpOk || !app.sysOk)) || (app.keysNeeded && !app.keysOk)
     property Item lastFocus: null
     onActiveFocusItemChanged: if (activeFocusItem && !blocked) lastFocus = activeFocusItem
     onBlockedChanged: if (!blocked) Qt.callLater(() => { if (lastFocus && lastFocus.visible && lastFocus.enabled) lastFocus.forceActiveFocus() })
@@ -1178,10 +1178,21 @@ ApplicationWindow {
                                     SRow {
                                         title: tr("Output format")
                                         ComboBox {
-                                            property var keys: ["wup", "wup-update", "homebrew"]
-                                            model: [tr("WUP install"), tr("WUP update"), tr("Homebrew")]
+                                            property var keys: ["wup", "wup-update", "homebrew", "launcher-shaders"]
+                                            model: [tr("WUP install"), tr("WUP update"), tr("Homebrew"), tr("Shared shader update")]
                                             currentIndex: keys.indexOf(app.outputFormat)
                                             onActivated: index => app.setOutputFormat(keys[index])
+                                        }
+                                    }
+                                    SRow {
+                                        visible: app.outputFormat !== "launcher-shaders" && (app.outputFormat !== "homebrew" || app.homebrewParts !== "shaders")
+                                        title: tr("Shader compilation")
+                                        sub: tr("The PC precompiles known shaders. The Wii U can compile supported shaders missing from the build.")
+                                        CheckBox {
+                                            text: tr("Compile missing shaders on Wii U")
+                                            checked: app.compileShaderMisses
+                                            enabled: !app.building
+                                            onToggled: app.setCompileShaderMisses(checked)
                                         }
                                     }
                                     SRow {
@@ -1200,7 +1211,7 @@ ApplicationWindow {
                                         }
                                     }
                                     SRow {
-                                        visible: app.outputFormat !== "homebrew"
+                                        visible: app.outputFormat === "wup" || app.outputFormat === "wup-update"
                                         title: app.outputFormat === "wup-update" ? tr("Update version") : tr("Base version")
                                         SpinBox {
                                             editable: true; from: app.outputFormat === "wup-update" ? 1 : 0; to: 65535
@@ -1584,6 +1595,20 @@ ApplicationWindow {
                 visible: win.page === "settings"
                 Header { title: tr("Settings") }
                 UpdateCard { }
+                Panel {
+                    title: tr("Shared shader library")
+                    SRow {
+                        title: tr("Storage on the Wii U")
+                        sub: tr("Choose where the launcher should keep shader updates.")
+                        ComboBox {
+                            property var keys: ["usb", "sd"]
+                            model: [tr("USB storage"), tr("SD card")]
+                            currentIndex: keys.indexOf(app.launcherShaderStorage)
+                            enabled: !win.busy
+                            onActivated: index => app.setLauncherShaderStorage(keys[index])
+                        }
+                    }
+                }
                 Panel {
                     title: tr("Your files")
                     sub: tr("They stay on this PC. The Builder never shows or keeps keys.")

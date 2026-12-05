@@ -1,5 +1,7 @@
 // The Wii U frontend: guest threads share core 1 (the 2 MB L2), the GPU work runs on core 2, input and audio on core 0.
 // VBlank timing mirrors runtime/frontend.cpp. Files: the game in the title's content, saves in the title's save storage on the console (save_storage.cpp); the log goes to the PC over the network (net_console.cpp).
+#include "launcher_shader_store.h"
+#include "converter_pair.h"
 #include <coreinit/context.h>
 #include <coreinit/debug.h>
 #include <coreinit/dynload.h>
@@ -62,6 +64,9 @@
 #include "checkpoint.h"
 
 static const char *const CONTENT_DIR = "fs:/vol/content";
+#ifdef RECOMP_MODULES
+static bool queue_converter_return();
+#endif
 void rt_log_sync();
 static volatile bool want_log_sync, want_dump, crash_pending;
 static volatile u32 want_hang_dump, card_passes;  // want_hang_dump: seconds without drawing, plus one
@@ -165,6 +170,9 @@ static volatile bool route_quit;
 void frontend_live_key(const std::string &key) {  // a route's "KEY <name>"
     if (key == "menu") wiiu::menu_input(0, true);
     if (key != "quit") return;
+#ifdef RECOMP_MODULES
+    if (queue_converter_return()) return;
+#endif
     if (wiiu::debug_flag("cemu")) route_quit = true;
     else wiiu::menu_quit_now();
 }
@@ -591,6 +599,10 @@ static int hid_thread(int, void *) {
             wiiu::keyboard_input(presses, tap, px, py);
             wiiu::mii_selector_input(presses, tap, px, py);
         }
+#ifdef RECOMP_MODULES
+        if (!leaving && wiiu::menu_wants_converter_home() && queue_converter_return()) leaving = true;
+#endif
+        if (!leaving && wiiu::menu_wants_converter_home() && wiiu::return_to_converter_home()) leaving = true;
         if (!leaving && wiiu::menu_wants_quit()) {
             leaving = true;
             SYSLaunchMenu();
@@ -917,6 +929,9 @@ static int card_thread(int, void *) {
             const struct mallinfo m = mallinfo();
             LOG("[wiiu] memory: %u KB in use, %u KB taken from the system, top at %p\n", (u32)m.uordblks >> 10, (u32)m.arena >> 10, sbrk(0));
         }
+#ifdef RECOMP_MODULES
+        wiiu::confirm_launcher_module();
+#endif
         wiiu::save_flush(false);
         // a live.txt means a test run, likely in Cemu, which gets killed rather than quit
         if (want_log_sync || (kernel::g_live_path && pass % 150 == 0) || (kMeasure && pass % 50 == 0)) {
@@ -1127,6 +1142,160 @@ static void read_console_mii_maker() {
     OSDynLoad_Release(save);
 }
 
+#ifdef RECOMP_MODULES
+static constexpr u64 converter_application_category = 0x0004000000000000ull;
+static constexpr u32 converter_return_request = 0xffffffffu;
+static constexpr u32 converter_manual_request = 0xfffffffeu;
+static constexpr char converter_manual_base[] = "fs:/vol/save/common/converter-manual";
+static constexpr char converter_manual_boot[] = "fs:/vol/save/common/converter-next-manual";
+static bool converter_manual_active;
+static std::atomic<bool> converter_manual_pending{false};
+
+static std::atomic<u32> converter_launch_request{0};
+static std::string converter_module_source = "fs:/vol/save/common/converter-module.rpl";
+static std::string converter_content = CONTENT_DIR;
+static constexpr char converter_boot_selection[] = "fs:/vol/save/common/converter-next-title";
+static constexpr char converter_boot_temporary[] = "fs:/vol/save/common/converter-next-title.new";
+
+static std::string installed_converter_game(u64 title) {
+    if ((title >> 32) != (converter_application_category >> 32) ||
+        !static_cast<u32>(title) || static_cast<u32>(title) == converter_return_request) return {};
+    char dir[80];
+    snprintf(dir, sizeof dir, "fs:/vol/save/common/converter-games/%016llx",
+             static_cast<unsigned long long>(title));
+    const std::string base(dir);
+    std::error_code error;
+    const auto module_size = std::filesystem::file_size(base + "/module.rpl", error);
+    if (error || !module_size || module_size > (64u << 20)) return {};
+    if (!std::filesystem::is_regular_file(base + "/content/code.bin", error) || error ||
+        !std::filesystem::is_regular_file(base + "/content/romfs.bin", error) || error) return {};
+    FILE *file = fopen((base + "/content/exheader.bin").c_str(), "rb");
+    if (!file) return {};
+    u8 program[8];
+    const bool read = fseek(file, 0x200, SEEK_SET) == 0 &&
+                      fread(program, 1, sizeof program, file) == sizeof program;
+    fclose(file);
+    if (!read) return {};
+    for (unsigned i = 0; i < sizeof program; ++i)
+        if (program[i] != static_cast<u8>(title >> (i * 8))) return {};
+    return base;
+}
+
+static std::string converter_manual_archive(const u8 *data) {
+    u64 title = 0;
+    for (unsigned byte = 0; byte < 8; ++byte) title |= u64(data[8 + byte]) << (8 * byte);
+    const auto game = installed_converter_game(title);
+    if (game.empty()) return {};
+    const std::string path = game + "/content/manual.romfs";
+    std::error_code error;
+    return std::filesystem::is_regular_file(path, error) ? path : std::string{};
+}
+
+static bool queue_converter_manual(const u8 *data, u32 size) {
+    if (g_game.program_id != 0x0004003000008f02ull || size != 0x18 || converter_manual_pending.load()) return false;
+    std::error_code error;
+    if (converter_manual_archive(data).empty() ||
+        !std::filesystem::is_regular_file(std::string(converter_manual_base) + "/module.rpl", error)) return false;
+    FILE *file = fopen(converter_boot_temporary, "wb");
+    if (!file) return false;
+    const bool written = fwrite(data, 1, size, file) == size;
+    const bool closed = fclose(file) == 0;
+    if (!written || !closed || rename(converter_boot_temporary, converter_manual_boot) != 0) {
+        remove(converter_boot_temporary);
+        return false;
+    }
+    converter_manual_pending.store(true);
+    return true;
+}
+
+bool kernel::handle_converter_guest_exit() {
+    if (converter_manual_pending.exchange(false)) {
+        converter_launch_request.store(converter_manual_request);
+        return true;
+    }
+    if (converter_manual_active) {
+        converter_launch_request.store(converter_return_request);
+        return true;
+    }
+    return false;
+}
+
+static void select_converter_boot() {
+    if (FILE *manual = fopen(converter_manual_boot, "rb")) {
+        u8 args[0x18];
+        const bool valid = fread(args, 1, sizeof args, manual) == sizeof args && fgetc(manual) == EOF && !ferror(manual);
+        fclose(manual);
+        const auto archive = valid ? converter_manual_archive(args) : std::string{};
+        if (remove(converter_manual_boot) == 0 && !archive.empty()) {
+            wiiu::save_flush(true);
+            converter_content = std::string(converter_manual_base) + "/content";
+            converter_module_source = std::string(converter_manual_base) + "/module.rpl";
+            converter_manual_active = true;
+            kernel::set_manual_startup_argument(args, sizeof args);
+            kernel::configure_manual_archive(archive);
+            return;
+        }
+    }
+    FILE *file = fopen(converter_boot_selection, "rb");
+    if (!file) return;
+    char id[17] = {};
+    const bool read = fread(id, 1, 16, file) == 16 && fgetc(file) == EOF && !ferror(file);
+    fclose(file);
+    if (remove(converter_boot_selection) != 0) {
+        LOG("[converter] could not consume the boot selection\n");
+        return;
+    }
+    wiiu::save_flush(true);
+    if (!read || strspn(id, "0123456789abcdefABCDEF") != 16) return;
+    const std::string base = installed_converter_game(strtoull(id, nullptr, 16));
+    if (!base.empty()) {
+        converter_content = base + "/content";
+        converter_module_source = base + "/module.rpl";
+    }
+}
+
+static bool prepare_converter_launch(u64 title) {
+    return !installed_converter_game(title).empty();
+}
+
+static bool queue_converter_launch(u64 title) {
+    if (!prepare_converter_launch(title)) return false;
+    u32 expected = 0;
+    return converter_launch_request.compare_exchange_strong(expected, static_cast<u32>(title));
+}
+
+static bool queue_converter_return() {
+    if (converter_content == CONTENT_DIR) return false;
+    converter_launch_request.store(converter_return_request);
+    return true;
+}
+
+static void dispatch_converter_launch(u32 low) {
+    if (low == converter_return_request || low == converter_manual_request) {
+        wiiu::save_flush(true);
+        OSReport("[converter] %s\n", low == converter_manual_request ? "starting the Manual viewer" : "returning to HOME");
+        SYSRelaunchTitle(0, nullptr);
+        return;
+    }
+    const u64 title = converter_application_category | low;
+    FILE *file = fopen(converter_boot_temporary, "wb");
+    if (!file) {
+        LOG("[converter] could not write the boot selection\n");
+        return;
+    }
+    const bool written = fprintf(file, "%016llx", static_cast<unsigned long long>(title)) == 16;
+    const bool closed = fclose(file) == 0;
+    if (!written || !closed || rename(converter_boot_temporary, converter_boot_selection) != 0) {
+        remove(converter_boot_temporary);
+        LOG("[converter] could not publish the boot selection\n");
+        return;
+    }
+    wiiu::save_flush(true);
+    LOG("[converter] restarting shared runtime for %016llx\n", static_cast<unsigned long long>(title));
+    SYSRelaunchTitle(0, nullptr);
+}
+#endif
+
 void frontend_run() {
     wiiu::profile_this_core();
     OSInitEvent(&video_job, FALSE, OS_EVENT_MODE_AUTO);
@@ -1154,6 +1323,11 @@ void frontend_run() {
     OSTime next_clock = OSGetSystemTime();
     u64 frames = 0;
     while (WHBProcIsRunning() && !route_quit) {
+        wiiu::dispatch_converter_pair();
+#ifdef RECOMP_MODULES
+        if (const u32 title = converter_launch_request.exchange(0))
+            dispatch_converter_launch(title);
+#endif
         // While the HOME Menu is up nothing may touch GX2, and with no VBlanks the game waits. WHBProcIsRunning blocks until we're back.
         if (gpu_pause) {
             if (!foreground_back) continue;
@@ -1286,6 +1460,119 @@ static BOOL on_program(OSContext *c) { return on_exception(c, "program exception
 
 extern "C" const char g_build_stamp[];  // tools/win/build3ds.py writes it at every link
 
+#ifdef RECOMP_MODULES
+#include "converted_module.h"
+
+namespace gpu {
+void set_module_geometry(const void *table, u32 count);
+}
+
+static std::string stage_converted_module(const std::string &source, const char *suffix) {
+    namespace fs = std::filesystem;
+    char relative[96];
+    snprintf(relative, sizeof(relative), "3ds-converter/boot/%016llx%s.rpl",
+             (unsigned long long)OSGetTitleID(), suffix);
+    const fs::path destination = fs::path("fs:/vol/external01") / relative;
+    const fs::path temporary = destination.string() + ".new";
+    std::error_code error;
+    const auto fail = [&](const char *step, const std::error_code &failure) {
+        OSReport("[converter] module staging %s failed (%d): %s\n", step, failure.value(), source.c_str());
+        return std::string{};
+    };
+    const auto size = fs::file_size(source, error);
+    if (error || !size || size > (64u << 20)) return fail("source size", error);
+    fs::create_directories(destination.parent_path(), error);
+    if (error) return fail("create directory", error);
+    // FAT may reject renaming over an existing boot copy. This path is only
+    // scratch space, and the source remains available if publication fails.
+    fs::remove(temporary, error);
+    if (error) return fail("remove temporary copy", error);
+    if (!fs::copy_file(source, temporary, fs::copy_options::none, error))
+        return fail("copy", error);
+    fs::remove(destination, error);
+    if (!error) fs::rename(temporary, destination, error);
+    if (error) {
+        auto result = fail("publish", error);
+        fs::remove(temporary, error);
+        return result;
+    }
+    return std::string("~/") + relative;
+}
+
+static void bind_converted_game() {
+    // Single-game startup probe. The handle lives for the process lifetime because
+    // the runtime holds pointers into the module until all guest threads exit.
+    static const ConverterHost services = {
+        sizeof(services), CONVERTER_MODULE_ABI, &g_mem, &rt_preempt_flag,
+        &rt_checkpoint_requested, &rt_bulk_copy_enabled, rt_dispatch, rt_svc,
+        rt_preempt, rt_undefined, memcpy, sqrtf, sqrt,
+    };
+    const auto try_bind = [&](const std::string &source, const char *suffix) -> const ConverterModule * {
+        const auto path = stage_converted_module(source, suffix);
+        OSDynLoad_Module handle;
+        if (path.empty()) return nullptr;
+        const auto acquire = OSDynLoad_Acquire(path.c_str(), &handle);
+        if (acquire != OS_DYNLOAD_OK) {
+            OSReport("[converter] module acquire failed (%x): %s\n", (unsigned)acquire, path.c_str());
+            return nullptr;
+        }
+        void *symbol = nullptr;
+        const auto exported = OSDynLoad_FindExport(handle, OS_DYNLOAD_EXPORT_FUNC, "converter_bind", &symbol);
+        if (exported != OS_DYNLOAD_OK || !symbol) {
+            OSReport("[converter] converter_bind export failed (%x): %s\n", (unsigned)exported, path.c_str());
+            OSDynLoad_Release(handle);
+            return nullptr;
+        }
+        const auto *module = reinterpret_cast<ConverterBind>(symbol)(&services);
+#ifdef RECOMP_RESUMABLE
+        constexpr bool resumable = true;
+#else
+        constexpr bool resumable = false;
+#endif
+        if (module && module->size >= sizeof(*module) && module->abi == CONVERTER_MODULE_ABI &&
+            module->program_id == g_game.program_id && module->entries && module->entry_count &&
+            (!module->cro_count || module->cros) && (!module->class_count || module->classes) &&
+            (!module->geometry_count || module->geometry) && bool(module->resumable) == resumable)
+            return module;
+        if (module && module->size >= sizeof(*module))
+            OSReport("[converter] rejected ABI %u, title %016llx (expected %016llx), entries %u, resumable %u (expected %u)\n",
+                     module->abi, (unsigned long long)module->program_id, (unsigned long long)g_game.program_id,
+                     module->entry_count, module->resumable, (unsigned)resumable);
+        else
+            OSReport("[converter] converter_bind returned no complete module descriptor: %s\n", path.c_str());
+        OSDynLoad_Release(handle);
+        return nullptr;
+    };
+    const ConverterModule *module = nullptr;
+    if (converter_content == CONTENT_DIR) {
+        const auto paths = wiiu::launcher_modules(OSGetTitleID(), g_game.program_id, converter_content);
+        if (!paths[0].empty()) {
+            module = try_bind(paths[0], "-candidate");
+            OSReport("[converter] inbox module bind %s\n", module ? "accepted" : "rejected");
+            if (!module) wiiu::reject_launcher_module();
+        }
+        for (size_t i = 1; !module && i < paths.size(); ++i) {
+            if (paths[i].empty()) continue;
+            const char *slot = i == 1 ? "-active" : "-previous";
+            module = try_bind(paths[i], slot);
+            if (module) OSReport("[converter] booting saved replacement slot %s\n", slot + 1);
+        }
+    }
+    if (!module) module = try_bind(converter_module_source, "");
+    if (!module && converter_content == CONTENT_DIR) {
+        OSReport("[converter] saved module unavailable or incompatible, trying factory module\n");
+        module = try_bind(converter_content + "/converter-factory.rpl", "-factory");
+        if (module) wiiu::launcher_factory_bound();
+    }
+    if (!module) FATAL("No compatible converted game module could be loaded.\n");
+    set_game_code(module->entries, module->entry_count);
+    set_game_cros(module->cros, module->cro_count);
+    gpu::set_module_geometry(module->geometry, module->geometry_count);
+    OSReport("[converter] bound %u entries for %016llx\n", module->entry_count,
+             (unsigned long long)module->program_id);
+}
+#endif
+
 int main(int argc, char **argv) {
     OSReport("[3dii-u startup] main entered, build %s\n", g_build_stamp);
     LOG("[loader] build %s\n", g_build_stamp);
@@ -1343,7 +1630,19 @@ int main(int argc, char **argv) {
     mem::init();
     stage("memory up");
     stage("loading game content");
+#ifdef RECOMP_MODULES
+    wiiu::stage_remote_launcher_modules(OSGetTitleID());
+    select_converter_boot();
+    if (converter_content != CONTENT_DIR) wiiu::menu_enable_converter_home();
+    load_game(converter_content);
+    wiiu::import_launcher_shaders(converter_content == CONTENT_DIR ? g_game.program_id : 0);
+    bind_converted_game();
+    kernel::configure_home_menu_launch(prepare_converter_launch, queue_converter_launch);
+    kernel::configure_manual_launch(queue_converter_manual);
+#else
     load_game(CONTENT_DIR);
+    wiiu::configure_converter_pair(g_game.program_id);
+#endif
     stage("game loaded");
 #ifdef RECOMP_RESUMABLE
     checkpoint::initialize_persistent();

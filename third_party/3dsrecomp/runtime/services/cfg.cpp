@@ -92,6 +92,11 @@ static void fill_block(u32 id, u32 dst, u32 size) {
         for (u32 i = 0; s[i] && i < max; i++) w16(at + 2 * i, (u8)s[i]);
     };
     switch (id) {
+    case 0x00050001:  // Backlight controls: power saving off, brightness level 2.
+        if (size >= 2) w8(dst + 1, 2);
+        break;
+    case 0x00050009:  // New 3DS auto-brightness is disabled.
+        break;
     case 0x00050005: {  // stereo camera settings
         float v[8] = {62.0f, 289.0f, 76.80020141601563f, 46.08010101318359f, 10.0f, 5.0f, 55.58000183105469f, 21.56999969482422f};
         for (u32 i = 0; i < 8 && (i + 1) * 4 <= size; i++) {
@@ -138,7 +143,8 @@ static void fill_block(u32 id, u32 dst, u32 size) {
         break;
     case 0x00100001:
         break;
-    case 0x00110000:
+    case 0x00110000:  // System setup status: the runtime supplies a provisioned guest profile.
+        if (size >= 4) w32(dst, 1);
         break;
     case 0x00130000:  // debug
         break;

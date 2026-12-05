@@ -46,6 +46,7 @@ def native_base_id(title_id, program_id=None):
 SHADER_FILES = ('shaders.gsh', 'shaders.idx', 'fallback-shaders.bin')
 OPTIONS = ('language.txt', 'menu_enabled.txt', 'menu_shortcut.txt', 'no_menu')
 BASE_MARKER = '3dii-base-id.txt'
+BASE_BUILD_TIME = '3dii-base-built-at.txt'
 UPDATE_MARKER = '3dii-update-base-id.txt'
 MANIFEST_VERSION = 2
 
@@ -64,7 +65,7 @@ def _content(title):
         if file.is_symlink(): raise ValueError('Title content must not contain symbolic links')
         if file.is_file():
             name = file.relative_to(content).as_posix()
-            if name not in (*OPTIONS, BASE_MARKER, UPDATE_MARKER, '3dii-update.json'):
+            if name not in (*OPTIONS, BASE_MARKER, BASE_BUILD_TIME, UPDATE_MARKER, '3dii-update.json'):
                 result[name] = _digest(file)
     return result
 
@@ -112,7 +113,7 @@ def set_base_version(title, version):
         document.write(path, encoding='utf-8', xml_declaration=True)
 
 
-def remember_base(path, title, base_id, *, inputs=None, contract=None, root=None):
+def remember_base(path, title, base_id, *, inputs=None, contract=None, root=None, now=None):
     """Register the actual assets and base shaders; call before packing the base."""
     native_base_id(base_id)
     content = _content(title)
@@ -122,7 +123,9 @@ def remember_base(path, title, base_id, *, inputs=None, contract=None, root=None
                   inputs=inputs or {}, shader_contract=contract or shader_contract(root))
     record['base_version'] = int(ET.parse(Path(title)/'code/app.xml').findtext('title_version'), 16)
     record['identity'] = _identity(record)
+    record['built_at'] = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat(timespec='microseconds')
     (Path(title)/'content'/BASE_MARKER).write_bytes((record['identity']+'\n').encode('ascii'))
+    (Path(title)/'content'/BASE_BUILD_TIME).write_bytes((record['built_at']+'\n').encode('ascii'))
     write_manifest(path, record)
     return record
 
@@ -133,12 +136,17 @@ def read_manifest(path, base_id):
         if record['format'] != MANIFEST_VERSION or int(record['base_title_id'],16) != base_id: raise ValueError()
         base_version = record.get('base_version', BASE_VERSION)
         if type(base_version) is not int or not 0 <= base_version <= MAX_UPDATE_VERSION: raise ValueError()
+        if 'built_at' in record:
+            built_at = record['built_at']
+            parsed = datetime.fromisoformat(built_at)
+            if parsed.utcoffset() != timezone.utc.utcoffset(None) or parsed.isoformat(timespec='microseconds') != built_at:
+                raise ValueError('Invalid base build timestamp')
         content = record['content']
         if not isinstance(content,dict) or not content: raise ValueError()
         for name, info in content.items():
             if (not isinstance(name,str) or not name or name.startswith('/') or '\\' in name or ':' in name
                     or any(part in ('','.','..') for part in name.split('/'))
-                    or name in (*OPTIONS,BASE_MARKER,UPDATE_MARKER,'3dii-update.json')
+                    or name in (*OPTIONS,BASE_MARKER,BASE_BUILD_TIME,UPDATE_MARKER,'3dii-update.json')
                     or type(info['size']) is not int or not 0 <= info['size'] <= 0xffffffff
                     or len(info['sha256'])!=64 or any(c not in '0123456789abcdef' for c in info['sha256'])): raise ValueError()
         if not all(n in content for n in ('code.bin','exheader.bin','romfs.bin',*SHADER_FILES[:2])): raise ValueError()
@@ -257,6 +265,8 @@ def make_update(source, destination, parts='both', version=None, now=None, *, ba
         links={name:info['size'] for name,info in record['content'].items()
                if not (out/'content'/name).exists()}
         links[BASE_MARKER] = 65
+        if 'built_at' in record:
+            links[BASE_BUILD_TIME] = len(record['built_at']) + 1
         # PC-only input to the packer. These names become native FST link records,
         # not payload copies. Nintendo's update installer links them to the base.
         (out/'.3dii-base-links.json').write_text(json.dumps(dict(base_title_id=f'{base:016X}',files=links),indent=2)+'\n')

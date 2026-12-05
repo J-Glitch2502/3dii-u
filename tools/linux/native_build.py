@@ -73,7 +73,7 @@ def prepare_entries(game_dir, cro_base):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("command", choices=["code", "shaders", "selftest"])
+    ap.add_argument("command", choices=["code", "module", "shaders", "selftest"])
     ap.add_argument("--game-dir", type=Path)
     ap.add_argument("--name")
     ap.add_argument("--output", type=Path)
@@ -85,6 +85,7 @@ def main():
     ap.add_argument("--sdk-alias", type=Path)
     ap.add_argument("--tools-dir", type=Path)
     ap.add_argument("--jobs", type=int, default=min(3, os.cpu_count() or 1))
+    ap.add_argument("--module-runtime-probe", action="store_true", help="link a Wii U runtime without embedded game code")
     ap.add_argument("--resumable", action="store_true", help="alias for --execution-mode resumable")
     ap.add_argument("--execution-mode", choices=("auto", "classic", "resumable"), default="auto",
                     help="classic disables checkpoint execution for controlled comparisons; keep separate work/output folders")
@@ -94,7 +95,7 @@ def main():
     if a.resumable: a.execution_mode = "resumable"
     a.resumable = a.execution_mode == "resumable"
     if a.jobs < 1: ap.error("--jobs must be positive")
-    if a.resumable and a.command != 'code': ap.error('--resumable applies only to code')
+    if a.resumable and a.command not in ('code', 'module'): ap.error('--resumable applies only to code and modules')
     if a.resumable and a.work == ROOT / 'build_native':
         a.work = ROOT / 'build_native_resumable'
     b = load_builder(a.work, a.compiler)
@@ -104,7 +105,7 @@ def main():
         selftest.main()
         return
     if not a.game_dir or not a.output: ap.error("--game-dir and --output are required")
-    if a.command == "code":
+    if a.command in ("code", "module"):
         sdk = a.devkitpro.resolve(); wut = (a.wut or sdk / "wut").resolve()
         targets = {"devkitPPC": sdk / "devkitPPC", "tools": sdk / "tools", "wut": wut}
         digest = hashlib.sha256(str(targets).encode()).hexdigest()[:12]
@@ -125,7 +126,7 @@ def main():
         b.DKP = str(alias); b.WUT = str(alias / "wut"); b.BIN = str(tools.resolve() / "powerpc-eabi-")
         if a.cafeglsl_ppc: b.CAFEGLSL_PPC = str(a.cafeglsl_ppc.resolve())
         os.environ.update(DEVKITPRO=str(alias), DEVKITPPC=str(alias / "devkitPPC"), PATH=str(tools.resolve()) + os.pathsep + str(alias / "devkitPPC/bin") + os.pathsep + str(alias / "tools/bin") + os.pathsep + os.environ["PATH"])
-    if a.command == 'code':
+    if a.command in ('code', 'module') and not a.module_runtime_probe:
         try:
             prepare_entries(a.game_dir.resolve(), b.CRO_BASE)
         except subprocess.CalledProcessError as error:
@@ -145,7 +146,13 @@ def main():
         game.gen, game.mode, game.opt, game.safe_ranges = 'gen_resumable', 'resumable', ['-O1'], []
         game.gen_dir = game.dir + '/' + game.gen
     game.out = str(a.output.resolve()); game.rpx = game.out + "/" + game.name + ".rpx"; game.nm = game.out + "/game.nm"; game.shaders = game.out + "/shaders"
-    args = SimpleNamespace(jobs=a.jobs, force=False, extra_flags='-DRECOMP_RESUMABLE' if a.resumable else None, only=None, opt=a.opt, link_flags=None)
+    flags = []
+    if a.resumable:
+        flags.append('-DRECOMP_RESUMABLE')
+    if a.module_runtime_probe:
+        flags.append('-DRECOMP_MODULES')
+    args = SimpleNamespace(jobs=a.jobs, force=False, extra_flags=' '.join(flags), only=None,
+                           opt=a.opt, link_flags=None, module_runtime=a.module_runtime_probe)
     if a.command == "code":
         b.build_code(game, args)
         manifest = {"game": game.name, "execution_mode": game.mode,
@@ -154,6 +161,7 @@ def main():
                     "code_sha256": hashlib.sha256((a.game_dir / "code.bin").read_bytes()).hexdigest(),
                     "rpx_sha256": hashlib.sha256(Path(game.rpx).read_bytes()).hexdigest()}
         (a.output / "execution-build.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    elif a.command == "module": b.build_game_module(game, args)
     else: b.build_shaders(game, args)
 
 
