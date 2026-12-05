@@ -309,10 +309,19 @@ namespace BuilderWindow
                 var where = new WrapPanel { Margin = new Thickness(0, 0, 0, 14) };
                 var wl = Ui.Text(tr("Played on"), 13, "muted", FontWeights.SemiBold); wl.VerticalAlignment = VerticalAlignment.Center; wl.Margin = new Thickness(0, 0, 10, 0);
                 where.Children.Add(wl);
+                // either or both (gui.PLAY_ON: "wiiu", "cemu" or "both"); the last one chosen can't be taken away
+                Func<string, bool> playedOn = k => on == k || on == "both";
                 foreach (var w in new[] { new[] { "wiiu", "Wii U" }, new[] { "cemu", "Cemu" } })
                 {
                     var key = w[0];
-                    var chip = P(w[1], "chip", () => { on = key; Ui.Sound("select"); ShowOverlayKeep(card); }, true, true, on == key);
+                    var other = key == "wiiu" ? "cemu" : "wiiu";
+                    var chip = P(w[1], "chip", () =>
+                    {
+                        if (playedOn(key)) { if (playedOn(other)) on = other; }
+                        else on = playedOn(other) ? "both" : key;
+                        Ui.Sound("select");
+                        ShowOverlayKeep(card);
+                    }, true, true, playedOn(key));
                     chip.Margin = new Thickness(0, 0, 6, 0);
                     where.Children.Add(chip);
                 }

@@ -76,6 +76,19 @@ for body, why in ((report('Some Game', new, 'great', 'wiiu').replace('**On:** Wi
     else:
         raise AssertionError(f'a report without a good {why} was taken')
 
+# played on both: a line in each list, and a summary for each
+both = '0004000000ABCE00'
+body = report('Both Game', both, 'issues', 'both', 'Slow in towns.')
+assert '**On:** Wii U and Cemu' in body, body
+out, summary = c.apply(text, 147, body)
+got = json.loads(out)
+assert got['_wiiu'][both]['status'] == 'Plays' and '#147' in got['_wiiu'][both]['note'], got['_wiiu'][both]
+assert 'status' not in got['_cemu'][both] and '#147' in got['_cemu'][both]['note'], got['_cemu'][both]
+assert 'on Wii U' in summary and 'on Cemu' in summary, summary
+assert c.apply(out, 147, body) == (out, None), 'the same report twice changed something'
+for key in ('_wiiu', '_cemu'):
+    assert list(got[key]) == sorted(got[key]), f'the {key} lines are out of order'
+
 # a report edited on GitHub with Windows line ends still reads
 out, _ = c.apply(text, 146, report('Some Game', new, 'great', 'wiiu', 'fine').replace('\n', '\r\n'))
 assert json.loads(out)['_wiiu'][new]['status'] == 'Plays'

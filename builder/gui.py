@@ -187,7 +187,7 @@ def faq_for(code):
 # ---- the compatibility list, fresh from GitHub: new playtests reach the window without a new app. Kept beside the settings with the app version
 # that fetched it, so a newer app starts again from the list it ships.
 PLAY_RESULTS = {'great': 'Plays great', 'issues': 'Plays, with issues', 'broken': "Doesn't work"}  # App.reportPlay's answers
-PLAY_ON = {'wiiu': 'Wii U', 'cemu': 'Cemu'}  # where it was played
+PLAY_ON = {'wiiu': 'Wii U', 'cemu': 'Cemu', 'both': 'Wii U and Cemu'}  # where it was played (tools/compat_from_issue.py reads these back)
 
 
 def playtest_body(h, result, notes, on):
@@ -1568,7 +1568,7 @@ class App(QObject):
     @Slot(int, str, str, str)
     def reportPlay(self, index, result, notes, on):
         """how a game built here played, as a new issue on GitHub with what's known filled in: the compatibility list grows from these, once
-        the team approves one (playtest_body). result is 'great', 'issues' or 'broken', on 'wiiu' or 'cemu'; the user reads the issue and
+        the team approves one (playtest_body). result is 'great', 'issues' or 'broken', on 'wiiu', 'cemu' or 'both'; the user reads the issue and
         sends it, or not."""
         rows = self.st.get('history', [])
         if not 0 <= index < len(rows) or result not in PLAY_RESULTS or on not in PLAY_ON:

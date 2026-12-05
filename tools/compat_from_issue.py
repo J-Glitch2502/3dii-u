@@ -12,7 +12,7 @@ import re
 import sys
 
 RESULTS = {'plays great': 'great', 'plays, with issues': 'issues', "doesn't work": 'broken'}
-ON = {'wii u': '_wiiu', 'cemu': '_cemu'}
+ON = {'wii u': ('_wiiu',), 'cemu': ('_cemu',), 'wii u and cemu': ('_wiiu', '_cemu'), 'cemu and wii u': ('_wiiu', '_cemu')}  # each a list's section
 # what each answer means for the list; Complete is the team's own call (a finished Wii U verification) and is never set or taken away here
 STATUS = {'_wiiu': {'great': 'Plays', 'issues': 'Plays', 'broken': 'Limited'},
           '_cemu': {'great': 'Plays', 'issues': 'Plays', 'broken': 'Limited'}}
@@ -29,7 +29,7 @@ def field(body, name):
 
 
 def read(body):
-    """(3DS title id, game name, 'great'/'issues'/'broken', '_wiiu'/'_cemu', notes) from a report's text"""
+    """(3DS title id, game name, 'great'/'issues'/'broken', the sections ('_wiiu', '_cemu' or both), notes) from a report's text"""
     body = body.replace('\r\n', '\n')
     game = re.match(r'(.*?)\s*\(`([0-9A-Fa-f]{16})`\)\s*$', field(body, 'Game'))
     if not game:
@@ -39,7 +39,7 @@ def read(body):
         raise Unreadable('**How it played:** should be one of: ' + ', '.join(sorted(RESULTS)) + '.')
     on = ON.get(field(body, 'On').lower())
     if not on:
-        raise Unreadable('**On:** should be Wii U or Cemu.')
+        raise Unreadable('**On:** should be Wii U, Cemu, or Wii U and Cemu.')
     notes = body.split('**Notes:**', 1)[1] if '**Notes:**' in body else ''
     notes = ' '.join(notes.split())  # one line, as the list keeps its notes
     notes = re.sub(r'[*`<>]', '', re.sub(r'<[^>]*>', '', notes)).strip()  # no markup or markdown in the list
@@ -64,8 +64,19 @@ def section(lines, name):
 
 
 def apply(text, number, body):
-    """compat.json's text with the report in it, and a summary; (text, None) when nothing changes"""
-    tid, name, result, on, notes = read(body)
+    """compat.json's text with the report in it, and a summary; (text, None) when nothing changes. A game played on both the Wii U and
+    Cemu goes into both lists."""
+    tid, name, result, sections, notes = read(body)
+    said = []
+    for on in sections:
+        text, summary = apply_to(text, number, tid, name, result, on, notes)
+        if summary:
+            said.append(summary)
+    return text, '\n\n'.join(said) or None
+
+
+def apply_to(text, number, tid, name, result, on, notes):
+    """the report in one list (on: '_wiiu' or '_cemu')"""
     data = json.loads(text)
     old = data.get(on, {}).get(tid)
     entry = dict(old or {})

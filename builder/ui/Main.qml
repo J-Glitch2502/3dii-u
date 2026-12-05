@@ -2169,7 +2169,13 @@ ApplicationWindow {
         property int index: 0
         property string name: ""
         property string result: ""
-        property string on: "wiiu"
+        property string on: "wiiu"  // "wiiu", "cemu" or "both" (App.reportPlay)
+        function playedOn(w) { return on === w || on === "both" }
+        function togglePlayedOn(w) {  // either or both; never neither
+            const other = w === "wiiu" ? "cemu" : "wiiu"
+            if (playedOn(w)) { if (playedOn(other)) on = other }
+            else on = playedOn(other) ? "both" : w
+        }
         property bool ok: true
         function openWizard() { step = 0; mode = "wizard" }
         function endWizard() { app.setSetupDone(true); mode = "" }
@@ -2347,8 +2353,8 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     spacing: 6
                     Label { text: tr("Played on"); color: pal.muted; font.pixelSize: 13; font.weight: Font.DemiBold; height: 34; verticalAlignment: Text.AlignVCenter }
-                    Btn { compact: true; tone: "chip"; text: "Wii U"; selected: extras.on === "wiiu"; onClicked: extras.on = "wiiu" }
-                    Btn { compact: true; tone: "chip"; text: "Cemu"; selected: extras.on === "cemu"; onClicked: extras.on = "cemu" }
+                    Btn { compact: true; tone: "chip"; text: "Wii U"; selected: extras.playedOn("wiiu"); onClicked: extras.togglePlayedOn("wiiu") }
+                    Btn { compact: true; tone: "chip"; text: "Cemu"; selected: extras.playedOn("cemu"); onClicked: extras.togglePlayedOn("cemu") }
                 }
                 Label { visible: extras.mode === "report"; Layout.fillWidth: true; wrapMode: Text.WordWrap; color: pal.muted; font.pixelSize: 13; text: tr("Anything worth knowing? Frame rate, a scene that broke, Wii U or Cemu.") }
                 TextArea {
