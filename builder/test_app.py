@@ -262,6 +262,24 @@ try:
         raise OSError('blocked')
     assert opened(popen=fails) is None, 'a C# window that will not start: the Qt window'
     print('C# window by default ok')
+
+    # The Linux app's OpenSSL (built on Fedora) is pointed at the system's own certificates, wherever the distribution keeps them
+    def certificates(present, environ=None, frozen=True, os_name='posix'):
+        environ = {} if environ is None else environ
+        with mock.patch.object(app, 'FROZEN', frozen), mock.patch.object(app.os, 'name', os_name):
+            app.system_certificates(environ, exists=lambda p: p in present)
+        return environ
+
+    manjaro = {'/etc/ssl/cert.pem', '/etc/ssl/certs'}
+    assert certificates(manjaro) == {'SSL_CERT_FILE': '/etc/ssl/cert.pem', 'SSL_CERT_DIR': '/etc/ssl/certs'}, 'Manjaro'
+    ubuntu = {'/etc/ssl/certs/ca-certificates.crt', '/etc/ssl/certs'}
+    assert certificates(ubuntu)['SSL_CERT_FILE'] == '/etc/ssl/certs/ca-certificates.crt', 'Ubuntu'
+    fedora = {'/etc/pki/tls/certs/ca-bundle.crt', '/etc/pki/tls/certs'}
+    assert certificates(fedora) == {'SSL_CERT_FILE': '/etc/pki/tls/certs/ca-bundle.crt', 'SSL_CERT_DIR': '/etc/pki/tls/certs'}, 'Fedora'
+    assert certificates(manjaro, {'SSL_CERT_FILE': '/mine.pem'})['SSL_CERT_FILE'] == '/mine.pem', "a player's own choice stays"
+    assert certificates(set()) == {}, 'nothing found: nothing set'
+    assert certificates(manjaro, os_name='nt') == {} and certificates(manjaro, frozen=False) == {}, 'Windows and a source checkout: as they are'
+    print('Linux certificates ok')
 finally:
     resolved = Path(base).resolve()
     assert resolved.parent == Path(tempfile.gettempdir()).resolve() and resolved.name.startswith('app-cache-safety-')
