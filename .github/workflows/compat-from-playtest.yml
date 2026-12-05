@@ -1,6 +1,6 @@
-# A playtest report from the Builder ("How did it play?") that the team approves, by giving its issue the label compat-approved, becomes a
-# pull request that puts it in builder/compat.json (tools/compat_from_issue.py). Only people who can label issues can approve, and the
-# change still goes through review before every Builder sees it.
+# A playtest report from the Builder ("How did it play?") that the team approves, by giving its issue the label compat-approved, goes
+# straight into builder/compat.json on main (tools/compat_from_issue.py), which every Builder fetches when it starts: no app update needed.
+# Only people who can label issues can approve; the label is the review. A report that can't be read gets a comment saying why.
 name: Compatibility from playtest
 
 on:
@@ -9,7 +9,6 @@ on:
 
 permissions:
   contents: write
-  pull-requests: write
   issues: write
 
 concurrency:
@@ -38,22 +37,32 @@ jobs:
           echo "code=$code" >> "$GITHUB_OUTPUT"
           cat "$RUNNER_TEMP/summary.md"
           if [ "$code" != 0 ] && [ "$code" != 2 ] && [ "$code" != 3 ]; then exit "$code"; fi
-      - name: Open the pull request
+      - name: Put it on main
         if: steps.apply.outputs.code == '0'
         env:
           GH_TOKEN: ${{ github.token }}
           NUMBER: ${{ github.event.issue.number }}
         run: |
-          branch="compat/playtest-$NUMBER"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git switch -c "$branch"
-          git add builder/compat.json
-          git commit -m "Compatibility: playtest report #$NUMBER"
-          git push --force origin "$branch"
-          { cat "$RUNNER_TEMP/summary.md"; printf '\n\nFrom the approved playtest report #%s. Check the status and the note, then merge.\n' "$NUMBER"; } > "$RUNNER_TEMP/pr.md"
-          url=$(gh pr create --base main --head "$branch" --title "Compatibility: playtest report #$NUMBER" --body-file "$RUNNER_TEMP/pr.md")
-          gh issue comment "$NUMBER" --body "Thanks! Your report is proposed for the compatibility list in $url."
+          # someone may push to main meanwhile: then the report goes onto the newest main again, a few times at most
+          for try in 1 2 3; do
+            git add builder/compat.json
+            git commit -q -m "Compatibility: playtest report #$NUMBER"
+            if git push origin HEAD:main; then
+              sha=$(git rev-parse HEAD)
+              { printf 'Thanks! Your report is in the compatibility list now, and every Builder shows it from its next start.\n\n'
+                cat "$RUNNER_TEMP/summary.md"
+                printf '\n\nChange: %s\n' "$sha"; } > "$RUNNER_TEMP/comment.md"
+              gh issue comment "$NUMBER" --body-file "$RUNNER_TEMP/comment.md"
+              exit 0
+            fi
+            sleep $((try * 5))
+            git fetch -q origin main
+            git reset -q --hard origin/main
+            python3 tools/compat_from_issue.py --number "$NUMBER" --body-file "$RUNNER_TEMP/body.md" > "$RUNNER_TEMP/summary.md" || exit 0  # main has it already
+          done
+          exit 1
       - name: Say why it couldn't be used
         if: steps.apply.outputs.code == '2' || steps.apply.outputs.code == '3'
         env:
