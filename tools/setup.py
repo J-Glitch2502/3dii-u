@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Gets a Windows PC ready to build 3Dii U: python tools/setup.py [--check]
+"""Gets a Windows or Linux PC ready to build 3Dii U: python tools/setup.py [--check]
 
 Checks every tool the build needs, installs what it can, and says how to get the rest. Run it again after installing
 anything: it skips what's already there. --check only reports, and changes nothing.
@@ -24,7 +24,7 @@ from objcache import _checked
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MSYS2 = 'C:/msys64'
 LLVM = 'C:/Program Files/LLVM'
-DEVKITPRO = 'C:/devkitPro/opt/devkitpro'
+DEVKITPRO = 'C:/devkitPro/opt/devkitpro' if os.name == 'nt' else os.environ.get('DEVKITPRO') or '/opt/devkitpro'
 TOOLCHAIN = ['devkitppc-gcc', 'devkitppc-binutils', 'devkitppc-newlib', 'devkitppc-crtls', 'wut', 'wut-tools', 'general-tools']
 PIP = {'PySide6': 'PySide6-Essentials', 'pyctr': 'pyctr', 'Crypto': 'pycryptodome', 'cryptography': 'cryptography'}
 
@@ -36,6 +36,12 @@ DEPS_SHA256 = '9cad1a44cfd2322cbc1c269e6774adb136cf57c5b1eb2d0273a4fa1c0a9caa0e'
 DEPS = ['third_party/cafeglsl/glslcompiler.exe', 'third_party/cafeglsl/libwinpthread-1.dll', 'third_party/cafeglsl/zlib1.dll',
         'third_party/cafeglsl_ppc/cafeglsl-1.0.0-rc1-wiiu-ppc', 'toolchain/aac_ppc', 'builder/bin/makerom.exe']
 NOTICE = 'third_party/DEPS-NOTICES.txt'
+# Linux takes only the zip's Wii U parts; its own CafeGLSL and makerom come from tools/linux/build_cafeglsl.sh and MAKEROM below.
+PLATFORM_DEPS = DEPS if os.name == 'nt' else [DEPS[3], DEPS[4]]
+MAKEROM = ('https://github.com/3DSGuy/Project_CTR/releases/download/makerom-v0.19.0/makerom-v0.19.0-ubuntu_x86_64.zip',
+           '287b809dec064e0ad597e3d272c49ecb7eed41693d5ee6fef9d8a8aa24c2497e')
+# the devkitPro packages the console builds were tested with (tools/win/install_toolchain.sh keeps these on Windows)
+PINNED = 'devkitppc-gcc 16.2.0, devkitppc-binutils 2.47, devkitppc-newlib 4.6.0, wut 1.9.2, wut-tools 1.3.5'
 # These directories are not installed merely because an empty/partial folder exists.
 REQUIRED = {
     DEPS[3]: ('lib/libcafeglsl.a', 'include/cafeglsl/CafeGLSLCompiler.h', 'include/cafeglsl/cafe_gx2.h', 'include/cafeglsl/gfd.h'),
@@ -71,7 +77,7 @@ def pip_missing():
 
 def deps_missing():
     missing = []
-    for group in DEPS:
+    for group in PLATFORM_DEPS:
         try:
             for name in required_files(group):
                 _, info = _checked(Path(ROOT) / name)
@@ -216,6 +222,76 @@ CHECKS = [  # name, test, what installs it (or None), what to do by hand
 ]
 
 
+def linux_makerom_ok():
+    return os.access(os.path.join(ROOT, 'builder', 'bin', 'makerom'), os.X_OK)
+
+
+def linux_makerom():
+    """makerom v0.19.0's Linux build from Project_CTR's release, checked against its published SHA-256"""
+    import io
+    import urllib.request
+    url, digest = MAKEROM
+    print('  >', url, flush=True)
+    try:
+        with urllib.request.urlopen(url, timeout=60) as r:
+            data = r.read(16 << 20)
+    except OSError as e:
+        print(f'  download failed: {e}')
+        return False
+    if hashlib.sha256(data).hexdigest() != digest:
+        print('  the makerom zip is not the file this script expects, so nothing was unpacked')
+        return False
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        name = next((n for n in z.namelist() if os.path.basename(n) == 'makerom'), None)
+        if name is None:
+            print('  the zip has no makerom in it')
+            return False
+        target = os.path.join(ROOT, 'builder', 'bin', 'makerom')
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        with z.open(name) as src, open(target + '.part', 'wb') as dst:
+            shutil.copyfileobj(src, dst)
+    os.chmod(target + '.part', 0o755)
+    os.replace(target + '.part', target)
+    return True
+
+
+def linux_cafeglsl_ok():
+    return os.access(os.path.join(ROOT, 'third_party', 'cafeglsl', 'glslcompiler'), os.X_OK)
+
+
+def linux_fallback_ok():
+    return os.access(os.path.join(ROOT, 'third_party', 'cafeglsl_fallback', 'linux-x86_64', 'bin', 'glslcompiler'), os.X_OK)
+
+
+def linux_fallback():
+    sys.path.insert(0, os.path.join(ROOT, 'tools'))
+    try:
+        import setup_fallback_compiler
+        setup_fallback_compiler.ensure('linux-x86_64')
+        return True
+    except (OSError, ValueError) as e:
+        print(f'  {e}')
+        return False
+
+
+LINUX_CHECKS = [  # name, test, what installs it (or None), what to do by hand
+    ('Python packages', lambda: not pip_missing(), lambda: run([sys.executable, '-m', 'pip', 'install', *pip_missing()]),
+     'python3 -m pip install ' + ' '.join(PIP.values()) + '  (in a venv if your distribution refuses)'),
+    ('C++ compiler', lambda: shutil.which(os.environ.get('CXX') or 'g++') is not None, None,
+     'install g++ (Debian/Ubuntu: sudo apt install g++)'),
+    ('devkitPPC and wut', lambda: os.path.exists(DEVKITPRO + '/devkitPPC/bin/powerpc-eabi-gcc'), None,
+     'install devkitPro pacman (https://devkitpro.org/wiki/devkitPro_pacman), then: sudo dkp-pacman -S --needed '
+     + ' '.join(TOOLCHAIN) + f'  (tested: {PINNED})'),
+    ('wut 1.9.2 or newer', wut_current, None, 'sudo dkp-pacman -Syu wut wut-tools'),
+    ('the Wii U CafeGLSL library and the AAC decoder', lambda: not deps_missing(), fetch_deps,
+     'sign in to gh (gh auth login), then rerun python3 tools/setup.py'),
+    ('CafeGLSL v0.2.0 for Linux', linux_cafeglsl_ok, None,
+     'bash tools/linux/build_cafeglsl.sh  (needs git, meson, ninja, flex, bison, python3-mako and zlib headers)'),
+    ('CafeGLSL 1.0.0-rc1 fallback compiler', linux_fallback_ok, linux_fallback, 'python3 tools/setup_fallback_compiler.py'),
+    ('makerom', linux_makerom_ok, linux_makerom, 'put makerom v0.19.0 for Linux in builder/bin/'),
+]
+
+
 def pack():
     if deps_missing():
         sys.exit('not on this PC: ' + ', '.join(deps_missing()))
@@ -236,14 +312,14 @@ def main():
     ap.add_argument('--check', action='store_true', help='only report, change nothing')
     ap.add_argument('--pack', action='store_true', help='maintainers: write the dependencies zip from this PC')
     a = ap.parse_args()
-    if os.name != 'nt':
-        sys.exit('The build runs on Windows only for now.')
     if sys.version_info < (3, 10):
         sys.exit('Python 3.10 or newer is needed: https://www.python.org/')
     if a.pack:
+        if os.name != 'nt':
+            sys.exit('The dependencies zip is packed on Windows.')
         return pack()
     todo = []
-    for name, ok, install, by_hand in CHECKS:
+    for name, ok, install, by_hand in CHECKS if os.name == 'nt' else LINUX_CHECKS:
         if not ok() and install and not a.check:
             print(f'{name}: installing', flush=True)
             install()

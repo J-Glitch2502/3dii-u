@@ -21,7 +21,70 @@ ApplicationWindow {
     font.family: T.font
     color: pal.bgBottom
 
-    readonly property var pal: app.dark ? T.modern.dark : T.modern.light
+    readonly property var pal: withTheme(app.dark ? T.modern.dark : T.modern.light, app.colorTheme, app.dark)
+    // colour themes (Settings, Appearance), as the C# window has them (cswindow/Ui.cs, Pal.Themes): the ring, the accent and the backdrop of
+    // each, over the palette. "d:" keys are dark-only, "l:" light-only, plain keys both.
+    readonly property var themes: [
+        { id: "default", name: "Default", c: {} },
+        { id: "ocean", name: "Ocean", c: { ring1: "#00b4d8", ring2: "#0077b6", ring3: "#48cae4", accent: "#0077b6", "l:accentText": "#005f8f", "d:accentText": "#5fd0f2",
+            "l:navActive": "#dff3fb", "d:navActive": "#12384a", "l:bubble1": "#90e0ef", "l:bubble2": "#48cae4", "l:bubble3": "#caf0f8",
+            "d:bubble1": "#0b4f6c", "d:bubble2": "#0a6a8a", "d:bubble3": "#1d4e63", "l:bgTop": "#e6f6fb", "l:bgBottom": "#eef4fb", "d:bgTop": "#0f1d26", "d:bgBottom": "#0e1a24" } },
+        { id: "forest", name: "Forest", c: { ring1: "#2ecc71", ring2: "#16a085", ring3: "#a3d977", accent: "#16a085", "l:accentText": "#0e7a63", "d:accentText": "#5fe0b4",
+            "l:navActive": "#dff5ea", "d:navActive": "#173b2b", "l:bubble1": "#a8e6cf", "l:bubble2": "#dcedc1", "l:bubble3": "#ffd3b6",
+            "d:bubble1": "#1e6b4f", "d:bubble2": "#3d5e2a", "d:bubble3": "#5e4630", "l:bgTop": "#eaf7f0", "l:bgBottom": "#f3f8ec", "d:bgTop": "#111f19", "d:bgBottom": "#161d14" } },
+        { id: "sunset", name: "Sunset", c: { ring1: "#ff9a3c", ring2: "#ff5e62", ring3: "#ffc94d", accent: "#e8590c", "l:accentText": "#c2410c", "d:accentText": "#ffb37a",
+            "l:navActive": "#fff0e3", "d:navActive": "#3d2412", "l:bubble1": "#ffd3a5", "l:bubble2": "#fd9e9e", "l:bubble3": "#ffe8a3",
+            "d:bubble1": "#7a4520", "d:bubble2": "#7a2f35", "d:bubble3": "#6b5520", "l:bgTop": "#fff3ea", "l:bgBottom": "#fdf0f3", "d:bgTop": "#21160f", "d:bgBottom": "#221318" } },
+        { id: "berry", name: "Berry", c: { ring1: "#b15cff", ring2: "#ff4fa3", ring3: "#7c5cff", accent: "#9b3fd6", "l:accentText": "#7a2fb0", "d:accentText": "#d6a2ff",
+            "l:navActive": "#f3e6fb", "d:navActive": "#2f1f40", "l:bubble1": "#e0b3ff", "l:bubble2": "#ffb3d9", "l:bubble3": "#c3b3ff",
+            "d:bubble1": "#5a2d7a", "d:bubble2": "#7a2d5a", "d:bubble3": "#3d2d7a", "l:bgTop": "#f6eefb", "l:bgBottom": "#fbeef5", "d:bgTop": "#1b1426", "d:bgBottom": "#241424" } },
+        { id: "console", name: "Console white", c: { ring1: "#3dbdd6", ring2: "#2fb4cc", ring3: "#9fdde8", accent: "#2fb4cc", "l:accentText": "#1f8fa5", "d:accentText": "#7fdcec",
+            "l:navActive": "#e3f6f9", "d:navActive": "#163a42", "l:bubble1": "#d7e3e6", "l:bubble2": "#c8f0f6", "l:bubble3": "#eef1f0",
+            "d:bubble1": "#2c3a3e", "d:bubble2": "#1d4a52", "d:bubble3": "#2a3134", "l:bgTop": "#ffffff", "l:bgBottom": "#eef1f0", "d:bgTop": "#1d2326", "d:bgBottom": "#171c1f" } },
+        { id: "handheld", name: "Handheld red", c: { ring1: "#e4002b", ring2: "#ff5a5f", ring3: "#ff9aa2", accent: "#d6394b", "l:accentText": "#c9283c", "d:accentText": "#ff8a96",
+            "l:navActive": "#fde8ea", "d:navActive": "#4a1c24", "l:bubble1": "#ffd1d6", "l:bubble2": "#f0f0f0", "l:bubble3": "#ffe3e6",
+            "d:bubble1": "#5e1d27", "d:bubble2": "#3a3a3a", "d:bubble3": "#4a2a2e", "l:bgTop": "#ffffff", "l:bgBottom": "#f6eff0", "d:bgTop": "#1f1517", "d:bgBottom": "#1a1416" } }
+    ]
+    function withTheme(base, id, dark) {
+        const t = themes.find(x => x.id === id)
+        if (!t) return base
+        const o = Object.assign({}, base)
+        for (const k in t.c) {
+            if (k.startsWith("d:")) { if (dark) o[k.slice(2)] = t.c[k] }
+            else if (k.startsWith("l:")) { if (!dark) o[k.slice(2)] = t.c[k] }
+            else o[k] = t.c[k]
+        }
+        return o
+    }
+    function themeColor(id, key) { return withTheme(app.dark ? T.modern.dark : T.modern.light, id, app.dark)[key] }
+    // Your games' order and filter, the starred games first (gui.py keeps them, as the C# window's Prefs)
+    function statusRank(st) { return st === "Complete" ? 0 : st === "Plays" ? 1 : st === "Limited" ? 2 : 3 }
+    function isFavorite(path) { return app.favorites.indexOf(path) >= 0 }
+    function libraryShown(g, filter) {
+        switch (filter) {
+        case "plays": return g.status === "Plays" || g.status === "Complete"
+        case "built": return !!g.built
+        case "notbuilt": return !g.built
+        case "outdated": return !!g.stale
+        case "favorites": return isFavorite(g.path)
+        default: return true
+        }
+    }
+    function libraryOrdered(games) {
+        let list = games.slice()
+        const byName = (a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase())
+        if (app.librarySort === "name") list.sort(byName)
+        else if (app.librarySort === "status") list.sort((a, b) => statusRank(a.status) - statusRank(b.status) || byName(a, b))
+        else if (app.librarySort === "built") list.sort((a, b) => (b.lastWhen || "").localeCompare(a.lastWhen || ""))
+        else list.reverse()  // the library keeps the newest last
+        const fav = list.filter(g => isFavorite(g.path))
+        return fav.concat(list.filter(g => !isFavorite(g.path)))
+    }
+    // a build's statistics (the Builds page), from the builds the Builder remembers
+    function duration(seconds) {
+        const h = Math.floor(seconds / 3600), m = Math.floor((seconds % 3600) / 60)
+        return seconds >= 3600 ? h + " h " + (m < 10 ? "0" : "") + m + " min" : seconds >= 60 ? Math.round(seconds / 60) + " min" : Math.round(seconds) + " s"
+    }
     readonly property bool blocked: dialogLayer.visible  // the shortcuts and the pages wait while a question is open
     property string page: "games"
     onPageChanged: app.playSound("page")
@@ -43,7 +106,10 @@ ApplicationWindow {
     Connections {
         target: app
         function onDestWanted() { win.page = "game"; gamePage.tab = "dest" }
+        function onBuildEnded(ok, name) { extras.ended(ok, name) }
     }
+    onVisibleChanged: if (visible && !app.setupDone && missingFiles) Qt.callLater(extras.openWizard)  // a first start: the files a build needs, step by step
+                      else if (visible && app.news.length > 0) Qt.callLater(extras.openNews)  // after an update: what's new, once
 
     function tr(s) { const t = app.strings[s]; return t ? t : s }
     function statusTone(st) { return st === "Complete" || st === "Plays" ? "ok" : st === "Limited" ? "warn" : "idle" }
@@ -219,6 +285,17 @@ ApplicationWindow {
         }
         Hit { id: hit; name: b.accessibleName; description: b.tip; role: b.role; checked: b.selected; sound: b.sound; ringRadius: b.height / 2; onActivated: b.clicked() }
         Tip { visible: hit.containsMouse && b.tip.length > 0; text: b.tip }
+    }
+
+    // a game's star in Your games: starred games come first, and have a filter of their own
+    component Star: Rectangle {
+        id: star
+        property string path
+        readonly property bool on: isFavorite(path)
+        width: 30; height: 30; radius: 15
+        color: Qt.rgba(1, 1, 1, on ? 0.92 : 0.6)
+        Label { anchors.centerIn: parent; text: star.on ? "★" : "☆"; color: star.on ? "#f2b705" : "#56636f"; font.pixelSize: 17 }
+        Hit { name: star.on ? tr("Remove from favourites") : tr("Add to favourites"); ringRadius: 15; onActivated: app.toggleFavorite(star.path) }
     }
 
     // an on/off switch
@@ -676,7 +753,9 @@ ApplicationWindow {
                 visible: win.page === "games"
                 property string query: ""
                 property bool listMode: app.libraryList
-                readonly property var shown: app.library.slice().reverse().filter(g => !query || g.name.toLowerCase().indexOf(query.toLowerCase()) >= 0)
+                readonly property var shown: libraryOrdered(app.library.filter(g => libraryShown(g, app.libraryFilter)
+                                                                                 && (!query || g.name.toLowerCase().indexOf(query.toLowerCase()) >= 0)))
+                readonly property int stale: app.library.filter(g => !!g.stale).length
                 UpdateCard { }
                 Header {
                     sub: tr("Drop a .3ds, .cci, .cia or .cxi anywhere on this window to add it. Encrypted or decrypted.")
@@ -694,6 +773,46 @@ ApplicationWindow {
                     Btn { text: "+ " + tr("Add game"); accessibleName: tr("Add game"); tone: "primary"; enabled: !win.busy; onClicked: { app.chooseGame(); if (app.hasGame) win.page = "game" } }
                     Btn { text: "▦"; tone: "chip"; selected: !gamesPage.listMode; accessibleName: tr("Show as tiles"); onClicked: app.setLibraryList(false) }
                     Btn { text: "☰"; tone: "chip"; selected: gamesPage.listMode; accessibleName: tr("Show as a list"); onClicked: app.setLibraryList(true) }
+                }
+                // the filter's chips on a line of their own: a Flow inside a RowLayout sizes itself forever (the window stood still)
+                Flow {
+                    Layout.fillWidth: true
+                    spacing: 6
+                        Repeater {
+                            model: [{ id: "all", label: tr("All") }, { id: "favorites", label: "★ " + tr("Favourites") }, { id: "plays", label: tr("Playable") },
+                                    { id: "built", label: tr("Built") }, { id: "notbuilt", label: tr("Not built") }, { id: "outdated", label: tr("Outdated") }]
+                            Btn {
+                                required property var modelData
+                                compact: true; tone: "chip"; role: Accessible.RadioButton
+                                text: modelData.label + "  " + app.library.filter(g => libraryShown(g, modelData.id)).length
+                                accessibleName: modelData.label
+                                selected: app.libraryFilter === modelData.id
+                                onClicked: app.setLibraryFilter(modelData.id)
+                            }
+                        }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 10
+                    Item { Layout.fillWidth: true }
+                    Pick {
+                        id: sortBox
+                        Layout.preferredWidth: 180
+                        property var keys: ["added", "name", "status", "built"]
+                        model: [tr("Recently added"), tr("Name"), tr("Wii U status"), tr("Last built")]
+                        currentIndex: Math.max(0, keys.indexOf(app.librarySort))
+                        Accessible.name: tr("Sort")
+                        onActivated: index => app.setLibrarySort(keys[index])
+                    }
+                    Btn {
+                        visible: gamesPage.stale > 0
+                        tone: "primary"
+                        text: "⟳ " + tr("Rebuild outdated") + " (" + gamesPage.stale + ")"
+                        accessibleName: tr("Rebuild outdated")
+                        tip: tr("Builds every game made with an older Builder again, with its own options, one after the other")
+                        enabled: !win.busy && !win.missingFiles
+                        onClicked: if (app.queueOutdated() > 0) win.page = "builds"
+                    }
                 }
                 // the list: a big row of glass a game, the one under the mouse ringed
                 ColumnLayout {
@@ -715,6 +834,7 @@ ApplicationWindow {
                                 source: row.modelData.cover || row.modelData.icon
                                 fallback: row.modelData.name
                             }
+                            Star { x: 8; y: 8; path: row.modelData.path }
                             ColumnLayout {
                                 x: 120; anchors.verticalCenter: parent.verticalCenter
                                 width: parent.width - 120 - rowRight.width - 30
@@ -783,6 +903,7 @@ ApplicationWindow {
                                 fallback: modelData.name
                                 Hit { enabled: !win.busy; name: tr("Open") + " " + modelData.name; ringRadius: 12; onActivated: { win.page = "game"; Qt.callLater(app.openRecent, modelData.path) } }
                             }
+                            Star { x: 16; y: 16; path: modelData.path }
                             Btn {
                                 x: tile.width - width - 16; y: 16
                                 compact: true; tone: "danger"
@@ -1034,7 +1155,7 @@ ApplicationWindow {
                                                 color: pal.text; placeholderTextColor: pal.muted
                                                 background: Rectangle { radius: 8; color: pal.panel2; border.color: parent.activeFocus ? pal.accent : pal.line }
                                             }
-                                            ComboBox {
+                                            Pick {
                                                 id: bitsBox
                                                 width: 100; height: 32
                                                 Accessible.name: tr("Size of the value")
@@ -1086,7 +1207,7 @@ ApplicationWindow {
                                         Flow {
                                             Layout.fillWidth: true
                                             spacing: 6
-                                            ComboBox {
+                                            Pick {
                                                 id: backupBox
                                                 width: 220; height: 32
                                                 Accessible.name: tr("Backups")
@@ -1220,7 +1341,7 @@ ApplicationWindow {
                                     spacing: 8
                                     SRow {
                                         title: tr("Output format")
-                                        ComboBox {
+                                        Pick {
                                             property var keys: ["wup", "wup-update", "homebrew"]
                                             model: [tr("WUP install"), tr("WUP update"), tr("Homebrew")]
                                             currentIndex: keys.indexOf(app.outputFormat)
@@ -1236,7 +1357,7 @@ ApplicationWindow {
                                     SRow {
                                         visible: app.outputFormat === "wup-update"
                                         title: tr("WUP update contents")
-                                        ComboBox {
+                                        Pick {
                                             model: [tr("Binary only"), tr("Binary + shaders")]
                                             currentIndex: app.wupUpdateParts === "binary" ? 0 : 1
                                             onActivated: index => app.setWupUpdateParts(index === 0 ? "binary" : "both")
@@ -1254,7 +1375,7 @@ ApplicationWindow {
                                     SRow {
                                         visible: app.outputFormat === "homebrew"
                                         title: tr("Homebrew contents")
-                                        ComboBox {
+                                        Pick {
                                             property var keys: ["full", "binary", "shaders", "both"]
                                             model: [tr("Full game"), tr("Binary only"), tr("Shaders only"), tr("Binary + shaders")]
                                             currentIndex: keys.indexOf(app.homebrewParts)
@@ -1326,7 +1447,7 @@ ApplicationWindow {
                                     SRow {
                                         line: false
                                         title: tr("Game language"); sub: tr("Used when the game supports it")
-                                        ComboBox {
+                                        Pick {
                                             width: 200
                                             Accessible.name: "Game language"
                                             model: app.gameLanguages
@@ -1505,6 +1626,57 @@ ApplicationWindow {
                     }
                 }
                 Panel {
+                    id: stats
+                    visible: app.history.length > 0
+                    title: tr("Your statistics")
+                    sub: tr("From your last builds, as the Builder remembers them.")
+                    readonly property var hist: app.history
+                    readonly property int ok: hist.filter(h => h.ok).length
+                    readonly property real seconds: hist.reduce((a, h) => a + (h.seconds || 0), 0)
+                    readonly property var okSeconds: hist.filter(h => h.ok && h.seconds > 0).map(h => h.seconds)
+                    readonly property var names: hist.map(h => h.name).filter(n => n)
+                    readonly property var most: {
+                        const n = {}
+                        let best = "", count = 0
+                        for (const x of names) { n[x] = (n[x] || 0) + 1; if (n[x] > count) { best = x; count = n[x] } }
+                        return { name: best, count: count }
+                    }
+                    GridLayout {
+                        Layout.fillWidth: true
+                        columns: win.narrow ? 2 : 4
+                        columnSpacing: 10; rowSpacing: 10
+                        Repeater {
+                            model: [{ label: tr("Builds"), value: String(stats.hist.length) },
+                                    { label: tr("Succeeded"), value: (stats.hist.length ? Math.round(100 * stats.ok / stats.hist.length) : 0) + "%" },
+                                    { label: tr("Time building"), value: duration(stats.seconds) },
+                                    { label: tr("Games"), value: String(new Set(stats.names).size) }]
+                            Rectangle {
+                                required property var modelData
+                                Layout.fillWidth: true
+                                implicitHeight: 84
+                                radius: 18
+                                color: pal.navActive
+                                Column {
+                                    x: 16; anchors.verticalCenter: parent.verticalCenter; spacing: 4
+                                    Label { text: modelData.label; color: pal.muted; font.pixelSize: 13; font.weight: Font.DemiBold }
+                                    Label { text: modelData.value; color: pal.text; font.family: T.display; font.pixelSize: 28; font.weight: Font.Black }
+                                }
+                            }
+                        }
+                    }
+                    Label {
+                        visible: stats.most.count > 1
+                        text: tr("Built most") + ": " + stats.most.name + " (" + stats.most.count + "x)"
+                        color: pal.muted; font.pixelSize: 13
+                    }
+                    Label {
+                        visible: stats.okSeconds.length > 0
+                        text: tr("A build takes about") + " " + duration(stats.okSeconds.reduce((a, b) => a + b, 0) / Math.max(1, stats.okSeconds.length))
+                              + (stats.hist.length - stats.ok > 0 ? "  ·  " + (stats.hist.length - stats.ok) + " " + tr("failed") : "")
+                        color: pal.muted; font.pixelSize: 13
+                    }
+                }
+                Panel {
                     title: tr("History")
                     sub: app.history.length ? "" : tr("Builds that finished show up here.")
                     Repeater {
@@ -1517,6 +1689,7 @@ ApplicationWindow {
                                  + (modelData.dest ? " · " + modelData.dest : "") + (modelData.ok ? "" : "\n" + modelData.detail)
                             dot: modelData.ok ? "ok" : "bad"
                             Btn { compact: true; text: tr("Open folder"); visible: modelData.ok; onClicked: app.openHistoryFolder(index) }
+                            Btn { compact: true; tone: "ghost"; text: tr("How did it play?"); visible: modelData.ok; onClicked: extras.openReport(index, modelData.name) }
                             Btn { compact: true; text: tr("Report a problem"); tone: "ghost"; visible: !modelData.ok; onClicked: app.reportProblem(index) }
                             Btn { compact: true; text: tr("Build again"); accessibleName: tr("Build again") + ": " + modelData.name; enabled: !win.busy && !win.missingFiles; onClicked: app.rebuildGame(modelData.path) }
                         }
@@ -1631,6 +1804,7 @@ ApplicationWindow {
                     title: tr("Your files")
                     sub: tr("They stay on this PC. The Builder never shows or keeps keys.")
                     enabled: !win.busy
+                    Btn { compact: true; tone: "ghost"; text: tr("Setup wizard"); onClicked: extras.openWizard() }
                     SRow {
                         title: tr("3DS keys"); sub: tr(app.keysText); dot: app.keysOk ? "ok" : app.keysNeeded ? "bad" : "idle"; mono: app.keysOk
                         Btn { compact: true; tone: "ghost"; text: tr("What is this?"); accessibleName: "Info: 3DS keys"; onClicked: app.explain("keys") }
@@ -1744,6 +1918,36 @@ ApplicationWindow {
                             Btn { compact: true; tone: "chip"; role: Accessible.RadioButton; text: tr("System"); accessibleName: "System theme"; selected: app.themeMode === "system"; onClicked: app.setThemeMode("system") }
                             Btn { compact: true; tone: "chip"; role: Accessible.RadioButton; text: tr("Light"); accessibleName: "Light theme"; selected: app.themeMode === "light"; onClicked: app.setThemeMode("light") }
                             Btn { compact: true; tone: "chip"; role: Accessible.RadioButton; text: tr("Dark"); accessibleName: "Dark theme"; selected: app.themeMode === "dark"; onClicked: app.setThemeMode("dark") }
+                        }
+                        Label { text: tr("Colour theme"); color: pal.muted; font.pixelSize: 13; font.weight: Font.DemiBold }
+                        Flow {
+                            Layout.fillWidth: true
+                            spacing: 8
+                            Repeater {
+                                model: win.themes
+                                Rectangle {
+                                    id: swatch
+                                    required property var modelData
+                                    readonly property bool chosen: app.colorTheme === modelData.id
+                                    width: swatchRow.implicitWidth + 24; height: 40; radius: 20
+                                    color: chosen ? pal.navActive : pal.glass
+                                    border.color: chosen ? pal.ring2 : pal.glassLine; border.width: chosen ? 2 : 1
+                                    Row {
+                                        id: swatchRow
+                                        anchors.centerIn: parent; spacing: 8
+                                        Rectangle {
+                                            width: 22; height: 22; radius: 11; anchors.verticalCenter: parent.verticalCenter
+                                            gradient: Gradient {
+                                                orientation: Gradient.Horizontal
+                                                GradientStop { position: 0; color: themeColor(swatch.modelData.id, "ring1") }
+                                                GradientStop { position: 1; color: themeColor(swatch.modelData.id, "ring2") }
+                                            }
+                                        }
+                                        Label { text: tr(swatch.modelData.name); color: pal.text; font.pixelSize: 13; font.weight: swatch.chosen ? Font.Bold : Font.Normal; anchors.verticalCenter: parent.verticalCenter }
+                                    }
+                                    Hit { name: tr(swatch.modelData.name); role: Accessible.RadioButton; checked: swatch.chosen; ringRadius: 20; onActivated: app.setColorTheme(swatch.modelData.id) }
+                                }
+                            }
                         }
                         SRow {
                             title: tr("Notify me when a build ends"); sub: tr("A Windows notification, when the window isn't in front")
@@ -1952,6 +2156,262 @@ ApplicationWindow {
             }
         }
     }
+
+    // ---------------------------------------------------------------- the window's own cards (as the C# window's Extras.cs): the setup wizard,
+    // "How did it play?" (App.reportPlay, a filled-in playtest on GitHub) and a build's end. The Builder's questions still come on top.
+    Item {
+        id: extras
+        anchors.fill: parent
+        visible: mode !== ""
+        property string mode: ""  // "", "wizard", "report", "news" or "ended"
+        property int step: 0
+        readonly property var steps: ["welcome", "keys", "otp", "system", "dest", "done"]
+        property int index: 0
+        property string name: ""
+        property string result: ""
+        property string on: "wiiu"
+        property bool ok: true
+        function openWizard() { step = 0; mode = "wizard" }
+        function endWizard() { app.setSetupDone(true); mode = "" }
+        function openNews() { if (mode === "") mode = "news" }
+        function endNews() { app.newsSeen(); mode = "" }
+        function openReport(i, n) { index = i; name = n; result = ""; on = "wiiu"; notes.text = ""; mode = "report" }
+        function ended(built, n) {
+            if (mode === "wizard" || mode === "report") return
+            ok = built; name = n; mode = "ended"
+            endTimer.restart()
+        }
+        Timer { id: endTimer; interval: 15000; onTriggered: if (extras.mode === "ended") extras.mode = "" }
+        Rectangle {
+            anchors.fill: parent
+            visible: extras.mode !== "ended"
+            color: pal.dim
+            MouseArea { anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.AllButtons; onWheel: (wheel) => wheel.accepted = true }
+        }
+        Rectangle {
+            id: extrasCard
+            width: extras.mode === "ended" ? 380 : Math.min(660, parent.width - 48)
+            height: Math.min(parent.height - 48, cardCol.implicitHeight + 48)
+            x: extras.mode === "ended" ? parent.width - width - 24 : (parent.width - width) / 2
+            y: extras.mode === "ended" ? parent.height - height - 24 : (parent.height - height) / 2
+            radius: 22
+            color: pal.panel
+            border.color: pal.line
+            clip: true
+            ColumnLayout {
+                id: cardCol
+                x: 24; y: 24; width: extrasCard.width - 48
+                spacing: 12
+                // the wizard's dots: where in it you are
+                Row {
+                    visible: extras.mode === "wizard"
+                    Layout.alignment: Qt.AlignHCenter
+                    spacing: 8
+                    Repeater {
+                        model: extras.steps.length
+                        Rectangle {
+                            required property int index
+                            width: index === extras.step ? 28 : 10; height: 10; radius: 5
+                            color: index === extras.step ? pal.ring2 : index < extras.step ? pal.accent : pal.track
+                        }
+                    }
+                }
+                Label {
+                    Layout.fillWidth: true
+                    horizontalAlignment: extras.mode === "ended" ? Text.AlignLeft : Text.AlignHCenter
+                    wrapMode: Text.WordWrap
+                    color: pal.text; font.family: T.display; font.weight: Font.Black
+                    font.pixelSize: extras.mode === "ended" ? 18 : 26
+                    text: {
+                        const st = extras.steps[extras.step]
+                        if (extras.mode === "report") return tr("How did it play?")
+                        if (extras.mode === "news") return tr("What's new")
+                        if (extras.mode === "ended") return extras.ok ? tr("Ready to install!") : tr("The build stopped")
+                        return st === "welcome" ? tr("Welcome to 3Dii U Builder!") : st === "keys" ? tr("3DS keys") : st === "otp" ? "Wii U otp.bin"
+                             : st === "system" ? tr("3DS system files") : st === "dest" ? tr("Where should your games go?")
+                             : win.missingFiles ? tr("Almost there") : tr("You're ready!")
+                    }
+                }
+                Label {
+                    Layout.fillWidth: true
+                    horizontalAlignment: extras.mode === "ended" ? Text.AlignLeft : Text.AlignHCenter
+                    wrapMode: Text.WordWrap
+                    color: extras.mode === "wizard" ? pal.muted : pal.accentText
+                    font.pixelSize: extras.mode === "wizard" ? 14 : 15
+                    font.weight: extras.mode === "wizard" ? Font.Normal : Font.DemiBold
+                    text: {
+                        const st = extras.steps[extras.step]
+                        if (extras.mode === "news") return "3Dii U Builder " + app.version
+                        if (extras.mode !== "wizard") return extras.name
+                        return st === "welcome" ? tr("It turns your own 3DS games into Wii U games. First it needs a few files from your own consoles: this takes about five minutes, once.")
+                             : st === "keys" ? tr("boot9.bin from your own 3DS opens encrypted game dumps. Decrypted dumps don't need it, so you can skip this step.")
+                             : st === "otp" ? tr("A small file from your own Wii U: the game is packed with a key from it so your console installs it.")
+                             : st === "system" ? tr("The 3DS font and the parts Miis are drawn from. Games need them, and a game dump doesn't have them.")
+                             : st === "dest" ? tr("Straight onto your Wii U's SD card, or a folder on this PC. You can change it for each game later.")
+                             : win.missingFiles ? tr("Some files are still missing. You can add them later under Settings, Your files.")
+                             : tr("Everything a build needs is here. Add your first game and press Build It!")
+                    }
+                }
+                // ---- the wizard's steps
+                SRow {
+                    id: wizFile
+                    visible: extras.mode === "wizard" && ["keys", "otp", "system"].indexOf(extras.steps[extras.step]) >= 0
+                    line: false
+                    readonly property string st: extras.steps[extras.step]
+                    readonly property bool found: st === "keys" ? app.keysOk : st === "otp" ? app.otpOk : app.sysOk
+                    title: found ? tr("Found") : tr("Not found yet")
+                    sub: !found ? "" : st === "keys" ? app.keysText : st === "otp" ? app.otpText : tr(app.sysText)
+                    dot: found ? "ok" : "idle"
+                    Btn { compact: true; tone: "ghost"; text: tr("What is this?"); onClicked: app.explain(wizFile.st) }
+                    Btn {
+                        compact: true; tone: "primary"
+                        text: wizFile.st === "otp" ? tr("Choose file") : tr("Choose folder")
+                        onClicked: wizFile.st === "keys" ? app.chooseKeys() : wizFile.st === "otp" ? app.chooseOtp() : app.chooseSystem()
+                    }
+                }
+                ColumnLayout {
+                    visible: extras.mode === "wizard" && extras.steps[extras.step] === "dest"
+                    Layout.fillWidth: true
+                    spacing: 6
+                    Repeater {
+                        model: extras.mode === "wizard" ? app.cards : []
+                        Btn {
+                            required property var modelData
+                            Layout.fillWidth: true
+                            tone: "chip"; selected: app.target === "card" && !!modelData.chosen
+                            text: tr("SD card") + "  " + modelData.label
+                            onClicked: app.pickCard(modelData.path)
+                        }
+                    }
+                    Btn { Layout.fillWidth: true; tone: "chip"; selected: app.target === "folder"; text: tr("A folder on this PC") + (app.target === "folder" ? ": " + app.destText : ""); onClicked: app.chooseFolder() }
+                    Btn { Layout.alignment: Qt.AlignHCenter; compact: true; tone: "ghost"; text: tr("Look again for SD cards"); onClicked: app.refreshCards() }
+                }
+                Column {
+                    visible: extras.mode === "wizard" && extras.steps[extras.step] === "done"
+                    Layout.fillWidth: true
+                    spacing: 6
+                    Badge { text: "Wii U otp.bin"; tone: app.otpOk ? "ok" : "idle" }
+                    Badge { text: tr("3DS system files"); tone: app.sysOk ? "ok" : "idle" }
+                    Badge { text: tr("3DS keys"); tone: app.keysOk || !app.keysNeeded ? "ok" : "idle" }
+                }
+                // ---- what's new: a list that scrolls in a short window
+                ScrollView {
+                    visible: extras.mode === "news"
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: Math.min(newsCol.implicitHeight, extras.height - 260)
+                    contentWidth: availableWidth
+                    clip: true
+                    Column {
+                        id: newsCol
+                        width: parent.width
+                        spacing: 12
+                        Repeater {
+                            model: extras.mode === "news" ? app.news : []
+                            Column {
+                                required property var modelData
+                                width: newsCol.width - 12
+                                spacing: 2
+                                Label { width: parent.width; wrapMode: Text.WordWrap; text: tr(modelData.title); color: pal.text; font.pixelSize: 15; font.weight: Font.Bold }
+                                Label { width: parent.width; wrapMode: Text.WordWrap; text: tr(modelData.text); color: pal.muted; font.pixelSize: 13 }
+                            }
+                        }
+                    }
+                }
+                // ---- how did it play?
+                RowLayout {
+                    visible: extras.mode === "report"
+                    Layout.fillWidth: true
+                    spacing: 8
+                    Repeater {
+                        model: [{ id: "great", label: tr("Plays great"), tone: "ok" }, { id: "issues", label: tr("Plays, with issues"), tone: "warn" },
+                                { id: "broken", label: tr("Doesn't work"), tone: "bad" }]
+                        Rectangle {
+                            required property var modelData
+                            Layout.fillWidth: true
+                            implicitHeight: 64
+                            radius: 18
+                            color: modelData.tone === "ok" ? pal.okBg : modelData.tone === "warn" ? pal.warnBg : pal.dangerBg
+                            border.color: extras.result === modelData.id ? pal.ring2 : "transparent"; border.width: 3
+                            Label {
+                                anchors.centerIn: parent; width: parent.width - 16
+                                horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap
+                                text: modelData.label; font.pixelSize: 14; font.weight: Font.Bold
+                                color: modelData.tone === "ok" ? pal.okFg : modelData.tone === "warn" ? pal.warnFg : pal.dangerFg
+                            }
+                            Hit { name: modelData.label; role: Accessible.RadioButton; checked: extras.result === modelData.id; ringRadius: 18; onActivated: extras.result = modelData.id }
+                        }
+                    }
+                }
+                Flow {
+                    visible: extras.mode === "report"
+                    Layout.fillWidth: true
+                    spacing: 6
+                    Label { text: tr("Played on"); color: pal.muted; font.pixelSize: 13; font.weight: Font.DemiBold; height: 34; verticalAlignment: Text.AlignVCenter }
+                    Btn { compact: true; tone: "chip"; text: "Wii U"; selected: extras.on === "wiiu"; onClicked: extras.on = "wiiu" }
+                    Btn { compact: true; tone: "chip"; text: "Cemu"; selected: extras.on === "cemu"; onClicked: extras.on = "cemu" }
+                }
+                Label { visible: extras.mode === "report"; Layout.fillWidth: true; wrapMode: Text.WordWrap; color: pal.muted; font.pixelSize: 13; text: tr("Anything worth knowing? Frame rate, a scene that broke, Wii U or Cemu.") }
+                TextArea {
+                    id: notes
+                    visible: extras.mode === "report"
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 90
+                    wrapMode: TextEdit.Wrap
+                    color: pal.text
+                    font.pixelSize: 13
+                    background: Rectangle { radius: 12; color: pal.panel2; border.color: notes.activeFocus ? pal.ring2 : pal.line }
+                }
+                Label {
+                    visible: extras.mode === "report"; Layout.fillWidth: true; wrapMode: Text.WordWrap; color: pal.muted; font.pixelSize: 12
+                    text: tr("This opens a filled-in report on GitHub. You check it there and send it yourself.") + " " + tr("Once the team approves it, the compatibility list in every Builder is updated.")
+                }
+                // ---- the buttons
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.topMargin: 6
+                    spacing: 8
+                    Btn {
+                        visible: extras.mode !== "ended" && extras.mode !== "news"
+                        text: extras.mode === "report" ? tr("Cancel") : extras.step > 0 ? tr("Back") : tr("Skip")
+                        tone: extras.mode === "wizard" && extras.step === 0 ? "ghost" : "secondary"
+                        onClicked: extras.mode === "report" ? extras.mode = "" : extras.step > 0 ? extras.step-- : extras.endWizard()
+                    }
+                    Btn { visible: extras.mode === "ended"; compact: true; tone: "ghost"; text: "✕"; accessibleName: tr("Close"); onClicked: extras.mode = "" }
+                    Item { Layout.fillWidth: true }
+                    Btn {
+                        visible: extras.mode === "ended" && extras.ok
+                        compact: true; text: tr("How did it play?")
+                        onClicked: extras.openReport(0, extras.name)
+                    }
+                    Btn {
+                        visible: extras.mode === "ended"
+                        compact: true; tone: "primary"
+                        text: extras.ok ? tr("Open folder") : tr("Show details")
+                        onClicked: { if (extras.ok) app.openHistoryFolder(0); else { win.showLog = true; win.page = "builds" } extras.mode = "" }
+                    }
+                    Btn { visible: extras.mode === "news"; tone: "primary"; text: tr("Got it"); onClicked: extras.endNews() }
+                    Btn {
+                        visible: extras.mode === "report"
+                        tone: "primary"; text: tr("Open on GitHub")
+                        enabled: extras.result !== ""
+                        onClicked: { app.reportPlay(extras.index, extras.result, notes.text, extras.on); extras.mode = "" }
+                    }
+                    Btn {
+                        visible: extras.mode === "wizard"
+                        tone: "primary"
+                        text: extras.steps[extras.step] === "welcome" ? tr("Let's go") : extras.steps[extras.step] !== "done" ? tr("Next")
+                              : win.missingFiles ? tr("Close") : tr("Add your first game")
+                        onClicked: {
+                            if (extras.steps[extras.step] !== "done") { extras.step++; app.playSound("page"); return }
+                            extras.endWizard()
+                            if (!win.missingFiles) { app.chooseGame(); if (app.hasGame) win.page = "game" }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Shortcut { sequence: "Escape"; enabled: extras.visible && !dialogLayer.visible; onActivated: extras.mode === "wizard" ? extras.endWizard() : extras.mode === "news" ? extras.endNews() : extras.mode = "" }
 
     // ---------------------------------------------------------------- a question or a message, over the dimmed window
     Item {

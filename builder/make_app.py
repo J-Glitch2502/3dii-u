@@ -26,12 +26,17 @@ import shaderlogs  # noqa: E402
 
 ROOT = os.path.dirname(HERE)
 OUT = os.path.join(HERE, 'dist')
-DEVKITPRO = 'C:/devkitPro/opt/devkitpro'
+WINDOWS = sys.platform == 'win32'
+EXE = '.exe' if WINDOWS else ''
+# Linux: the same app for a Linux PC (a folder with an executable, packed as a .tar.gz), built on Linux with tools/linux's toolchain
+PLATFORM = 'windows-x86_64' if WINDOWS else 'linux-x86_64'
+DEVKITPRO = 'C:/devkitPro/opt/devkitpro' if WINDOWS else (os.environ.get('THREEDII_DEVKITPRO') or os.environ.get('DEVKITPRO') or '/opt/devkitpro')
 ENGINE_DIRS = ('third_party/3ds-link', 'tools', 'phase0/tools', 'phase0/title_code', 'port','third_party/3dsrecomp/runtime', 'third_party/3dsrecomp/tools', 'third_party/3dsrecomp/games',
-               'third_party/cafeglsl_fallback/windows-x86_64', 'third_party/nlohmann', 'third_party/system_archives', 'toolchain/network_ppc', 'third_party/stb', 'third_party/cafeglsl_ppc/cafeglsl-1.0.0-rc1-wiiu-ppc', 'toolchain/aac_ppc',
+               'third_party/cafeglsl_fallback/' + PLATFORM, 'third_party/nlohmann', 'third_party/system_archives', 'toolchain/network_ppc', 'third_party/stb', 'third_party/cafeglsl_ppc/cafeglsl-1.0.0-rc1-wiiu-ppc', 'toolchain/aac_ppc',
                'third_party/lua')  # the DS Virtual Console menu's scripts: port/wiiu/lua_all.cpp builds Lua into every game
-ENGINE_FILES = ('builder/multiplayer-defaults.json', 'third_party/cafeglsl/glslcompiler.exe', 'third_party/cafeglsl/libwinpthread-1.dll', 'third_party/cafeglsl/zlib1.dll',
-                'third_party/3dsrecomp/LICENSE')
+ENGINE_FILES = ('builder/multiplayer-defaults.json', 'third_party/3dsrecomp/LICENSE',
+                *(('third_party/cafeglsl/glslcompiler.exe', 'third_party/cafeglsl/libwinpthread-1.dll', 'third_party/cafeglsl/zlib1.dll') if WINDOWS
+                  else ('third_party/cafeglsl/glslcompiler',)))  # tools/linux/build_cafeglsl.sh: a static build, no libraries beside it
 # Qt 6.12: Qt 6.11.3 left some Windows PCs' windows white and "Not Responding" (a tester's RX 580, 2026-11-30); 6.12 opens there, and
 # its colour-profile calls that abort under Steam Proton are answered by gui.quiet_wine_color_profiles. requirements-windows.txt says the same.
 WINDOWS_QT = '6.12.0'
@@ -53,8 +58,19 @@ DROP_QT = ('Qt6WebEngine', 'Qt6Pdf', 'Qt6Quick3D', 'Qt63D', 'Qt6Charts', 'Qt6Dat
 
 
 def prune(qt):
-    """what the window never loads, out of the app's PySide6 folder"""
-    freed = 0
+    """what the window never loads, out of the app's PySide6 folder. Linux wheels keep Qt one folder down (PySide6/Qt: lib, qml, plugins),
+    their libraries named libQt6*.so*."""
+    if os.path.isdir(os.path.join(qt, 'Qt', 'qml')):
+        qt = os.path.join(qt, 'Qt')
+        lib = os.path.join(qt, 'lib')
+        freed = 0
+        for name in os.listdir(lib) if os.path.isdir(lib) else []:
+            p = os.path.join(lib, name)
+            if os.path.isfile(p) and name.startswith(tuple('lib' + n for n in DROP_QT)):
+                freed += os.path.getsize(p)
+                os.remove(p)
+    else:
+        freed = 0
     for d in os.listdir(os.path.join(qt, 'qml')):
         if d not in KEEP_QML:
             p = os.path.join(qt, 'qml', d)
@@ -145,13 +161,13 @@ def bundle_engine(engine):
     sys.path.insert(0, os.path.join(ROOT, 'tools'))
     import observation_catalog
     import setup_fallback_compiler
-    setup_fallback_compiler.ensure('windows-x86_64')
+    setup_fallback_compiler.ensure(PLATFORM)
     observation_catalog.validate(ROOT)
     def skip(folder, names):  # caches, links WSL left that Windows can't open (third_party/3dsrecomp/games/*/profile.txt), and the tools
         # for testing on this PC's own console (its address, this PC's paths), which no build runs
         console = os.path.normcase(folder) == os.path.normcase(os.path.join(ROOT, 'tools'))
         return [n for n in names if n == '__pycache__' or n.endswith('.pyc') or (console and n.startswith('console_'))
-                or os.lstat(os.path.join(folder, n)).st_file_attributes & 0x400]
+                or getattr(os.lstat(os.path.join(folder, n)), 'st_file_attributes', 0) & 0x400]
     for d in ENGINE_DIRS:
         shutil.copytree(os.path.join(ROOT, d), os.path.join(engine, d), ignore=skip)
     for f in ENGINE_FILES:
@@ -177,7 +193,7 @@ def bundle_engine(engine):
     # "bad image" box on a tester's PC (issue 1); the builds use no plugin
     shutil.copytree(DEVKITPRO, os.path.join(engine, 'devkitpro'), ignore=shutil.ignore_patterns('pb_ds', 'bfd-plugins'))
     os.makedirs(os.path.join(engine, 'bin'))
-    shutil.copy2(shadergen(), os.path.join(engine, 'bin', 'shadergen.exe'))
+    shutil.copy2(shadergen(), os.path.join(engine, 'bin', 'shadergen' + EXE))
     with open(os.path.join(engine, 'stamp.txt'), 'w') as f:  # which engine this is: app.py starts the compiled cache over for another one
         f.write(str(time.time_ns()))
     return sum(os.path.getsize(os.path.join(r, f)) for r, _, fs in os.walk(engine) for f in fs)
@@ -269,17 +285,54 @@ def release_tag(argv, version):
 
 
 def archive_app(name):
+    if not WINDOWS:  # a .tar.gz keeps the executables' permissions, which a zip unpacked on Linux loses
+        import tarfile
+        target = os.path.join(OUT, name + '.tar.gz')
+        with tempfile.TemporaryDirectory(prefix='.3diiu-tar-', dir=OUT) as staging:
+            made = os.path.join(staging, 'app.tar.gz')
+            with tarfile.open(made, 'w:gz') as archive:
+                archive.add(os.path.join(OUT, NAME), NAME)
+            with tarfile.open(made) as archive:
+                if f'{NAME}/{NAME}' not in archive.getnames():
+                    raise ValueError('The new Builder archive is missing its executable.')
+            os.replace(made, target)
+        return target
     # Keep the existing release in place until its replacement opens and passes ZIP's CRC checks.
     with tempfile.TemporaryDirectory(prefix='.3diiu-zip-', dir=OUT) as staging:
         made = shutil.make_archive(os.path.join(staging, 'app'), 'zip', OUT, NAME)
         with zipfile.ZipFile(made) as archive:
-            if f'{NAME}/{NAME}.exe' not in archive.namelist():
+            if f'{NAME}/{NAME}{EXE}' not in archive.namelist():
                 raise ValueError('The new Builder ZIP is missing its executable.')
             if bad := archive.testzip():
                 raise ValueError(f'The new Builder ZIP did not verify: {bad}.')
         target = os.path.join(OUT, name + '.zip')
         os.replace(made, target)
         return target
+
+
+def linux_launchers(app):
+    """Linux: the icon beside the executable, and a script that puts the app in the desktop's menu (a .desktop file in ~/.local/share/applications),
+    as a folder unpacked anywhere has no installer to do it"""
+    shutil.copyfile(os.path.join(HERE, 'icon.png'), os.path.join(app, 'icon.png'))
+    script = os.path.join(app, 'Add to menu.sh')
+    with open(script, 'w', encoding='utf-8', newline='\n') as f:
+        f.write('#!/bin/sh\n'
+                '# Puts 3Dii U Builder in the desktop\'s app menu, started from this folder. Run it again after moving the folder.\n'
+                'here=$(cd "$(dirname "$0")" && pwd)\n'
+                'apps=${XDG_DATA_HOME:-$HOME/.local/share}/applications\n'
+                'mkdir -p "$apps"\n'
+                'cat > "$apps/3dii-u-builder.desktop" <<EOF\n'
+                '[Desktop Entry]\n'
+                'Type=Application\n'
+                f'Name={NAME}\n'
+                'Comment=Builds 3DS games for the Wii U\n'
+                f'Exec="$here/{NAME}"\n'
+                'Icon=$here/icon.png\n'
+                'Terminal=false\n'
+                'Categories=Game;Utility;\n'
+                'EOF\n'
+                'echo "Added: $apps/3dii-u-builder.desktop"\n')
+    os.chmod(script, 0o755)
 
 
 def main():
@@ -299,13 +352,16 @@ def main():
         sys.exit('Complete in compat.json, but with no confirmed shader list (shaderlogs.py --confirm): ' + ', '.join(loose))
     os.makedirs(WORK, exist_ok=True)
     ico = os.path.join(WORK, 'icon.ico')
-    make_icon(ico)
-    with open(ico, 'rb') as f:
-        icon_bytes = f.read()  # for the C# window, after PyInstaller is done with its work folder
-    details = os.path.join(WORK, 'version.txt')
-    version_resource(details, gui.VERSION)
+    windows_only = []
+    if WINDOWS:  # the exe's icon and Details tab: Linux executables carry neither (the .desktop file names icon.png)
+        make_icon(ico)
+        details = os.path.join(WORK, 'version.txt')
+        version_resource(details, gui.VERSION)
+        windows_only = ['--icon', ico, '--version-file', details]
+        with open(ico, 'rb') as f:
+            icon_bytes = f.read()  # for the C# window, after PyInstaller is done with its work folder
     args = [os.path.join(HERE, 'app.py'), '--name', NAME, '--windowed', '--onedir', '--noconfirm', '--clean', '--distpath', OUT,
-            '--workpath', WORK, '--specpath', WORK, '--icon', ico, '--version-file', details, '--paths', HERE,
+            '--workpath', WORK, '--specpath', WORK, *windows_only, '--paths', HERE,
             '--add-data', f'{os.path.join(HERE, "ui")}{os.pathsep}ui',
             '--add-data', f'{os.path.join(HERE, "compat.json")}{os.pathsep}.',
             '--add-data', f'{os.path.join(HERE, "faq.json")}{os.pathsep}.',
@@ -315,7 +371,7 @@ def main():
               for a in ('--add-data', f'{os.path.join(HERE, name)}{os.pathsep}.')],  # the help in each language (gui.faq_for)
             '--add-data', f'{made_sounds()}{os.pathsep}sounds',  # its clicks and ambient loop, ready-made (sounds.py)
             '--add-data', f'{os.path.join(HERE, "icon.png")}{os.pathsep}.',
-            '--add-data', f'{os.path.join(HERE, "bin", "makerom.exe")}{os.pathsep}bin',
+            '--add-data', f'{os.path.join(HERE, "bin", "makerom" + EXE)}{os.pathsep}bin',
             '--collect-submodules', 'pyctr', '--hidden-import', 'gui', '--hidden-import', 'covers', '--hidden-import', 'cia_to_decrypted_3ds', '--hidden-import', 'wup_update']
     for m in SCRIPT_MODULES:
         args += ['--hidden-import', m]
@@ -324,7 +380,8 @@ def main():
     # Match Windows' DLL search order: a tool on PATH (such as Poppler) can carry
     # an incompatible icuuc.dll that PyInstaller otherwise bundles instead of using Windows' own.
     previous_path = os.environ.get('PATH')
-    os.environ['PATH'] = os.path.join(os.environ['WINDIR'], 'System32') + os.pathsep + (previous_path or '')
+    if WINDOWS:
+        os.environ['PATH'] = os.path.join(os.environ['WINDIR'], 'System32') + os.pathsep + (previous_path or '')
     try:
         PyInstaller.__main__.run(args)
     finally:
@@ -335,7 +392,7 @@ def main():
     shutil.rmtree(WORK, ignore_errors=True)
     freed = prune(os.path.join(OUT, NAME, '_internal', 'PySide6'))
     engine = bundle_engine(os.path.join(OUT, NAME, 'engine'))
-    print(f'{NAME}: {os.path.join(OUT, NAME, NAME + ".exe")} ({freed >> 20} MB of unused Qt left out, engine {engine >> 20} MB)')
+    print(f'{NAME}: {os.path.join(OUT, NAME, NAME + EXE)} ({freed >> 20} MB of unused Qt left out, engine {engine >> 20} MB)')
     app = os.path.join(OUT, NAME)
     with open(os.path.join(HERE, 'app_readme.txt'), encoding='utf-8') as f:
         readme = f.read().replace('{version}', gui.VERSION)
@@ -345,13 +402,16 @@ def main():
     shutil.copyfile(os.path.join(HERE, 'HOMEBREW_GUIDE.txt'), os.path.join(app, 'Homebrew import guide.txt'))
     # the same app under a name of its own, which starts drawn without the graphics card's driver (app.py, SAFE_MODE): for a PC whose
     # window stays white. The exe carries its code; the copy shares _internal and engine with it.
-    shutil.copy2(os.path.join(app, NAME + '.exe'), os.path.join(app, f'{NAME} (safe mode).exe'))
-    # the C# window (cswindow/): drawn by Windows' own WPF instead of Qt Quick, on the same engine (app.py --service)
-    if not os.path.isfile(ico):  # PyInstaller's work folder may be gone by now: the icon as it was made
-        os.makedirs(os.path.dirname(ico), exist_ok=True)
-        with open(ico, 'wb') as f:
-            f.write(icon_bytes)
-    print(f'C# window: {compile_window(os.path.join(app, NAME + " (C#).exe"), ico)}')
+    shutil.copy2(os.path.join(app, NAME + EXE), os.path.join(app, f'{NAME} (safe mode){EXE}'))
+    if WINDOWS:
+        # the C# window (cswindow/): drawn by Windows' own WPF instead of Qt Quick, on the same engine (app.py --service)
+        if not os.path.isfile(ico):  # PyInstaller's work folder may be gone by now: the icon as it was made
+            os.makedirs(os.path.dirname(ico), exist_ok=True)
+            with open(ico, 'wb') as f:
+                f.write(icon_bytes)
+        print(f'C# window: {compile_window(os.path.join(app, NAME + " (C#).exe"), ico)}')
+    else:
+        linux_launchers(app)
     import aroma_support
     module = os.environ.get('THREEDII_AROMA_MODULE')
     source = os.environ.get('THREEDII_AROMA_SOURCE')
@@ -364,8 +424,13 @@ def main():
     shutil.copyfile(os.path.join(ROOT, 'THIRD_PARTY_LICENSES.md'), os.path.join(app, 'THIRD_PARTY_LICENSES.md'))
     # Pillow (vcmenu.py draws and packs the DS Virtual Console menu's pictures with it): its licence, with the image libraries its wheel carries
     import importlib.metadata
-    pillow = next(f for f in importlib.metadata.distribution('pillow').files if f.name.upper().startswith('LICENSE'))
-    shutil.copyfile(pillow.locate(), os.path.join(app, 'Pillow LICENSE.txt'))
+    pillow = next((f.locate() for f in importlib.metadata.distribution('pillow').files or [] if f.name.upper().startswith('LICENSE')), None)
+    if pillow is None:  # a Linux distribution's own Pillow keeps it with the system's licences (Fedora: /usr/share/licenses/python3-pillow/COPYING)
+        import glob
+        pillow = next(iter(sorted(glob.glob('/usr/share/licenses/*pillow*/*'))), None)
+    if pillow is None:
+        sys.exit("Pillow's licence wasn't found: install Pillow with pip, whose package carries it")
+    shutil.copyfile(pillow, os.path.join(app, 'Pillow LICENSE.txt'))
     import user_files
     leaked = user_files.bundled(app)
     if leaked:  # keys and console dumps are each user's own: an app carrying one must never ship

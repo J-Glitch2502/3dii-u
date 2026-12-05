@@ -93,6 +93,50 @@ namespace BuilderWindow
             if (!overlayEntered) { Ui.Pop(card); overlayEntered = true; }
         }
 
+        // ================================================================ what's new: once, after an update (gui.NEWS, App.newsSeen)
+        bool newsOpen;
+
+        void OpenNews()
+        {
+            if (overlay == null && app.L("news").Length > 0) { newsOpen = true; ShowOverlay(NewsCard); }
+        }
+
+        void EndNews()
+        {
+            newsOpen = false;
+            app.Call("newsSeen");
+            CloseOverlay();
+        }
+
+        UIElement NewsCard()
+        {
+            var col = new StackPanel { Width = 600 };
+            var t = Ui.Text(tr("What's new"), 26, "text", FontWeights.Black, true); t.TextAlignment = TextAlignment.Center;
+            col.Children.Add(t);
+            var v = Ui.Text("3Dii U Builder " + app.S("version"), 14, "accentText", FontWeights.SemiBold); v.TextAlignment = TextAlignment.Center;
+            v.Margin = new Thickness(0, 4, 0, 16);
+            col.Children.Add(v);
+            var list = new StackPanel();
+            foreach (var item in app.L("news"))
+            {
+                var title = Ui.Text(tr(Conv.F(item, "title")), 15, "text", FontWeights.Bold);
+                var text = Ui.Text(tr(Conv.F(item, "text")), 13, "muted");
+                text.Margin = new Thickness(0, 2, 0, 12);
+                list.Children.Add(title);
+                list.Children.Add(text);
+            }
+            var scroll = new ScrollViewer { Content = list, MaxHeight = Math.Max(160, ActualHeight - 300), VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                                            Padding = new Thickness(0, 0, 8, 0), Focusable = false };
+            scroll.Loaded += (o, e) => Dispatcher.BeginInvoke(new Action(scroll.ScrollToTop), System.Windows.Threading.DispatcherPriority.ContextIdle);  // the list starts at its top, whatever took focus
+            col.Children.Add(scroll);
+            var nav = new DockPanel { Margin = new Thickness(0, 16, 0, 0), LastChildFill = false };
+            var ok = P(tr("Got it"), "primary", EndNews, true, false);
+            DockPanel.SetDock(ok, System.Windows.Controls.Dock.Right);
+            nav.Children.Add(ok);
+            col.Children.Add(nav);
+            return col;
+        }
+
         // ================================================================ the setup wizard
         int wizardStep;
         static readonly string[] WizardSteps = { "welcome", "keys", "otp", "system", "dest", "done" };

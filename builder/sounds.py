@@ -1,6 +1,7 @@
 """The window's sounds: a soft click for what's pressed, a few chimes, and a calm ambient loop behind it, all made here from sine waves (no
-recorded sound comes with the app), and played through Windows' waveOut with a small mixer of its own, so the music and the clicks sound
-together without Qt Multimedia. Made once and kept as WAV files beside the settings. Elsewhere than Windows the window stays silent.
+recorded sound comes with the app), and played with a small mixer of its own, so the music and the clicks sound together without Qt
+Multimedia: through Windows' waveOut, and on Linux through PulseAudio's simple API (libpulse-simple, which PipeWire answers too), or else
+by handing the stream to pw-play, paplay or aplay. Made once and kept as WAV files beside the settings. Without any of these it stays silent.
 
 The loop: four chords of eight seconds (Fmaj9, Em7, Dm9, G6sus), a pad that swells from one into the next, and a bell that plays a few notes
 of a pentatonic scale over it, the same each time round so it loops without a seam."""
@@ -186,7 +187,7 @@ class Player:
         self.thread = None
 
     def start(self):
-        if os.name != 'nt' or self.thread:
+        if self.thread or not (os.name == 'nt' or __import__('sys').platform.startswith('linux')):
             return
         self.thread = threading.Thread(target=self.run, daemon=True)
         self.thread.start()
@@ -233,6 +234,12 @@ class Player:
                 self.sounds = load(self.folder)
         except Exception:  # no sound is no reason for the window to stop
             return
+        if os.name != 'nt':
+            try:
+                self.run_linux()
+            except Exception:
+                pass
+            return
         import ctypes
         from ctypes import wintypes
         winmm = ctypes.WinDLL('winmm')
@@ -275,6 +282,83 @@ class Player:
             for hdr in headers:
                 winmm.waveOutUnprepareHeader(handle, ctypes.byref(hdr), ctypes.sizeof(hdr))
             winmm.waveOutClose(handle)
+
+
+    # ---- Linux: each mixed chunk written to a sound server that blocks until it has room, which paces the mixer as waveOut's buffers do
+    LATENCY_MS = 60  # what the server keeps queued: a click sounds within about this long of its press
+
+    def run_linux(self):
+        if not self.run_pulse():
+            self.run_pipe()
+
+    def run_pulse(self):
+        """PulseAudio's simple API, which PipeWire's pulse server answers too (most desktops). False when there's no such library or server."""
+        import ctypes
+        import ctypes.util
+        name = ctypes.util.find_library('pulse-simple') or 'libpulse-simple.so.0'
+        try:
+            pulse = ctypes.CDLL(name)
+        except OSError:
+            return False
+
+        class SampleSpec(ctypes.Structure):
+            _fields_ = [('format', ctypes.c_int), ('rate', ctypes.c_uint32), ('channels', ctypes.c_uint8)]
+
+        class BufferAttr(ctypes.Structure):
+            _fields_ = [('maxlength', ctypes.c_uint32), ('tlength', ctypes.c_uint32), ('prebuf', ctypes.c_uint32),
+                        ('minreq', ctypes.c_uint32), ('fragsize', ctypes.c_uint32)]
+        pulse.pa_simple_new.restype = ctypes.c_void_p
+        pulse.pa_simple_new.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_char_p,
+                                        ctypes.POINTER(SampleSpec), ctypes.c_void_p, ctypes.POINTER(BufferAttr), ctypes.POINTER(ctypes.c_int)]
+        pulse.pa_simple_write.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.POINTER(ctypes.c_int)]
+        pulse.pa_simple_free.argtypes = [ctypes.c_void_p]
+        unset = 0xFFFFFFFF
+        queued = RATE * 2 * self.LATENCY_MS // 1000
+        spec = SampleSpec(3, RATE, 1)  # PA_SAMPLE_S16LE, mono
+        attr = BufferAttr(unset, queued, unset, unset, unset)
+        error = ctypes.c_int()
+        stream = pulse.pa_simple_new(None, b'3Dii U Builder', 1, None, b'Window sounds', ctypes.byref(spec), None, ctypes.byref(attr),
+                                     ctypes.byref(error))  # 1: PA_STREAM_PLAYBACK
+        if not stream:
+            return False
+        try:
+            while not self.stop_event.is_set():
+                chunk = self.mix_chunk()
+                if pulse.pa_simple_write(stream, chunk, len(chunk), ctypes.byref(error)) < 0:
+                    break
+        finally:
+            pulse.pa_simple_free(stream)
+        return True
+
+    def run_pipe(self):
+        """the stream as raw samples to the first sound player there is: PipeWire's, PulseAudio's or ALSA's"""
+        import shutil
+        import subprocess
+        fmt = ['--rate', str(RATE), '--channels', '1']
+        for argv in (['pw-play', '--format', 's16', *fmt, f'--latency={self.LATENCY_MS}ms', '-'],
+                     ['paplay', '--raw', '--format=s16le', f'--rate={RATE}', '--channels=1', f'--latency-msec={self.LATENCY_MS}'],
+                     ['aplay', '-q', '-t', 'raw', '-f', 'S16_LE', '-r', str(RATE), '-c', '1', f'--buffer-time={self.LATENCY_MS * 1000}']):
+            if not shutil.which(argv[0]):
+                continue
+            proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            try:
+                import fcntl
+                fcntl.fcntl(proc.stdin, 1031, 4096)  # F_SETPIPE_SZ: a small pipe, so what's pressed isn't heard a second late
+            except (ImportError, OSError):
+                pass
+            try:
+                while not self.stop_event.is_set():
+                    proc.stdin.write(self.mix_chunk())
+                    proc.stdin.flush()
+            except (BrokenPipeError, OSError):
+                pass
+            finally:
+                try:
+                    proc.stdin.close()
+                except OSError:
+                    pass
+                proc.terminate()
+            return
 
 
 if __name__ == '__main__' and len(__import__('sys').argv) > 2 and __import__('sys').argv[1] == '--make':  # python sounds.py --make <folder>

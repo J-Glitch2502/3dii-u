@@ -105,7 +105,10 @@ def newest(releases, skip=()):
 def check(own_tag, opener=None, skip_failed=True):
     """The release to offer, if one is newer than own_tag (an app with no tag is a development build: any release is newer). None when up to
     date, offline, or GitHub answers anything unexpected. A release that failed to start here before is passed over for the next newer one,
-    unless skip_failed is False (the person asked to try it again)."""
+    unless skip_failed is False (the person asked to try it again). Only on Windows: a release's zip is the Windows app, which a Linux app
+    must never download and hand over to; on Linux the new .tar.gz is downloaded by hand."""
+    if os.name != 'nt':
+        return None
     try:
         import urllib.request  # here, not above: app.py imports this module at every start, and ssl is slow to load
         with (opener or urllib.request.urlopen)(urllib.request.Request(API, headers=HEADERS), timeout=TIMEOUT) as r:

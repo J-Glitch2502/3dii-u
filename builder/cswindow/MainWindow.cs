@@ -131,6 +131,7 @@ namespace BuilderWindow
             else if (Program.StartCard == "wizard") OpenWizard();
             else if (Program.StartCard == "report" && app.L("history").Length > 0) OpenPlayReport(0, Conv.F(app.L("history")[0], "name"));
             else if (!prefs.SetupDone && MissingFiles()) OpenWizard();  // a first start: the files a build needs, step by step
+            else OpenNews();  // after an update: what's new, once
             if (Program.StartTab.Length > 0) gameTab = Program.StartTab;
             if (Program.StartGame.Length > 0) app.Call("openRecent", Program.StartGame);  // App.windowShown: the sounds start, and a release looks for updates
         }
@@ -560,7 +561,7 @@ namespace BuilderWindow
             }
             if (overlay != null)
             {
-                if (e.Key == Key.Escape) { if (wizardOpen) EndWizard(); else CloseOverlay(); e.Handled = true; }
+                if (e.Key == Key.Escape) { if (wizardOpen) EndWizard(); else if (newsOpen) EndNews(); else CloseOverlay(); e.Handled = true; }
                 return;
             }
             if (e.Key == Key.O && Keyboard.Modifiers == ModifierKeys.Control && !IsBusy())

@@ -196,6 +196,31 @@ def playtest_body(h, result, notes, on):
     return (f'**Game:** {h.get("name", "")} (`{h.get("title", "").upper()}`)\n**Builder:** {h.get("version", VERSION)}\n'
             f'**Built:** {h.get("when", "")}\n**How it played:** {PLAY_RESULTS[result]}\n**On:** {PLAY_ON[on]}\n\n'
             f'**Notes:**\n{private(notes.strip()) or "(none)"}\n')
+# the window's own choices (ui/Main.qml, and the C# window's Prefs): Your games' order and filter, and the colour themes (Main.qml's themes)
+LIBRARY_SORTS = ('added', 'name', 'status', 'built')
+LIBRARY_FILTERS = ('all', 'favorites', 'plays', 'built', 'notbuilt', 'outdated')
+COLOR_THEMES = ('default', 'ocean', 'forest', 'sunset', 'berry', 'console', 'handheld')
+# What's new: shown once, after an update, to a player who used an earlier version (never on a first start, which has the setup wizard).
+# English here; each window translates it (lang/<code>.json). 'cs': only in the C# window, the one it is about.
+NEWS_VERSION = '2.1.0'
+NEWS = (
+    ('cs', 'A new window', "The Builder has a new window, made with Windows' own tools. It starts faster and works on PCs where the old "
+                           "window stayed white. Everything is where it was. If it doesn't work well on your PC, open \"3Dii U Builder (safe "
+                           "mode)\" in the Builder's folder: that one has the old window."),
+    ('', 'Now on Linux too', '3Dii U Builder runs on Linux now, with the same window, sounds and builds. Its download is the .tar.gz on '
+                             'the releases page.'),
+    ('', 'Colour themes', 'Seven colour themes for the window, under Settings, Appearance.'),
+    ('', 'More languages', 'The window speaks 12 languages: English, Dutch, French, Spanish, German, Italian, Portuguese, Russian, Polish, '
+                           'Japanese, Chinese and Korean. Choose yours under Settings.'),
+    ('', 'Virtual Console menu', "Besides New and Classic, a game's menu style can be Virtual Console: the Wii U's DS Virtual Console "
+                                 "menu, made from your own copy."),
+    ('', 'Find your games faster', 'Sort and filter your games, star your favourites, and rebuild every outdated game with one button.'),
+    ('', 'Several mods per game', 'A game can have several mods: turn each one on or off and choose the order they go on.'),
+    ('', 'How did it play?', 'After a build, tell the team how the game played on your Wii U or in Cemu. Approved reports update the '
+                             'compatibility list in every Builder.'),
+    ('', 'Keyboard choice', "In a game's menu, the new Keyboard line picks the keyboard a game asks for: the GamePad overlay, the Wii U's "
+                            "own keyboard, or none."),
+)
 COMPAT_URL = 'https://raw.githubusercontent.com/J-Glitch2502/3dii-u/main/builder/compat.json'
 HISTORY_MAX = 40  # builds the Builds page remembers
 
@@ -815,6 +840,7 @@ class App(QObject):
     updateEvent = Signal(str, object)  # what, value: from the updater's worker threads, the value passed as it is
     logChanged = Signal()
     destWanted = Signal()  # build() has nowhere to put the game: the window brings its choice into view
+    buildEnded = Signal(bool, str)  # a build ended (built, the game's name): the Qt window's card with what to do next
 
     # Each property has a signal of its own (<name>Changed), sent only when its value changes: the window then redoes what shows that one,
     # not everything at every set() (one signal for all made opening a game take seconds, the compatibility list rebuilt twenty times).
@@ -876,6 +902,10 @@ class App(QObject):
     wiiuAddress, wiiuState = _p(str, 'wiiuAddress'), _p(str, 'wiiuState')
     soundFx, soundMusic, fxVolume, musicVolume = _p(bool, 'soundFx'), _p(bool, 'soundMusic'), _p(int, 'fxVolume'), _p(int, 'musicVolume')
     libraryList = _p(bool, 'libraryList')
+    # Your games' order and filter, the starred games and the colour theme, as the C# window has them (its window-cs.json); kept in settings.json
+    librarySort, libraryFilter, favorites = _p(str, 'librarySort'), _p(str, 'libraryFilter'), _p('QVariantList', 'favorites')
+    colorTheme, setupDone = _p(str, 'colorTheme'), _p(bool, 'setupDone')
+    news = _p('QVariantList', 'news')  # What's new since the version this player had (NEWS), in English; [] once seen
     autoBezel, bezelUrl = _p(bool, 'autoBezel'), _p(str, 'bezelUrl')
     graphicsMode, liteGraphics, graphicsPending = _p(str, 'graphicsMode'), _p(bool, 'liteGraphics'), _p(str, 'graphicsPending')
     for _name, _signal in _signals.items():
@@ -884,7 +914,11 @@ class App(QObject):
 
     def __init__(self):
         super().__init__()
+        updated = os.path.isfile(settings_file())  # an earlier version's settings: this player updated (else a first start)
         self.st = load_settings()
+        if not updated and self.st.get('news_seen') != NEWS_VERSION:
+            self.st['news_seen'] = NEWS_VERSION  # a new player gets the setup wizard, and this news never
+            save_settings(self.st)
         if not self.st.get('keys'):
             self.st['keys'] = decrypt.KEYS_DEFAULT
         decrypt.use_keys(self.st['keys'])
@@ -934,6 +968,11 @@ class App(QObject):
                        saveFound='', saveFoundAt=-1, saveSize=0, coverChoices=[], coverState='', wiiuAddress=self.st.get('wiiu_address', ''), wiiuState='',
                        soundFx=self.st.get('sound_fx', True) is not False, soundMusic=self.st.get('sound_music', True) is not False,
                        fxVolume=int(self.st.get('fx_volume', 70)), musicVolume=int(self.st.get('music_volume', 35)), libraryList=self.st.get('library_list', True) is not False,
+                       librarySort=self.st.get('library_sort') if self.st.get('library_sort') in LIBRARY_SORTS else 'added',
+                       libraryFilter=self.st.get('library_filter') if self.st.get('library_filter') in LIBRARY_FILTERS else 'all',
+                       favorites=[f for f in self.st.get('favorites', []) if isinstance(f, str)] if isinstance(self.st.get('favorites'), list) else [],
+                       colorTheme=self.st.get('color_theme') if self.st.get('color_theme') in COLOR_THEMES else 'default',
+                       setupDone=self.st.get('setup_done', False) is True, news=self.news_items(),
                        autoBezel=self.st.get('auto_bezel', False) is True, bezelUrl='',
                        graphicsMode=drawn_mode(self.st),
                        liteGraphics=self.st.get('lite', False) is True or drawn_mode(self.st) == 'software', graphicsPending='')
@@ -1254,6 +1293,59 @@ class App(QObject):
         save_settings(self.st)
         self.set(musicVolume=self.st['music_volume'])
         self.apply_sound()
+
+    @Slot(str)
+    def setLibrarySort(self, sort):
+        if sort in LIBRARY_SORTS:
+            self.st['library_sort'] = sort
+            save_settings(self.st)
+            self.set(librarySort=sort)
+
+    @Slot(str)
+    def setLibraryFilter(self, which):
+        if which in LIBRARY_FILTERS:
+            self.st['library_filter'] = which
+            save_settings(self.st)
+            self.set(libraryFilter=which)
+
+    @Slot(str)
+    def toggleFavorite(self, path):
+        """a game starred in Your games, or no longer: starred ones come first in every order"""
+        favorites = [f for f in self._s['favorites'] if f != path]
+        if len(favorites) == len(self._s['favorites']):
+            favorites.append(path)
+        self.st['favorites'] = favorites
+        save_settings(self.st)
+        self.set(favorites=favorites)
+        self.player.play('select')
+
+    @Slot(str)
+    def setColorTheme(self, theme):
+        if theme in COLOR_THEMES:
+            self.st['color_theme'] = theme
+            save_settings(self.st)
+            self.set(colorTheme=theme)
+
+    def news_items(self):
+        """What's new (NEWS) as [{title, text}], or [] for a player who saw it"""
+        if self.st.get('news_seen') == NEWS_VERSION:
+            return []
+        service = '--service' in sys.argv  # the C# window (service.py)
+        return [{'title': title, 'text': text} for where, title, text in NEWS if where != 'cs' or service]
+
+    @Slot()
+    def newsSeen(self):
+        """What's new was closed: it doesn't come again"""
+        self.st['news_seen'] = NEWS_VERSION
+        save_settings(self.st)
+        self.set(news=[])
+
+    @Slot(bool)
+    def setSetupDone(self, done):
+        """the setup wizard was gone through or skipped: it opens by itself only on a first start with files missing"""
+        self.st['setup_done'] = bool(done)
+        save_settings(self.st)
+        self.set(setupDone=bool(done))
 
     @Slot(bool)
     def setNotify(self, on):
@@ -3027,6 +3119,7 @@ class App(QObject):
             self.record(job, True, where)
             self.player.play('done')
             self.notify_done(f'{job.name} is built', 'Ready to install on your Wii U.')
+            self.buildEnded.emit(True, job.name)
         elif self.cancelled:
             job.status = 'Cancelled'
             self.set(building=False, view='form')
@@ -3037,6 +3130,7 @@ class App(QObject):
             self.record(job, False, job.detail)
             self.player.play('error')
             self.notify_done(f'{job.name} didn\'t build', job.detail[:200])
+            self.buildEnded.emit(False, job.name)
         if job in self.jobs:
             self.refresh_queue()
             self.start_next_build()

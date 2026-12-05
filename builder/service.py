@@ -208,7 +208,7 @@ def serve():
     for i in range(QObject.staticMetaObject.methodCount(), meta.methodCount()):
         m = meta.method(i)
         name = bytes(m.name()).decode()
-        if m.methodType() == QMetaMethod.MethodType.Signal and name not in notifies and name not in ('changed', 'updateEvent', 'coverReady'):
+        if m.methodType() == QMetaMethod.MethodType.Signal and name not in notifies and name not in ('changed', 'updateEvent', 'coverReady', 'buildEnded'):  # buildEnded: notify_done above says it
             getattr(state, name).connect(lambda *args, name=name: wire.send(t='signal', name=name, args=[a for a in args if isinstance(a, (str, int, float, bool, list, dict, type(None)))]))
 
     def handle(msg):

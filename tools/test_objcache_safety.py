@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / 'win'))
 import objcache
 
 KEY = 'ab' + '1' * 62
+OBJECT = b'\x7fELF synthetic compiled object' + bytes(64)  # objcache.whole: an ELF header and more
 OTHER = 'cd' + '2' * 62
 
 
@@ -23,7 +24,7 @@ class ObjectCacheSafety(unittest.TestCase):
         self.build = self.root / 'build'
         self.build.mkdir()
         self.source = self.build / 'compiled.o'
-        self.source.write_bytes(b'synthetic compiled object')
+        self.source.write_bytes(OBJECT)
         self.output = self.build / 'fetched.o'
         self.ticket = self.root / 'NaNd' / 'rights' / 'ticket' / 'fake.tik'
         self.ticket.parent.mkdir(parents=True)
@@ -51,19 +52,28 @@ class ObjectCacheSafety(unittest.TestCase):
         objcache.store(self.cache, KEY, self.source)
         first = self.entry()
         self.assertEqual(first.read_bytes(), self.source.read_bytes())
-        self.source.write_bytes(b'new object')
+        self.source.write_bytes(b'\x7fELF new object' + bytes(64))
         objcache.store(self.cache, OTHER, self.source)
         second = self.entry(OTHER)
         os.utime(first, ns=(1000000000, 1000000000))
         os.utime(second, ns=(2000000000, 2000000000))
         self.output.write_bytes(b'old destination')
         self.assertTrue(objcache.fetch(self.cache, KEY, self.output))
-        self.assertEqual(self.output.read_bytes(), b'synthetic compiled object')
+        self.assertEqual(self.output.read_bytes(), OBJECT)
         self.assertGreater(first.stat().st_mtime_ns, second.stat().st_mtime_ns)
         objcache.trim(self.cache, first.stat().st_size)
         self.assertTrue(first.exists())
         self.assertFalse(second.exists())
         self.assertFalse(list(self.root.rglob('*.part')))
+
+    def test_an_empty_cached_object_is_dropped_not_used(self):
+        # a computer switched off mid-build left empty objects in the cache, and the link then missed their functions
+        objcache.store(self.cache, KEY, self.source)
+        self.entry().write_bytes(b'')
+        self.output.write_bytes(b'old destination')
+        self.assertFalse(objcache.fetch(self.cache, KEY, self.output))
+        self.assertFalse(self.entry().exists())
+        self.assertEqual(self.output.read_bytes(), b'old destination')
 
     def test_bad_keys_and_parent_traversal_do_not_create_or_overwrite(self):
         before = self.snapshot(self.ticket)

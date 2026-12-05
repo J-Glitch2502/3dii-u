@@ -141,6 +141,8 @@ def _copy(source, destination):
             with os.fdopen(fd, 'wb') as writer:
                 created = os.fstat(writer.fileno())
                 shutil.copyfileobj(reader, writer)
+                writer.flush()
+                os.fsync(writer.fileno())  # on disk before its name: a PC switched off mid-build left empty objects the cache then trusted
         _object(destination)
         _, current = _checked(temporary)
         if current is None or not os.path.samestat(created, current):
@@ -156,11 +158,25 @@ def _copy(source, destination):
                 pass
 
 
+def whole(path):
+    """an object file that can be one: an ELF header and more. A computer switched off while a build wrote one can leave it empty
+    (a Linux VM, 2026-12-05: the link then missed the functions of three objects)."""
+    try:
+        with open(path, 'rb') as f:
+            return f.read(4) == b'\x7fELF' and os.fstat(f.fileno()).st_size > 64
+    except OSError:
+        return False
+
+
 def fetch(cache, k, obj):
-    """the cached object for key k at obj; False if there's none, or it went while being read"""
+    """the cached object for key k at obj; False if there's none, or it went while being read, or it isn't whole (then it's dropped)"""
     obj, _ = _object(obj)  # unsafe outputs must not fall through to an overwriting compiler
     try:
         p = _path(cache, k)
+        if p.exists() and not whole(p):
+            _object(p)
+            p.unlink()
+            return False
         _copy(p, obj)
     except (OSError, ValueError):
         _object(obj)
