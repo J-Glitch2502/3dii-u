@@ -84,6 +84,24 @@ licences after unpacking. This is where each one comes from:
 To update any of them, run `python tools/setup.py --pack` on a PC that has them all. Put the hash it prints into the
 script, and upload the zip as a new release.
 
+### On Linux (not yet tried on a console)
+
+The builder's pipeline (`builder/pipeline.py`) also builds on Linux (x86-64), with the Linux builds of the same tools.
+The window doesn't run there yet, and neither does the PC trial. Then:
+
+1. Install devkitPro's pacman ([devkitPro_pacman](https://devkitpro.org/wiki/devkitPro_pacman)), then the toolchain:
+   `sudo dkp-pacman -S --needed devkitppc-gcc devkitppc-binutils devkitppc-newlib devkitppc-crtls wut wut-tools general-tools`.
+   The versions tested on Windows are listed above.
+2. Install g++ and what CafeGLSL is built with. On Fedora:
+   `sudo dnf install gcc-c++ git python3 ninja-build flex bison zlib-devel`; on Debian or Ubuntu:
+   `sudo apt install build-essential git python3-venv ninja-build flex bison zlib1g-dev`.
+3. Build CafeGLSL v0.2.0 for Linux: `bash tools/linux/build_cafeglsl.sh`. It uses the same version and patches as the
+   Windows build.
+4. Run `python3 tools/setup.py`. It fetches the rest: the Python packages, the Wii U parts of the dependencies zip,
+   CafeGLSL's 1.0.0-rc1 fallback compiler and makerom's Linux build (checked against Project_CTR's published hash).
+
+Build a game the same way as on Windows: `python3 builder/pipeline.py --game ... --otp ... --out ...`.
+
 ## Building a game
 
 You need a dump of a game you own, and your Wii U's `otp.bin`. The easiest route is the builder's pipeline, which

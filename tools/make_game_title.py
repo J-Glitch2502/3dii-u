@@ -185,6 +185,8 @@ def console_screens(art, smdh_path, released='', case_scan=False, top_screen=Fal
     global _qt
     from PySide6.QtCore import QRectF, Qt
     from PySide6.QtGui import QColor, QFont, QGuiApplication, QImage, QLinearGradient, QPainter, QPainterPath, QPen
+    if not QGuiApplication.instance() and sys.platform.startswith('linux') and not (os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY')):
+        os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')  # it only draws pictures: a Linux build over SSH or in a script has no screen
     _qt = QGuiApplication.instance() or QGuiApplication([sys.argv[0]])
     cover = QImage(art) if art else QImage()
     if cover.isNull():

@@ -120,7 +120,7 @@ def main():
         sources = list((sdk / "devkitPPC/bin").glob("powerpc-eabi-*")) + [sdk / "tools/bin/elf2rpl", sdk / "tools/bin/wuhbtool"]
         for source in sources:
             if not source.is_file(): continue
-            link = tools / (source.name + ".exe")
+            link = tools / (source.name + b.EXE)
             if not link.exists(): link.symlink_to(source)
         b.DKP = str(alias); b.WUT = str(alias / "wut"); b.BIN = str(tools.resolve() / "powerpc-eabi-")
         if a.cafeglsl_ppc: b.CAFEGLSL_PPC = str(a.cafeglsl_ppc.resolve())

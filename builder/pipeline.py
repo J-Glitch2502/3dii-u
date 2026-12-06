@@ -363,8 +363,8 @@ def main():
     for s in (sys.stdout, sys.stderr):  # run from a console, whose code page may lack a character of a game's name: shown escaped, not fatal
         if s:
             s.reconfigure(errors='backslashreplace')
-    if sys.platform != 'win32':
-        fail('Building on Linux isn\'t ready yet: this version builds on Windows.')
+    if sys.platform not in ('win32', 'linux'):
+        fail('The builder builds on Windows and Linux.')
     if not (a.card or a.out) and a.download_play_child is None:
         fail('Choose an SD card or a folder for the WUP.')
     with ExitStack() as stack:
@@ -611,7 +611,7 @@ def build(a):
         made, left = shaderlogs.restore(g.dir + '/shader_logs')
         if made or left:
             print(f'vertex records from earlier runs: {made}, and {left} whose program this dump hasn\'t', flush=True)
-    if not os.path.exists(b3.BIN + 'gcc.exe'):
+    if not os.path.exists(b3.BIN + 'gcc' + b3.EXE):
         fail('The build tools aren\'t installed: see builder/README.md.')
     g = b3.Game(info['slug'], game_dir)  # the recipe every game gets, read from this game's own code (build3ds.py)
     g.observation_slug = (known or derived(game))['slug']
@@ -742,7 +742,7 @@ def build(a):
     os.makedirs(os.path.join(out,'title','content'),exist_ok=True)
     with open(os.path.join(out,'title','content','menu_enabled.txt'),'w',encoding='ascii',newline='\n') as f:
         f.write('0\n' if a.no_menu else '1\n')
-    with open(os.path.join(out,'title','content','menu_shortcut.txt'),'w',encoding='ascii') as f:
+    with open(os.path.join(out,'title','content','menu_shortcut.txt'),'w',encoding='ascii', newline='\n') as f:
         f.write(((a.menu_shortcut or '') if not a.no_menu else '') + '\n')
     if a.no_menu:  # the game looks for it as it starts (frontend_wiiu.cpp)
         open(os.path.join(out, 'title', 'content', 'no_menu'), 'wb').close()
@@ -765,7 +765,7 @@ def build(a):
         meta = homebrew.identity(game_dir, game.title_id, info['name'], ROOT)
         try:
             where = homebrew.bundle(g.rpx, os.path.join(out, 'title'), path, info['name'],
-                                   os.path.join(b3.DKP, 'tools', 'bin', 'wuhbtool.exe'), meta, guide)
+                                   os.path.join(b3.DKP, 'tools', 'bin', 'wuhbtool' + b3.EXE), meta, guide)
         except (OSError, ValueError, subprocess.CalledProcessError) as e: fail(f'Homebrew packaging failed: {e}')
         if not a.keep: shutil.rmtree(game_dir, ignore_errors=True)
         PROGRESS.done, PROGRESS.share = 100, 0

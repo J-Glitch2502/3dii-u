@@ -98,7 +98,8 @@ def fresh_cache(engine, work):
 def chosen_build():
     """the folder the player chose for building games (the window's settings, gui.py's settings_file), if it is still there"""
     try:
-        with open(os.path.join(os.environ.get('APPDATA') or HERE, '3Dii U Builder', 'settings.json'), encoding='utf-8') as f:
+        base = os.environ.get('APPDATA') if os.name == 'nt' else os.path.join(os.path.expanduser('~'), '.config')  # as gui.settings_file
+        with open(os.path.join(base or HERE, '3Dii U Builder', 'settings.json'), encoding='utf-8') as f:
             p = json.load(f).get('build_folder') or ''
         return p if os.path.isdir(p) else ''
     except (OSError, ValueError, AttributeError):
@@ -113,7 +114,7 @@ def use_engine(root):
         os.environ.setdefault('THREEDII_BUILD', chosen_build() or work)  # the big build files, pipeline.BUILD
         root = short_path(root, work)
         os.environ.setdefault('THREEDII_DEVKITPRO', os.path.join(root, 'devkitpro').replace('\\', '/'))
-        os.environ.setdefault('THREEDII_SHADERGEN', os.path.join(root, 'bin', 'shadergen.exe'))
+        os.environ.setdefault('THREEDII_SHADERGEN', os.path.join(root, 'bin', 'shadergen' + ('.exe' if os.name == 'nt' else '')))
     os.environ.setdefault('THREEDII_ROOT', root)  # pipeline.py reads these, and the build's own processes inherit them
 
 
@@ -131,7 +132,8 @@ def hand_over():
         args = sys.argv[1:]
         while args and args[0] in PYTHON_FLAGS:
             args = args[1:]
-        if updater.may_hand_over(args, os.environ) and not ctypes.windll.user32.GetAsyncKeyState(0x10) & 0x8000:
+        shift = os.name == 'nt' and ctypes.windll.user32.GetAsyncKeyState(0x10) & 0x8000
+        if updater.may_hand_over(args, os.environ) and not shift:
             exe = updater.current(updater.own_tag())
             if exe and updater.hand_over(exe, sys.argv[1:]):
                 sys.exit(0)
@@ -224,12 +226,74 @@ def cannot_start(why=MISSING):
             why = DAMAGED
     except Exception:  # the damage may include updater.py itself
         pass
-    import ctypes
-    ctypes.windll.user32.MessageBoxW(None, why, '3Dii U Builder can\'t start', 0x10)
+    title = '3Dii U Builder can\'t start'
+    if os.name == 'nt':
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(None, why, title, 0x10)
+    else:  # Linux: the terminal it was started from, and a dialog where the desktop has one
+        print(why, file=sys.stderr)
+        import shutil
+        import subprocess
+        for argv in (['zenity', '--error', '--title', title, '--text', why], ['kdialog', '--title', title, '--error', why]):
+            if shutil.which(argv[0]):
+                subprocess.run(argv)
+                break
     sys.exit(1)
 
 
+# where Linux distributions keep their trusted certificates: Debian, Ubuntu, Arch and Manjaro; Fedora and RHEL; Arch, Manjaro and Alpine;
+# openSUSE; CentOS; OpenELEC
+CA_BUNDLES = ('/etc/ssl/certs/ca-certificates.crt', '/etc/pki/tls/certs/ca-bundle.crt', '/etc/ssl/cert.pem', '/etc/ssl/ca-bundle.pem',
+              '/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem', '/etc/pki/tls/cacert.pem')
+CA_DIRS = ('/etc/ssl/certs', '/etc/pki/tls/certs')
+
+
+def system_certificates(environ=None, exists=os.path.exists):
+    """The Linux app carries the OpenSSL of the PC it was built on (Fedora), which looks for the trusted certificates where Fedora keeps
+    them: on Manjaro every HTTPS download (the compatibility list, covers, SteamGridDB) failed its certificate check (a tester, 2026-12-05).
+    So the system's own certificates are named in SSL_CERT_FILE and SSL_CERT_DIR, which OpenSSL reads, unless the person set them. The app
+    and every process it starts inherit them. Windows' Python asks Windows itself, and a source checkout uses the system's own Python."""
+    environ = os.environ if environ is None else environ
+    if os.name == 'nt' or not FROZEN:
+        return
+    if 'SSL_CERT_FILE' not in environ:
+        found = next((p for p in CA_BUNDLES if exists(p)), None)
+        if found:
+            environ['SSL_CERT_FILE'] = found
+    if 'SSL_CERT_DIR' not in environ:
+        found = next((p for p in CA_DIRS if exists(p)), None)
+        if found:
+            environ['SSL_CERT_DIR'] = found
+
+
+SAFE_MODE = '(safe mode)'  # in the name of the copy of the app that starts without the graphics card (make_app.py)
+CS_WINDOW = '3Dii U Builder (C#).exe'  # service.WINDOW_EXE: the window on Windows since 2.1.0
+
+
+def open_cs_window():
+    """On Windows the C# window is the app's window: "3Dii U Builder.exe" opens the one beside it and ends, so a desktop shortcut, the
+    folder a person unzipped, and an older Qt app's in-app update (its hand-over starts this exe and sees it end cleanly) all land in it.
+    The window starts this exe again with --service for the building. Safe mode ("3Dii U Builder (safe mode).exe", for a PC where the C#
+    window draws badly), a missing C# window, or one that won't start: the Qt window."""
+    if os.name != 'nt' or not FROZEN or SAFE_MODE in os.path.basename(sys.executable).lower():
+        return
+    cs = os.path.join(os.path.dirname(os.path.abspath(sys.executable)), CS_WINDOW)
+    if not os.path.isfile(cs):
+        return
+    try:
+        import subprocess
+        import updater
+        env = updater.fresh_env()  # not this exe's bootloader state, which the window's own Builder must not inherit
+        if updater.HANDED_OVER in os.environ:
+            env[updater.HANDED_OVER] = os.environ[updater.HANDED_OVER]  # so it doesn't hand over again
+        subprocess.Popen([cs] + [a for a in sys.argv[1:] if a not in PYTHON_FLAGS], env=env, creationflags=0x00000008)  # DETACHED_PROCESS
+    except Exception:  # the Qt window then opens instead
+        return
+    sys.exit(0)
+
+
 def main():
+    system_certificates()
     hand_over()
     use_engine(find_root())
     while len(sys.argv) > 1 and sys.argv[1] in PYTHON_FLAGS:
@@ -243,10 +307,20 @@ def main():
             import pipeline
             pipeline.main()
         headless(build)
+    elif len(sys.argv) > 1 and sys.argv[1] == '--service':  # the Builder for the C# window (service.py): no Qt window of its own
+        if not unpacked_whole():
+            cannot_start()
+        import service
+        sys.exit(service.serve())
     elif len(sys.argv) > 1 and sys.argv[1].endswith('.py'):
         argv = sys.argv[1:]
         headless(lambda: run_script(argv))
     else:
+        open_cs_window()
+        if FROZEN and SAFE_MODE in os.path.basename(sys.executable).lower():
+            # "3Dii U Builder (safe mode).exe": drawn by Qt's software painter, which never asks the graphics card's driver (a white,
+            # "Not Responding" window on players' AMD cards, 2026-12-01). A variable set by hand still wins, and Settings can change it.
+            os.environ.setdefault('QT_QUICK_BACKEND', 'software')
         if not unpacked_whole():
             cannot_start()
         if not one_version():

@@ -9,7 +9,7 @@ Row {
     readonly property string second: selected.length > 1 ? selected[1] : ""
     spacing: 8
 
-    ComboBox {
+    Pick {
         objectName: "overlayFirstButton"
         width: 134
         Accessible.name: "Overlay shortcut first button"
@@ -26,7 +26,7 @@ Row {
             shortcut.builder.setMenuShortcut(chosen + "+" + other)
         }
     }
-    ComboBox {
+    Pick {
         objectName: "overlaySecondButton"
         width: 134
         visible: shortcut.first !== ""

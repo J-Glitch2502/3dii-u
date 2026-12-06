@@ -232,6 +232,54 @@ try:
     with open(os.path.join(base, 'shipped', 'shader_logs', 'confirmed.bin'), 'rb') as f:
         assert f.read() == states
     print('confirmed lists ok')
+    # On Windows "3Dii U Builder.exe" opens the C# window beside it and ends cleanly: an older Qt app's in-app update hands over to it
+    newer = os.path.join(base, 'newer')
+    os.makedirs(newer)
+    qt_exe, cs_exe = os.path.join(newer, '3Dii U Builder.exe'), os.path.join(newer, app.CS_WINDOW)
+    def opened(exe=qt_exe, argv=(), popen=None, os_name='nt'):
+        """the argv and environment the C# window was started with, or None where the Qt window opens"""
+        started = []
+        env = {'THREEDII_HANDED_OVER': '1', '_PYI_APPLICATION_HOME_DIR': 'old', 'THREEDII_ROOT': 'old engine'}
+        with mock.patch.object(app, 'FROZEN', True), mock.patch.object(app.os, 'name', os_name),                 mock.patch.object(app.sys, 'executable', exe), mock.patch.object(app.sys, 'argv', [exe] + list(argv)),                 mock.patch.dict(os.environ, env),                 mock.patch('subprocess.Popen', popen or (lambda cmd, env=None, creationflags=0: started.append((cmd, env)))):
+            try:
+                app.open_cs_window()
+            except SystemExit as e:
+                assert e.code == 0, "it ends cleanly, which the old app's hand-over counts as a success"
+                return started[0] if started else 'exited'
+        assert not started
+        return None
+
+    assert opened() is None, 'without a C# window beside it, the Qt window'
+    open(cs_exe, 'wb').close()
+    cmd, env = opened(argv=['-u', '--page', 'builds'])
+    assert cmd == [cs_exe, '--page', 'builds'], cmd
+    assert env.get('THREEDII_HANDED_OVER') == '1', 'still marked handed over, so the C# window does not hand over again'
+    assert not any(k.startswith(('_PYI_', 'THREEDII_ROOT')) for k in env), "nor this exe's bootloader state or engine"
+    assert opened(exe=os.path.join(newer, '3Dii U Builder (safe mode).exe')) is None, 'safe mode is the Qt window drawn without the card'
+    assert opened(os_name='posix') is None, 'Linux keeps the Qt window'
+
+    def fails(*a, **k):
+        raise OSError('blocked')
+    assert opened(popen=fails) is None, 'a C# window that will not start: the Qt window'
+    print('C# window by default ok')
+
+    # The Linux app's OpenSSL (built on Fedora) is pointed at the system's own certificates, wherever the distribution keeps them
+    def certificates(present, environ=None, frozen=True, os_name='posix'):
+        environ = {} if environ is None else environ
+        with mock.patch.object(app, 'FROZEN', frozen), mock.patch.object(app.os, 'name', os_name):
+            app.system_certificates(environ, exists=lambda p: p in present)
+        return environ
+
+    manjaro = {'/etc/ssl/cert.pem', '/etc/ssl/certs'}
+    assert certificates(manjaro) == {'SSL_CERT_FILE': '/etc/ssl/cert.pem', 'SSL_CERT_DIR': '/etc/ssl/certs'}, 'Manjaro'
+    ubuntu = {'/etc/ssl/certs/ca-certificates.crt', '/etc/ssl/certs'}
+    assert certificates(ubuntu)['SSL_CERT_FILE'] == '/etc/ssl/certs/ca-certificates.crt', 'Ubuntu'
+    fedora = {'/etc/pki/tls/certs/ca-bundle.crt', '/etc/pki/tls/certs'}
+    assert certificates(fedora) == {'SSL_CERT_FILE': '/etc/pki/tls/certs/ca-bundle.crt', 'SSL_CERT_DIR': '/etc/pki/tls/certs'}, 'Fedora'
+    assert certificates(manjaro, {'SSL_CERT_FILE': '/mine.pem'})['SSL_CERT_FILE'] == '/mine.pem', "a player's own choice stays"
+    assert certificates(set()) == {}, 'nothing found: nothing set'
+    assert certificates(manjaro, os_name='nt') == {} and certificates(manjaro, frozen=False) == {}, 'Windows and a source checkout: as they are'
+    print('Linux certificates ok')
 finally:
     resolved = Path(base).resolve()
     assert resolved.parent == Path(tempfile.gettempdir()).resolve() and resolved.name.startswith('app-cache-safety-')
