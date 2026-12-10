@@ -4808,8 +4808,8 @@ bool gx2_texture_copy(u32 in_paddr, u32 out_paddr, u32 size, u32 in_width_gap, u
         dst->copy = true;
         dst->linear = dst->lcd_bottom = false;
     }
-    flush_surface(*src);
-    GX2Invalidate(GX2_INVALIDATE_MODE_TEXTURE, src->tex.surface.image, src->tex.surface.imageSize);
+    if (src->written_since_flush) flush_surface(*src);
+    else GX2Invalidate(GX2_INVALIDATE_MODE_TEXTURE, src->tex.surface.image, src->tex.surface.imageSize);
     GX2SetColorBuffer(&dst->cb, GX2_RENDER_TARGET_0);
     cur_color = nullptr;
     begin_blit();
@@ -4824,7 +4824,8 @@ bool gx2_texture_copy(u32 in_paddr, u32 out_paddr, u32 size, u32 in_width_gap, u
     DCFlushRange(q, sizeof data);
     GX2SetAttribBuffer(0, sizeof data, 16, q);
     GX2SetPixelTexture(&src->tex, 0);
-    GX2SetPixelSampler(&blit_sampler, 0);
+    const bool aligned = gx2_copy::texel_aligned(cols, rows, src->sw, src->sh, src->row0, src->h, src->tex_h);
+    GX2SetPixelSampler(aligned ? &lut_sampler : &blit_sampler, 0);
     GX2DrawEx(GX2_PRIMITIVE_MODE_TRIANGLE_STRIP, 4, 0, 1);
     state_lost = true;
     dst->gpu_newer = true;

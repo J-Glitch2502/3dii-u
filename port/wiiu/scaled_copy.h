@@ -28,4 +28,13 @@ inline Span raster_span(std::uint32_t first, std::uint32_t count, float scale, f
 inline float uv(std::uint32_t pixel, std::uint32_t extent) {
     return static_cast<float>(pixel) / extent;
 }
+
+// The copy quad's logical crop must land on the physical texel boundary
+// as well as covering the same number of pixels at both ends.
+constexpr bool texel_aligned(std::uint32_t width, std::uint32_t height,
+                             std::uint32_t source_width, std::uint32_t source_height,
+                             std::uint32_t first_row, std::uint32_t rows, std::uint32_t texture_rows) {
+    return width == source_width && height == source_height - first_row &&
+           std::uint64_t(texture_rows - rows) * source_height == std::uint64_t(first_row) * texture_rows;
+}
 }
