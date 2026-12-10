@@ -16,9 +16,11 @@ try:
     appdata = os.path.join(base, 'appdata')
     os.makedirs(os.path.join(appdata, '3Dii U Builder'))
     json.dump({'keys': os.path.join(base, 'keys'), 'language': 'nl'}, open(os.path.join(appdata, '3Dii U Builder', 'settings.json'), 'w'))
-    env = dict(os.environ, APPDATA=appdata, PYTHONIOENCODING='utf-8', QT_QPA_PLATFORM='offscreen')
+    env = dict(os.environ, APPDATA=appdata, LOCALAPPDATA=os.path.join(base, 'local-appdata'),
+               THREEDII_WORK=os.path.join(base, 'work'), THREEDII_BUILD=os.path.join(base, 'build'),
+               PYTHONIOENCODING='utf-8', QT_QPA_PLATFORM='offscreen')
     p = subprocess.Popen([sys.executable, os.path.join(HERE, 'app.py'), '--service'], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                         stderr=subprocess.DEVNULL, text=True, encoding='utf-8', env=env)
+                         text=True, encoding='utf-8', env=env)
 
     def send(**m):
         p.stdin.write(json.dumps(m) + '\n')

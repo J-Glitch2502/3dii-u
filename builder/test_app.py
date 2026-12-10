@@ -204,9 +204,10 @@ try:
     with mock.patch.dict(sys.modules, {'PyInstaller': installer, 'PyInstaller.__main__': installer.__main__,
                                       'gui': types.SimpleNamespace(VERSION='1.0')}), \
             mock.patch.dict(os.environ, {'PATH': 'unrelated-tools', 'WINDIR': os.environ.get('WINDIR', os.path.join(base, 'Windows'))}), \
-            mock.patch.object(make_app, 'make_icon'), mock.patch.object(make_app, 'version_resource'), \
+            mock.patch.object(make_app, 'make_icon', side_effect=lambda path: Path(path).touch()), \
+            mock.patch.object(make_app, 'version_resource'), \
             mock.patch.object(make_app, 'unconfirmed', return_value=[]), \
-            mock.patch.object(make_app.os, 'makedirs'):
+            mock.patch.object(make_app, 'WORK', os.path.join(base, 'make-app-work')):
         try:
             make_app.main()
         except Collected:

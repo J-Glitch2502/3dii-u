@@ -2,6 +2,7 @@
 from contextlib import ExitStack
 from pathlib import Path
 import subprocess
+import os
 import tempfile
 import unittest
 from unittest import mock
@@ -29,10 +30,11 @@ class CompilerPolicy(unittest.TestCase):
             Path(__file__).with_name('multiplayer-defaults.json').read_text())
         fake_builder = engine / 'tools/win/build3ds.py'
         fake_builder.parent.mkdir(parents=True)
-        fake_builder.with_name('gcc.exe').touch()
+        fake_builder.with_name('gcc.exe' if os.name == 'nt' else 'gcc').touch()
         fake_builder.write_text('''
 import os, threading
 BIN = os.path.dirname(__file__) + os.sep
+EXE = '.exe' if os.name == 'nt' else ''
 MEASURE = MEASURE_CONSOLE = False
 CRO_BASE = '08000000'
 context = threading.local()
