@@ -196,7 +196,7 @@ def console_screens(art, smdh_path, released='', case_scan=False, top_screen=Fal
         cover = QImage(pixels, 48, 48, 48 * 3, QImage.Format_RGB888)
         case_scan = False
     if case_scan:  # a GameTDB case scan: its white strip down the right goes, and the whole height stays (a logo can sit low on it)
-        cover = cover.copy(0, 0, 684, 680)
+        cover = cover.copy(0, 0, max(1, round(cover.width() * 684 / 768)), cover.height())
     if top_screen and cover.height() > cover.width() * 0.9:  # both screens, the bottom one under the top: the top one, 5:3, alone
         cover = cover.copy(0, 0, cover.width(), round(cover.width() * 3 / 5))
     name, publisher = smdh_names(smdh_path)

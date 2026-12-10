@@ -103,12 +103,17 @@ with tempfile.TemporaryDirectory() as tmp:
     # the same picture from the user (not a case scan) isn't cut: its white strip is still at its right
     tv = title.console_screens(case, icon)['bootTvTex.tga']
     assert near(tv[372][410], WHITE, 20), tv[372][410]
-    # a tall case scan fits the band's height with a margin
-    tall = QImage(768, 1400, QImage.Format_RGB888)
+    # A resized case scan keeps the art down to its foot and drops its scaled flap.
+    tall = QImage(1000, 1400, QImage.Format_RGB888)
     tall.fill(QColor(*BLUE))
+    paint = QPainter(tall)
+    paint.fillRect(0, 1200, 891, 200, QColor(*GREEN))
+    paint.fillRect(891, 0, 109, 1400, QColor(255, 0, 0))
+    paint.end()
     assert tall.save(os.path.join(tmp, 'tall.png'))
     tv = title.console_screens(os.path.join(tmp, 'tall.png'), icon, case_scan=True)['bootTvTex.tga']
-    assert near(tv[372][200], BLUE) and near(tv[210][200], BLUE) and near(tv[530][200], BLUE), 'a tall picture is cut'
+    assert near(tv[210][200], BLUE) and near(tv[530][200], GREEN), 'a resized case scan lost its artwork'
+    assert near(tv[372][285], BLUE) and near(tv[372][295], WHITE, 12), 'a resized case scan kept its flap'
     assert near(tv[190][200], WHITE, 12) and near(tv[550][200], WHITE, 12), 'a tall picture runs to the band edge'
 
     # the line under the game's name: released's words, or the maker, or nothing where there is neither
