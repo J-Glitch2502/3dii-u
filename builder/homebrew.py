@@ -77,7 +77,7 @@ def bundle(rpx, title, output, name, tool, manifest, guide):
     rpx,title,output,tool=map(Path,(rpx,title,output,tool))
     if not tool.is_file():raise ValueError('wuhbtool is missing from the bundled devkitPro tools')
     output.parent.mkdir(parents=True,exist_ok=True)
-    (title/'content'/MANIFEST).write_text(json.dumps(manifest,indent=2)+'\n',encoding='utf-8')
+    (title/'content'/MANIFEST).write_bytes((json.dumps(manifest,indent=2)+'\n').encode('utf-8'))  # LF on every OS: same title from Windows and Linux
     images=[]
     for stem,option in [('iconTex','icon'),('bootTvTex','tv-image'),('bootDrcTex','drc-image')]:
         png=title/(stem+'.png');tga_png(title/'meta'/(stem+'.tga'),png);images.append(f'--{option}={png}')
@@ -97,7 +97,7 @@ def bundle(rpx, title, output, name, tool, manifest, guide):
         except BaseException:
             if moved:os.replace(disabled,marker)
             raise
-        output.with_suffix('.wuhb.build.json').write_text(json.dumps(manifest,indent=2)+'\n',encoding='utf-8')
+        output.with_suffix('.wuhb.build.json').write_bytes((json.dumps(manifest,indent=2)+'\n').encode('utf-8'))  # LF on every OS: same title from Windows and Linux
         shutil.copyfile(guide,output.parent/'Homebrew import guide.txt')
         return output
     finally:

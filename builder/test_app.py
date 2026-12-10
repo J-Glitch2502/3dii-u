@@ -204,9 +204,10 @@ try:
     with mock.patch.dict(sys.modules, {'PyInstaller': installer, 'PyInstaller.__main__': installer.__main__,
                                       'gui': types.SimpleNamespace(VERSION='1.0')}), \
             mock.patch.dict(os.environ, {'PATH': 'unrelated-tools', 'WINDIR': os.environ.get('WINDIR', os.path.join(base, 'Windows'))}), \
-            mock.patch.object(make_app, 'make_icon'), mock.patch.object(make_app, 'version_resource'), \
+            mock.patch.object(make_app, 'make_icon', side_effect=lambda path: Path(path).touch()), \
+            mock.patch.object(make_app, 'version_resource'), \
             mock.patch.object(make_app, 'unconfirmed', return_value=[]), \
-            mock.patch.object(make_app.os, 'makedirs'):
+            mock.patch.object(make_app, 'WORK', os.path.join(base, 'make-app-work')):
         try:
             make_app.main()
         except Collected:
@@ -232,6 +233,36 @@ try:
     with open(os.path.join(base, 'shipped', 'shader_logs', 'confirmed.bin'), 'rb') as f:
         assert f.read() == states
     print('confirmed lists ok')
+    # On Windows "3Dii U Builder.exe" opens the C# window beside it and ends cleanly: an older Qt app's in-app update hands over to it
+    newer = os.path.join(base, 'newer')
+    os.makedirs(newer)
+    qt_exe, cs_exe = os.path.join(newer, '3Dii U Builder.exe'), os.path.join(newer, app.CS_WINDOW)
+    def opened(exe=qt_exe, argv=(), popen=None, os_name='nt'):
+        """the argv and environment the C# window was started with, or None where the Qt window opens"""
+        started = []
+        env = {'THREEDII_HANDED_OVER': '1', '_PYI_APPLICATION_HOME_DIR': 'old', 'THREEDII_ROOT': 'old engine'}
+        with mock.patch.object(app, 'FROZEN', True), mock.patch.object(app.os, 'name', os_name),                 mock.patch.object(app.sys, 'executable', exe), mock.patch.object(app.sys, 'argv', [exe] + list(argv)),                 mock.patch.dict(os.environ, env),                 mock.patch('subprocess.Popen', popen or (lambda cmd, env=None, creationflags=0: started.append((cmd, env)))):
+            try:
+                app.open_cs_window()
+            except SystemExit as e:
+                assert e.code == 0, "it ends cleanly, which the old app's hand-over counts as a success"
+                return started[0] if started else 'exited'
+        assert not started
+        return None
+
+    assert opened() is None, 'without a C# window beside it, the Qt window'
+    open(cs_exe, 'wb').close()
+    cmd, env = opened(argv=['-u', '--page', 'builds'])
+    assert cmd == [cs_exe, '--page', 'builds'], cmd
+    assert env.get('THREEDII_HANDED_OVER') == '1', 'still marked handed over, so the C# window does not hand over again'
+    assert not any(k.startswith(('_PYI_', 'THREEDII_ROOT')) for k in env), "nor this exe's bootloader state or engine"
+    assert opened(exe=os.path.join(newer, '3Dii U Builder (safe mode).exe')) is None, 'safe mode is the Qt window drawn without the card'
+    assert opened(os_name='posix') is None, 'Linux keeps the Qt window'
+
+    def fails(*a, **k):
+        raise OSError('blocked')
+    assert opened(popen=fails) is None, 'a C# window that will not start: the Qt window'
+    print('C# window by default ok')
 finally:
     resolved = Path(base).resolve()
     assert resolved.parent == Path(tempfile.gettempdir()).resolve() and resolved.name.startswith('app-cache-safety-')

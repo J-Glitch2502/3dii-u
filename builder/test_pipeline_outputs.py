@@ -162,6 +162,7 @@ pipeline.copy_to(sys.argv[1], sys.argv[2])
 import os, threading
 from types import SimpleNamespace
 BIN = os.path.dirname(__file__) + os.sep
+EXE = '.exe'  # the fake gcc.exe beside it, on every OS
 MEASURE = MEASURE_CONSOLE = False
 CRO_BASE = '08000000'
 context = threading.local()
@@ -238,6 +239,7 @@ def build_shaders(*args): pass
         fake_builder.write_text('''
 import os, threading
 BIN = os.path.dirname(__file__) + os.sep
+EXE = '.exe'  # the fake gcc.exe beside it, on every OS
 MEASURE = MEASURE_CONSOLE = False
 CRO_BASE = '08000000'
 context = threading.local()

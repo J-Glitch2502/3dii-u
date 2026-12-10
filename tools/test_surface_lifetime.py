@@ -26,7 +26,7 @@ def main():
     lookup = function(source, 'Surface *get_surface(')
     lookup = lookup[:lookup.index('    auto s = std::make_unique<Surface>();')] + '    return nullptr;\n}\n'
     copy = function(source, 'bool gx2_texture_copy(')
-    layout = copy[copy.index('    dst->gpu_chain = true;'):copy.index('    flush_surface(*src);')]
+    layout = copy[copy.index('    dst->gpu_chain = true;'):copy.index('    GX2SetColorBuffer(&dst->cb,')]
     copy = (copy[:copy.index('    Surface *dst =')] + '    Surface *dst = &copy_target;\n' + layout
             + '    copy_size = {w, h};\n    return true;\n}\n')
     production = function(source, 'inline void used(') + '\n'
