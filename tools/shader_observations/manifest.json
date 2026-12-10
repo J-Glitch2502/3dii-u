@@ -490,6 +490,10 @@
       "bytes": 50988,
       "sha256": "dff14496c29a0ddd8ce7b886c446990e9f748ea26b505d859e8e65a72dd32859"
     },
+    "games/g_a2aa/shader_logs/intro_v2080_fs.bin": {
+      "bytes": 312,
+      "sha256": "b4c764d89751824f8563ea3aadf709c4aae73d2c19ce848f96e9c8c1ec61e7b9"
+    },
     "games/g_a2ba/shader_logs/cemu_1113_080832.bin": {
       "bytes": 11832,
       "sha256": "d0ce02797e62dea110e7507c8520554bac36a1cd3ab36257502dc01019b1590f"
