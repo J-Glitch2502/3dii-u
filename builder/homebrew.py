@@ -1,5 +1,6 @@
 """Homebrew bundles and small executable/shader exports for the Builder."""
 from pathlib import Path
+import errno
 import hashlib
 import json
 import os
@@ -7,6 +8,7 @@ import re
 import shutil
 import struct
 import subprocess
+import tempfile
 import time
 import zlib
 
@@ -80,17 +82,38 @@ def bundle(rpx, title, output, name, tool, manifest, guide):
     (title/'content'/MANIFEST).write_bytes((json.dumps(manifest,indent=2)+'\n').encode('utf-8'))  # LF on every OS: same title from Windows and Linux
     images=[]
     for stem,option in [('iconTex','icon'),('bootTvTex','tv-image'),('bootDrcTex','drc-image')]:
-        png=title/(stem+'.png');tga_png(title/'meta'/(stem+'.tga'),png);images.append(f'--{option}={png}')
+        png=stem+'.png'
+        tga_png(title/'meta'/(stem+'.tga'),title/png)
+        images.append(f'--{option}={png}')
     temporary=output.with_name(output.name+'.'+os.urandom(12).hex()+'.new')
     marker=Path(str(output)+'.dev')/'active.txt'
     disabled=marker.with_name('active.disabled-by-full-build.'+os.urandom(12).hex())
     moved=False
     try:
-        args=[str(tool),str(rpx),str(temporary),f'--content={title/"content"}',f'--name={name}',f'--short-name={name}', '--author=3Dii U',*images]
-        subprocess.run(args,check=True)
-        with temporary.open('rb') as f:header=f.read(4)
-        if header!=b'WUHB':raise ValueError('wuhbtool did not produce a WUHB')
-        if temporary.stat().st_size>0xffffffff:raise ValueError('This WUHB exceeds the FAT32 single-file limit')
+        # The Windows packer decodes narrow arguments as UTF-8. Give it only ASCII file paths.
+        with tempfile.TemporaryDirectory(dir=title, prefix='.wuhb-') as folder:
+            stage = Path(Path(folder).name)
+            staged_rpx = stage / 'root.rpx'
+            try:
+                os.link(rpx.resolve(), title / staged_rpx)
+            except OSError:
+                shutil.copyfile(rpx, title / staged_rpx)
+            packed = stage / 'bundle.wuhb'
+            args = [str(tool.absolute()), str(staged_rpx), str(packed), '--content=content',
+                    f'--name={name}', f'--short-name={name}', '--author=3Dii U', *images]
+            subprocess.run(args, cwd=title, check=True)
+            ready = title / packed
+            with ready.open('rb') as f:
+                if f.read(4) != b'WUHB':
+                    raise ValueError('wuhbtool did not produce a WUHB')
+            if ready.stat().st_size > 0xffffffff:
+                raise ValueError('This WUHB exceeds the FAT32 single-file limit')
+            try:
+                os.replace(ready, temporary)
+            except OSError as e:
+                if e.errno != errno.EXDEV:
+                    raise
+                shutil.copyfile(ready, temporary)
         # An old companion must not keep overriding a newly rebuilt full bundle.
         if marker.is_file():os.replace(marker,disabled);moved=True
         try:os.replace(temporary,output)

@@ -72,6 +72,44 @@ class HomebrewTests(unittest.TestCase):
                     expected = b''.join(b'\0'+bytes(v for color in colors[y*2:y*2+2] for v in color[:channels]) for y in range(2))
                     self.assertEqual(zlib.decompress(compressed),expected)
 
+    def test_bundle_publishes_unicode_path(self):
+        title = self.base / 'build-日'
+        (title / 'content').mkdir(parents=True)
+        (title / 'meta').mkdir()
+        rpx = self.rpx.rename(self.base / 'source-日.rpx')
+        tga = struct.pack('<BBBHHBHHHHBB',0,0,2,0,0,0,0,0,1,1,24,0) + bytes(3)
+        for stem in ('iconTex', 'bootTvTex', 'bootDrcTex'):
+            (title / 'meta' / (stem + '.tga')).write_bytes(tga)
+        output = self.base / 'apps-日' / 'Pokémon X Legacy v1.1.wuhb'
+        output.parent.mkdir()
+        output.write_bytes(b'previous bundle')
+        marker = Path(str(output)+'.dev') / 'active.txt'
+        marker.parent.mkdir(); marker.write_text('previous-release')
+        tool = self.base / 'wuhbtool'; tool.touch()
+        manifest = {'program_id': '123'}
+
+        def pack(args, *, cwd, check):
+            paths = args[1:3] + [arg.split('=', 1)[1] for arg in args[3:]
+                                 if arg.startswith(('--content=', '--icon=', '--tv-image=', '--drc-image='))]
+            self.assertEqual(len(paths), 6)
+            self.assertTrue(all(path.isascii() and not Path(path).is_absolute() for path in paths))
+            self.assertEqual((cwd / paths[0]).read_bytes(), rpx.read_bytes())
+            self.assertEqual(json.loads((cwd / paths[2] / homebrew.MANIFEST).read_bytes()), manifest)
+            for path in paths[3:]:
+                self.assertTrue((cwd / path).read_bytes().startswith(b'\x89PNG'))
+            self.assertEqual(output.read_bytes(), b'previous bundle')
+            self.assertEqual(marker.read_text(), 'previous-release')
+            (cwd / paths[1]).write_bytes(b'WUHB synthetic bundle')
+
+        with patch.object(homebrew.subprocess, 'run', side_effect=pack):
+            self.assertEqual(homebrew.bundle(rpx, title, output, 'Pokémon', tool, manifest, self.guide), output)
+        self.assertEqual(output.read_bytes(), b'WUHB synthetic bundle')
+        self.assertEqual(json.loads(output.with_suffix('.wuhb.build.json').read_bytes()), manifest)
+        self.assertEqual((output.parent / 'Homebrew import guide.txt').read_bytes(), self.guide.read_bytes())
+        self.assertFalse(marker.exists())
+        self.assertFalse(list(output.parent.glob('*.new')))
+        self.assertFalse(list(title.glob('.wuhb-*')))
+
     def test_failed_bundle_preserves_existing_selection(self):
         title = self.base / 'title'
         (title / 'content').mkdir(parents=True)
