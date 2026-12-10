@@ -1535,6 +1535,11 @@ void flush_surface(Surface &s) {
     GX2Invalidate((GX2InvalidateMode)((s.depth ? GX2_INVALIDATE_MODE_DEPTH_BUFFER : GX2_INVALIDATE_MODE_COLOR_BUFFER) | GX2_INVALIDATE_MODE_TEXTURE), s.image(), s.image_size());
 }
 
+void sync_color_for_sampling(Surface &s) {
+    if (s.written_since_flush) flush_surface(s);
+    else GX2Invalidate(GX2_INVALIDATE_MODE_TEXTURE, s.tex.surface.image, s.tex.surface.imageSize);
+}
+
 // a fill the game asked for before the surface exists, or while drawing was elsewhere
 std::vector<Fill> pending_fills;
 
@@ -1685,6 +1690,8 @@ u32 heap_flushes;  // Most games flush what they changed. Some flush everything,
 // for the frame rate report: what keeps being uploaded, and how often the GPU's work comes back to guest memory
 struct { u32 addr, w, h, fmt, levels; bool dirty; } last_reupload;
 u32 st_readbacks, st_gpu_copies;
+u32 st_transfer_copies, st_transfer_combined_flushes;
+u64 st_transfer_pixels;
 u64 st_attr_verts, st_attr_bytes, st_attr_streams;  // what draws copied of their vertex data: vertices, bytes read, attribute streams
 
 inline u32 pack_rgba(u32 r, u32 g, u32 b, u32 a) { return r << 24 | g << 16 | b << 8 | a; }
@@ -4560,8 +4567,13 @@ static bool gpu_copy_transfer(u32 in_paddr, u32 out_paddr, u32 in_dims, u32 out_
         GX2ClearColor(&dst->cb, 0, 0, 0, 0);
         restore_context();
     }
-    flush_surface(*src);
-    if (!src->depth) GX2Invalidate(GX2_INVALIDATE_MODE_TEXTURE, src->tex.surface.image, src->tex.surface.imageSize);
+    if constexpr (kMeasure) {
+        ++st_transfer_copies;
+        st_transfer_pixels += u64(dst->sw) * (dst->sh - dst->row0);
+        st_transfer_combined_flushes += !src->depth && src->written_since_flush;
+    }
+    if (src->depth) flush_surface(*src);
+    else sync_color_for_sampling(*src);
     GX2SetColorBuffer(&dst->cb, GX2_RENDER_TARGET_0);
     cur_color = nullptr;
     begin_blit();
@@ -4808,8 +4820,7 @@ bool gx2_texture_copy(u32 in_paddr, u32 out_paddr, u32 size, u32 in_width_gap, u
         dst->copy = true;
         dst->linear = dst->lcd_bottom = false;
     }
-    if (src->written_since_flush) flush_surface(*src);
-    else GX2Invalidate(GX2_INVALIDATE_MODE_TEXTURE, src->tex.surface.image, src->tex.surface.imageSize);
+    sync_color_for_sampling(*src);
     GX2SetColorBuffer(&dst->cb, GX2_RENDER_TARGET_0);
     cur_color = nullptr;
     begin_blit();
@@ -7586,6 +7597,11 @@ static void write_report() {
     LOG("[gx2] %u read backs, %u gpu copies, last upload %08x %ux%u fmt %u levels %u dirty %d\n", st_readbacks, st_gpu_copies, last_reupload.addr, last_reupload.w, last_reupload.h, last_reupload.fmt,
         last_reupload.levels, last_reupload.dirty);
     st_readbacks = st_gpu_copies = 0;
+    if (st_transfer_copies)
+        LOG("[gx2 transfer] %u display copies, %llu destination pixels, %u combined color invalidations\n",
+            st_transfer_copies, st_transfer_pixels, st_transfer_combined_flushes);
+    st_transfer_copies = st_transfer_combined_flushes = 0;
+    st_transfer_pixels = 0;
     memset(prof, 0, sizeof prof);
     st_syncs = st_luts = st_flushes = st_rehashes = 0;
     last_t = now;

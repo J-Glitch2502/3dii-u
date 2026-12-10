@@ -434,6 +434,19 @@ static void whole_tiled_copy() {
           copy_size == std::array<u32, 2>{512, 256}, "gapped tile rows keep their power-of-two allocation");
 }
 
+static void display_transfer_synchronizes_dirty_and_clean_sources() {
+    reset();
+    auto *src = append(1, false, false);
+    src->written_since_flush = true;
+    display_transfer_sync(src);
+    check(invalidations == 1 && !src->written_since_flush &&
+          invalidated_mode == (GX2_INVALIDATE_MODE_COLOR_BUFFER | GX2_INVALIDATE_MODE_TEXTURE),
+          "a display transfer needs one combined invalidation after a color write");
+    display_transfer_sync(src);
+    check(invalidations == 2 && invalidated_mode == GX2_INVALIDATE_MODE_TEXTURE,
+          "a display transfer from an already synchronized color source still invalidates the texture");
+}
+
 static void keep_verified_texture_hash() {
     constexpr u32 row_bytes = 16384, tile_rows = 64;
     std::vector<u32> guest(row_bytes / 4 * tile_rows);
@@ -617,6 +630,7 @@ int main() {
     reuse_latest_color();
     display_transfer_reuses_latest_color();
     whole_tiled_copy();
+    display_transfer_synchronizes_dirty_and_clean_sources();
     keep_verified_texture_hash();
     locate_complete_lcd();
     show_scaled_crop_and_keep_offscreen();
