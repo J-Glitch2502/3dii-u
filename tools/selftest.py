@@ -295,6 +295,7 @@ def main():
         'compiler policy': [[py, ROOT + '/builder/test_compiler_policy.py']],
         'trial tools': [[py, ROOT + '/tools/test_trial_tools.py']],
         'homebrew dev publisher': [[py, ROOT + '/tools/test_ftp_homebrew_dev.py']],
+        'homebrew packaging': [[py, ROOT + '/builder/test_homebrew.py']],
         'vertex arrays': vertex_arrays(),
         'vertex cache': [[py, ROOT + '/tools/test_vertex_cache.py'], [py, ROOT + '/tools/test_native_immediate.py']],
         'Wii U vertex worker scheduling': [[py, ROOT + '/tools/test_wiiu_pool_idle.py']],

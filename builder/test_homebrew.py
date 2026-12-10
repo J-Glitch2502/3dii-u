@@ -101,7 +101,7 @@ class HomebrewTests(unittest.TestCase):
             self.assertEqual(marker.read_text(), 'previous-release')
             (cwd / paths[1]).write_bytes(b'WUHB synthetic bundle')
 
-        with patch.object(homebrew.subprocess, 'run', side_effect=pack):
+        with patch.object(homebrew, 'WINDOWS', True), patch.object(homebrew.subprocess, 'run', side_effect=pack):
             self.assertEqual(homebrew.bundle(rpx, title, output, 'Pokémon', tool, manifest, self.guide), output)
         self.assertEqual(output.read_bytes(), b'WUHB synthetic bundle')
         self.assertEqual(json.loads(output.with_suffix('.wuhb.build.json').read_bytes()), manifest)
@@ -109,6 +109,29 @@ class HomebrewTests(unittest.TestCase):
         self.assertFalse(marker.exists())
         self.assertFalse(list(output.parent.glob('*.new')))
         self.assertFalse(list(title.glob('.wuhb-*')))
+
+    def test_bundle_packs_directly_into_destination(self):
+        title = self.base / 'title'
+        (title / 'content').mkdir(parents=True)
+        output = self.base / 'apps-日' / 'Pokémon.wuhb'
+        tool = self.base / 'wuhbtool'; tool.touch()
+
+        def pack(args, *, cwd, check):
+            self.assertEqual(cwd, output.parent)
+            self.assertEqual(Path(args[1]), self.rpx)
+            self.assertTrue(args[2].isascii())
+            self.assertFalse(Path(args[2]).is_absolute())
+            (cwd / args[2]).write_bytes(b'WUHB synthetic bundle')
+
+        for windows in (False, True):
+            # The Windows direct path requires ASCII inputs, including the system temp directory.
+            if windows and not str(self.base).isascii():
+                continue
+            with self.subTest(windows=windows), patch.object(homebrew, 'WINDOWS', windows), \
+                    patch.object(homebrew, 'tga_png'), patch.object(homebrew.subprocess, 'run', side_effect=pack):
+                homebrew.bundle(self.rpx, title, output, 'Pokémon', tool, {}, self.guide)
+            self.assertEqual(output.read_bytes(), b'WUHB synthetic bundle')
+            self.assertFalse(list(output.parent.glob('*.new')))
 
     def test_failed_bundle_preserves_existing_selection(self):
         title = self.base / 'title'

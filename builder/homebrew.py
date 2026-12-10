@@ -1,4 +1,5 @@
 """Homebrew bundles and small executable/shader exports for the Builder."""
+from contextlib import ExitStack
 from pathlib import Path
 import errno
 import hashlib
@@ -14,6 +15,7 @@ import zlib
 
 PARTS = ('full', 'binary', 'shaders', 'both')
 MANIFEST = '3dii-homebrew.json'
+WINDOWS = os.name == 'nt'
 
 
 def filename(name):
@@ -76,44 +78,48 @@ def tga_png(source, destination):
 
 def bundle(rpx, title, output, name, tool, manifest, guide):
     """Write the WUHB atomically, leaving the original selected until packing succeeds."""
-    rpx,title,output,tool=map(Path,(rpx,title,output,tool))
+    output = Path(output)
+    rpx, title, tool = (Path(path).absolute() for path in (rpx, title, tool))
     if not tool.is_file():raise ValueError('wuhbtool is missing from the bundled devkitPro tools')
     output.parent.mkdir(parents=True,exist_ok=True)
     (title/'content'/MANIFEST).write_bytes((json.dumps(manifest,indent=2)+'\n').encode('utf-8'))  # LF on every OS: same title from Windows and Linux
-    images=[]
-    for stem,option in [('iconTex','icon'),('bootTvTex','tv-image'),('bootDrcTex','drc-image')]:
-        png=stem+'.png'
-        tga_png(title/'meta'/(stem+'.tga'),title/png)
-        images.append(f'--{option}={png}')
-    temporary=output.with_name(output.name+'.'+os.urandom(12).hex()+'.new')
+    artwork = [('iconTex', 'icon'), ('bootTvTex', 'tv-image'), ('bootDrcTex', 'drc-image')]
+    for stem, _ in artwork:
+        tga_png(title / 'meta' / (stem + '.tga'), title / (stem + '.png'))
+    temporary = output.with_name('.wuhb-' + os.urandom(12).hex() + '.new')
     marker=Path(str(output)+'.dev')/'active.txt'
     disabled=marker.with_name('active.disabled-by-full-build.'+os.urandom(12).hex())
     moved=False
     try:
-        # The Windows packer decodes narrow arguments as UTF-8. Give it only ASCII file paths.
-        with tempfile.TemporaryDirectory(dir=title, prefix='.wuhb-') as folder:
-            stage = Path(Path(folder).name)
-            staged_rpx = stage / 'root.rpx'
-            try:
-                os.link(rpx.resolve(), title / staged_rpx)
-            except OSError:
-                shutil.copyfile(rpx, title / staged_rpx)
-            packed = stage / 'bundle.wuhb'
-            args = [str(tool.absolute()), str(staged_rpx), str(packed), '--content=content',
+        # The Windows packer decodes narrow arguments as UTF-8. Give it ASCII file paths.
+        stage_locally = WINDOWS and not (str(rpx).isascii() and str(title).isascii())
+        cwd, assets, source, packed = output.parent, title, rpx, Path(temporary.name)
+        with ExitStack() as cleanup:
+            if stage_locally:
+                folder = cleanup.enter_context(tempfile.TemporaryDirectory(dir=title, prefix='.wuhb-'))
+                stage = Path(Path(folder).name)
+                cwd, assets, source, packed = title, Path(), stage / 'root.rpx', stage / 'bundle.wuhb'
+                try:
+                    os.link(rpx.resolve(), title / source)
+                except OSError:
+                    shutil.copyfile(rpx, title / source)
+            images = [f'--{option}={assets / (stem + ".png")}' for stem, option in artwork]
+            args = [str(tool), str(source), str(packed), f'--content={assets / "content"}',
                     f'--name={name}', f'--short-name={name}', '--author=3Dii U', *images]
-            subprocess.run(args, cwd=title, check=True)
-            ready = title / packed
+            subprocess.run(args, cwd=cwd, check=True)
+            ready = cwd / packed
             with ready.open('rb') as f:
                 if f.read(4) != b'WUHB':
                     raise ValueError('wuhbtool did not produce a WUHB')
             if ready.stat().st_size > 0xffffffff:
                 raise ValueError('This WUHB exceeds the FAT32 single-file limit')
-            try:
-                os.replace(ready, temporary)
-            except OSError as e:
-                if e.errno != errno.EXDEV:
-                    raise
-                shutil.copyfile(ready, temporary)
+            if stage_locally:
+                try:
+                    os.replace(ready, temporary)
+                except OSError as e:
+                    if e.errno != errno.EXDEV:
+                        raise
+                    shutil.copyfile(ready, temporary)
         # An old companion must not keep overriding a newly rebuilt full bundle.
         if marker.is_file():os.replace(marker,disabled);moved=True
         try:os.replace(temporary,output)
