@@ -289,6 +289,7 @@ def main():
         'CRO entries': [[py, ROOT + '/tools/test_cro_entries.py']],
         'multiply wrap': [[py, ROOT + '/tools/test_multiply_wrap.py']],
         'object cache safety': [[py, ROOT + '/tools/test_objcache_safety.py']],
+        'shader batch cache': [[py, ROOT + '/tools/test_shader_batch_cache.py']],
         'generated object cache': [[py, ROOT + '/tools/test_generated_objects.py']],
         'camera': camera(),
         'compiler policy': [[py, ROOT + '/builder/test_compiler_policy.py']],

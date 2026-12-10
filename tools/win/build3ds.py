@@ -32,6 +32,7 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # loaded by path (pipeline.py), so its own folder isn't on the path
 import objcache  # noqa: E402
@@ -749,25 +750,29 @@ VS_HEAD, VS_PROG, PS_HEAD, PS_PROG, GFD_END = 3, 5, 6, 7, 1
 
 
 def gfd_blocks(data):
-    if data[:4] != b'Gfx2':
+    if len(data) < GFD_HEADER or data[:4] != b'Gfx2':
         raise ValueError('not a GFD file')
     p = struct.unpack('>I', data[4:8])[0]
+    if not GFD_HEADER <= p <= len(data):
+        raise ValueError('invalid GFD header size')
     while p + BLOCK_HEADER <= len(data) and data[p:p + 4] == b'BLK{':
         head, _, _, kind, size = struct.unpack('>5I', data[p + 4:p + 24])
+        if head < BLOCK_HEADER or p + head + size > len(data):
+            raise ValueError('invalid GFD block size')
         yield kind, data[p:p + head], data[p + head:p + head + size]
         p += head + size
 
 
 def merge_gfd(paths, out):
     """Many small .gsh files into one, shader order kept. Windows can't take thousands of file names on one command line. Each block has a running id and a per-shader index."""
-    first = open(paths[0], 'rb').read()
+    first = Path(paths[0]).read_bytes()
     res = [first[:GFD_HEADER]]
     block_id = 0
     counts = {VS_HEAD: 0, PS_HEAD: 0}
     end = None
     index = {VS_HEAD: 0, VS_PROG: 0, PS_HEAD: 0, PS_PROG: 0}
     for path in paths:
-        for kind, head, body in gfd_blocks(open(path, 'rb').read()):
+        for kind, head, body in gfd_blocks(Path(path).read_bytes()):
             if kind == GFD_END:
                 end = (head, body)
                 continue
@@ -781,7 +786,7 @@ def merge_gfd(paths, out):
     if end is None:
         raise ValueError('no end block')
     res.append(end[0][:24] + struct.pack('>II', block_id, 0) + end[0][32:] + end[1])
-    open(out, 'wb').write(b''.join(res))
+    Path(out).write_bytes(b''.join(res))
     return counts
 
 
@@ -792,12 +797,12 @@ def check_registers(path, droppable=frozenset()):
     rules = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(rules)
     listed = os.path.join(os.path.dirname(path), 'glsl', 'list.txt')
-    names = open(listed).read().split() if os.path.isfile(listed) else []
+    names = Path(listed).read_text().split() if os.path.isfile(listed) else []
     source = {'vertex': [n for n in names if n.endswith('.vert')], 'pixel': [n for n in names if n.endswith('.frag')]}
     counts, maxima = {'vertex': 0, 'pixel': 0}, {'vertex': 0, 'pixel': 0}
     broken, dropped = [], set()
     try:
-        programs = list(rules.programs(open(path, 'rb').read()))
+        programs = list(rules.programs(Path(path).read_bytes()))
     except ValueError as error:
         sys.exit(f'{path}: {error}')
     for kind, registers, words in programs:
@@ -848,7 +853,7 @@ def skip_crashing_shaders(out, batches, vs, ps, jobs):
     if not crashed:
         sys.exit('shader compiler failed on ' + ', '.join(b[0] for b in batches) + ', though each shader compiles alone')
     idx_path = out + '/shaders.idx'
-    d = bytearray(open(idx_path, 'rb').read())
+    d = bytearray(Path(idx_path).read_bytes())
     num_ps, num_vs, passthrough_vs, blit_vs, blit_ps, fallback_ps = struct.unpack_from('>IIIIII', d, 8)
     drop_ps = {ps.index(n) for n in crashed if n in ps}
     drop_vs = {vs.index(n) for n in crashed if n in vs}
@@ -872,35 +877,94 @@ def skip_crashing_shaders(out, batches, vs, ps, jobs):
     keep_ps = [e for e in entries[:num_ps] if struct.unpack_from('>I', e, 8)[0] not in drop_ps]
     keep_vs = [e for e in entries[num_ps:] if struct.unpack_from('>I', e, 8)[0] not in drop_vs]
     struct.pack_into('>II', d, 8, len(keep_ps), len(keep_vs))
-    open(idx_path, 'wb').write(bytes(d[:32]) + b''.join(keep_ps + keep_vs) + bytes(d[32 + 16 * (num_ps + num_vs):]))
+    Path(idx_path).write_bytes(bytes(d[:32]) + b''.join(keep_ps + keep_vs) + bytes(d[32 + 16 * (num_ps + num_vs):]))
     with open(out + '/shader-compiler-crashes.txt', 'w', encoding='utf-8', newline='\n') as f:
         f.write(''.join(n + '\n' for n in sorted(crashed)))
     print(f'shaders: the compiler crashed on {len(crashed)} ({", ".join(sorted(crashed))}); the console compiles their '
           f'{num_ps - len(keep_ps) + num_vs - len(keep_vs)} states itself', flush=True)
 
 
-def compile_shaders(out, jobs):
+def shader_compiler_id():
+    """Fingerprint the Windows CafeGLSL package and its local libraries."""
+    compiler = Path(GLSLC)
+    # shortcut: native Linux and external Windows dependencies need resolved library fingerprints before caching.
+    if not WINDOWS or not compiler.is_absolute() or compiler.name.lower() != 'glslcompiler.exe':
+        return None
+    try:
+        dlls = sorted(p for p in compiler.parent.iterdir() if p.suffix.lower() == '.dll')
+        if not {'libwinpthread-1.dll', 'zlib1.dll'} <= {p.name.lower() for p in dlls}:
+            return None
+        digest = hashlib.sha256(b'3diiu-cafeglsl-windows-batch-v1\0')
+        for path in [compiler, *dlls]:
+            digest.update(path.name.encode() + b'\0' + hashlib.sha256(path.read_bytes()).digest())
+        return digest.digest()
+    except OSError:
+        return None
+
+
+def shader_batch_key(tool_id, flag, glsl, names):
+    digest = hashlib.sha256(tool_id + flag.encode() + b'\0')
+    try:
+        for name in names:
+            source_id = hashlib.sha256((Path(glsl) / name).read_bytes()).digest()
+            digest.update(name.encode() + b'\0' + source_id)
+        return digest.hexdigest()
+    except OSError:
+        return None
+
+
+def whole_shader_batch(path, flag, count):
+    try:
+        data = path.read_bytes()
+        if data[4:8] != struct.pack('>I', GFD_HEADER):
+            return False
+        stages = (VS_HEAD, VS_PROG) if flag == '-vs' else (PS_HEAD, PS_PROG)
+        blocks = list(gfd_blocks(data))
+        return (tuple(kind for kind, _, _ in blocks) == stages * count + (GFD_END,)
+                and sum(len(head) + len(body) for _, head, body in blocks) + GFD_HEADER == len(data)
+                and not blocks[-1][2]
+                and all(len(body) >= (8 if kind == stages[1] else 4)
+                        and (kind != stages[1] or len(body) % 8 == 0)
+                        for kind, _, body in blocks[:-1]))
+    except (OSError, ValueError):
+        return False
+
+
+def compile_shaders(out, jobs, force=False):
     """out/glsl/list.txt, from shadergen, names every shader in order. All GLSL here declares its uniforms in blocks, and the renderer keeps the GPU in block mode."""
     glsl = out + '/glsl'
-    names = open(glsl + '/list.txt').read().split()
+    names = Path(glsl + '/list.txt').read_text().split()
     vs = [n for n in names if n.endswith('.vert')]
     ps = [n for n in names if n.endswith('.frag')]
     tmp = out + '/batches'
     shutil.rmtree(tmp, ignore_errors=True)
     os.makedirs(tmp)
-    order, batches = [], []
+    cache, tool_id = obj_cache(), shader_compiler_id()
+    order, batches, cacheable = [], [], []
     for flag, files in (('-vs', vs), ('-ps', ps)):
         for i in range(0, len(files), 100):
-            o = f'{tmp}/{len(batches):05}.gsh'
-            argv = [GLSLC]
-            for n in files[i:i + 100]:
-                argv += [flag, n]
-            argv += ['-o', o]
+            o = f'{tmp}/{len(order):05}.gsh'
             order.append(o)
+            batch_names = files[i:i + 100]
+            key = shader_batch_key(tool_id, flag, glsl, batch_names) if tool_id else None
+            validate = functools.partial(whole_shader_batch, flag=flag, count=len(batch_names))
+            if key and not force and objcache.fetch(cache, key, o, suffix='.gsh', validate=validate):
+                continue
+            argv = [GLSLC, *(arg for n in batch_names for arg in (flag, n)), '-o', o]
             batches.append((os.path.basename(o), argv, glsl, None))
+            if key:
+                cacheable.append((o, key, validate, flag, batch_names))
+    if tool_id:
+        print(f'shader cache: {len(order) - len(batches)} reused, {len(batches)} to compile', flush=True)
     failed = run_jobs(batches, jobs, 'shaders')
     if failed:
         skip_crashing_shaders(out, [b for b in batches if b[0] in failed], vs, ps, jobs)
+    # The retry can replace a crashed shader with a placeholder. Only original successful batches are reusable.
+    if cacheable and shader_compiler_id() == tool_id:
+        for o, key, validate, flag, batch_names in cacheable:
+            if os.path.basename(o) not in failed and shader_batch_key(tool_id, flag, glsl, batch_names) == key:
+                objcache.store(cache, key, o, suffix='.gsh', validate=validate)
+        objcache.trim(cache)
     counts = merge_gfd(order, out + '/shaders.gsh')
     if counts != {VS_HEAD: len(vs), PS_HEAD: len(ps)}:
         sys.exit(f'expected {len(vs)} vertex and {len(ps)} pixel shaders, the compiler made {counts}')
@@ -1025,8 +1089,7 @@ def build_shaders(g, args):
     observed_fragments.inject(ROOT, g.dir + '/shader_logs', g.shaders)
     import shader_coverage
     shader_coverage.check(g.dir + '/shader_logs', g.shaders, g.pipelines)
-    compile_shaders(g.shaders, args.jobs)
-    from pathlib import Path
+    compile_shaders(g.shaders, args.jobs, force=getattr(args, 'force', False))
     import production_fallbacks
     production_fallbacks.integrate(Path(g.shaders), Path(exe), Path(WORK), args.jobs)
     shutil.rmtree(g.shaders + '/glsl', ignore_errors=True)  # compiled into shaders.gsh; nothing reads the GLSL after

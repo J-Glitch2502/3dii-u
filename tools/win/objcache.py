@@ -79,12 +79,12 @@ def key(argv, src, deps):
     return h.hexdigest()
 
 
-def _path(cache, k):
+def _path(cache, k, suffix='.o'):
     if not isinstance(k, str) or not re.fullmatch(r'[0-9a-f]{64}', k):
         raise ValueError('Invalid compiled-object cache key.')
     root, _ = _checked(cache, directory=True)
     bucket, _ = _checked(root / k[:2], directory=True)
-    return bucket / (k + '.o')
+    return bucket / (k + suffix)
 
 
 def _checked(path, directory=False):
@@ -116,17 +116,17 @@ def _checked(path, directory=False):
     return path, found
 
 
-def _object(path):
+def _object(path, suffix='.o'):
     path, info = _checked(path)
-    if path.suffix != '.o' or ':' in path.name:
-        raise ValueError('An object-cache output must be an ordinary .o file.')
+    if suffix not in ('.o', '.gsh') or path.suffix != suffix or ':' in path.name:
+        raise ValueError(f'An object-cache output must be an ordinary {suffix} file.')
     return path, info
 
 
-def _copy(source, destination):
+def _copy(source, destination, suffix, validate):
     """An exclusive temporary avoids truncating an existing output or following a shared file alias."""
-    source, before = _object(source)
-    destination, _ = _object(destination)
+    source, before = _object(source, suffix)
+    destination, _ = _object(destination, suffix)
     if before is None:
         raise FileNotFoundError(source)
     temporary = None
@@ -143,11 +143,14 @@ def _copy(source, destination):
                 shutil.copyfileobj(reader, writer)
                 writer.flush()
                 os.fsync(writer.fileno())  # on disk before its name: a PC switched off mid-build left empty objects the cache then trusted
-        _object(destination)
         _, current = _checked(temporary)
         if current is None or not os.path.samestat(created, current):
             raise ValueError('The temporary object changed before publication.')
+        if validate and not validate(temporary):
+            return False
+        _object(destination, suffix)
         os.replace(temporary, destination)
+        return True
     finally:
         if temporary is not None:
             try:
@@ -168,34 +171,37 @@ def whole(path):
         return False
 
 
-def fetch(cache, k, obj):
-    """the cached object for key k at obj; False if there's none, or it went while being read, or it isn't whole (then it's dropped)"""
-    obj, _ = _object(obj)  # unsafe outputs must not fall through to an overwriting compiler
+def fetch(cache, k, obj, *, suffix='.o', validate=whole):
+    """Copy a complete cached artifact into place. A missing or corrupt entry is a cache miss."""
+    obj, _ = _object(obj, suffix)  # unsafe outputs must not fall through to an overwriting compiler
     try:
-        p = _path(cache, k)
-        if p.exists() and not whole(p):
-            _object(p)
-            p.unlink()
+        p = _path(cache, k, suffix)
+        _, before = _object(p, suffix)
+        if before is None:
             return False
-        _copy(p, obj)
+        if not _copy(p, obj, suffix, validate):
+            _, current = _object(p, suffix)
+            if current is not None and os.path.samestat(before, current):
+                p.unlink()
+            return False
     except (OSError, ValueError):
-        _object(obj)
+        _object(obj, suffix)
         return False
     try:
-        _object(p)
+        _object(p, suffix)
         os.utime(p)  # recently used, after checking reparse paths and shared-file aliases again
     except (OSError, ValueError):
         pass
     return True
 
 
-def store(cache, k, obj):
+def store(cache, k, obj, *, suffix='.o', validate=None):
     try:
-        _object(obj)
-        p = _path(cache, k)
-        _object(p)
+        _object(obj, suffix)
+        p = _path(cache, k, suffix)
+        _object(p, suffix)
         p.parent.mkdir(parents=True, exist_ok=True)
-        _copy(obj, p)
+        _copy(obj, p, suffix, validate)
     except (OSError, ValueError):
         pass
 
@@ -219,11 +225,11 @@ def trim(cache, max_bytes=MAX_BYTES):
         except (OSError, ValueError):
             continue
         for entry in names:
-            if not re.fullmatch(bucket.name + r'[0-9a-f]{62}\.o', entry.name):
+            if not re.fullmatch(bucket.name + r'[0-9a-f]{62}\.(?:o|gsh)', entry.name):
                 continue
             try:
-                p = _path(root, entry.stem)
-                _, info = _object(p)
+                p = _path(root, entry.stem, entry.suffix)
+                _, info = _object(p, entry.suffix)
                 if info is not None:
                     files.append((info.st_mtime_ns, info.st_size, p, info))
             except (OSError, ValueError):
@@ -233,7 +239,7 @@ def trim(cache, max_bytes=MAX_BYTES):
         if total <= max_bytes:
             break
         try:
-            _, current = _object(p)
+            _, current = _object(p, p.suffix)
             if current is not None and os.path.samestat(before, current):
                 p.unlink()
                 total -= size
