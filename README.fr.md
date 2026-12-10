@@ -1,6 +1,6 @@
 # 3Dii U
 
-🇫🇷 [Lire en français](README.fr.md)
+[Read in English](README.md)
 
 *Traduction française par [I-Playz-S](https://github.com/I-Playz-S)*
 
@@ -25,7 +25,7 @@ Sa documentation s'appuie sur [3dbrew](https://www.3dbrew.org/) et [WiiUBrew](ht
 
 3Dii U est **100 % gratuit et open-source**, sous licence [European Union Public Licence v1.2](LICENSE). Chaque version est gratuite : il n'y a aucune version payante, aucun accès bêta payant et aucune fonctionnalité verrouillée derrière un paiement. Vous pouvez l'utiliser, l'étudier, le partager et le modifier selon les termes de l'EUPL-1.2. Si vous distribuez une version modifiée, vous devez en fournir le code source sous la même licence.
 
-**Statut : bêta, Windows uniquement.** Le menu **Games → Compatibility List** du Builder affiche des résultats distincts pour la console Wii U et pour Cemu. Les notes de test et problèmes connus se trouvent dans [`builder/compat.json`](builder/compat.json).
+**Statut bêta.** Le Builder est disponible sur Windows et Linux. Sa page **Compatibilité** affiche des résultats distincts pour la console Wii U et pour Cemu. Les notes de test et problèmes connus se trouvent dans [`builder/compat.json`](builder/compat.json).
 
 ## Ce que vous devez fournir
 
