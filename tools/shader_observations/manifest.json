@@ -526,6 +526,10 @@
       "bytes": 352,
       "sha256": "23d5301378d1e7bba9fd2cf86f9f78c3f4be12328509871b9b522bd67e248b99"
     },
+    "games/g_a2ba/shader_logs/intro_v2080_fs.bin": {
+      "bytes": 564,
+      "sha256": "21187f3da013fe9bf67628f1660186e0448756fee1cda548de77cd6551b08a21"
+    },
     "games/g_a2ba/shader_logs/ultra_sun_emulator_cache.bin": {
       "bytes": 50988,
       "sha256": "dff14496c29a0ddd8ce7b886c446990e9f748ea26b505d859e8e65a72dd32859"
