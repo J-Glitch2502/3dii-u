@@ -32,6 +32,19 @@ settings = os.path.join(base, 'settings.json')
 gui.settings_file = lambda: settings  # the user's settings are never read or written, on any platform
 gui.updater.home = lambda: os.path.join(base, 'app')  # nor the downloaded versions' folder
 gui.pipeline.WORK = os.path.join(base, 'work')  # use the test's own workspace lock
+usa_id, eur_id, console_id, cemu_id = (f'00040000FFF0000{i}' for i in range(1, 5))
+compat = {
+    usa_id: {'name': 'Regional game', 'edition': 'North America', 'status': 'Plays', 'note': 'Played on console'},
+    eur_id: {'name': 'Regional game', 'edition': 'Europe'},
+    '_wiiu': {console_id: {'name': 'Console game', 'status': 'Plays'}},
+    '_cemu': {
+        usa_id: {'note': 'Played in the emulator'},
+        eur_id: {'note': 'Played in the emulator'},
+        console_id: {'status': 'Limited'},
+        cemu_id: {'name': 'Emulator game', 'note': 'Played in the emulator'},
+    },
+}
+gui.cached_compat = lambda: (compat, '')
 os.makedirs(os.path.join(base, 'keys'))
 json.dump({'keys': os.path.join(base, 'keys'), 'language': 'en'}, open(settings, 'w'))  # an empty key folder: the user's keys are never looked at
 try:
@@ -131,24 +144,24 @@ try:
     settle('compat list view')
     assert named_pills('compat list view')
     catalog = {g['program_id']: g for g in state.compatList}
-    usa, eur = (catalog[i] for i in ('0004000000033500', '0004000000033600'))
+    usa, eur = catalog[usa_id], catalog[eur_id]
     assert usa['name'] != eur['name'] and usa['wiiu_status'] == 'Plays' and eur['wiiu_status'] == 'Untested'
     assert usa['cemu_status'] == eur['cemu_status'] == 'Plays'
-    miku, persona = (catalog[i] for i in ('0004000000148900', '0004000000123400'))
-    assert (miku['wiiu_status'], miku['cemu_status']) == ('Plays', 'Limited')
-    assert (persona['wiiu_status'], persona['cemu_status']) == ('Untested', 'Plays')
+    console, emulator = catalog[console_id], catalog[cemu_id]
+    assert (console['wiiu_status'], console['cemu_status']) == ('Plays', 'Limited')
+    assert (emulator['wiiu_status'], emulator['cemu_status']) == ('Untested', 'Plays')
     for f in ('all', 'wiiu', 'cemu'):
         games_page.setProperty('platformFilter', f)
         settle(f'compat filter {f}')
         rows = [p for p in items(QQuickWindow.contentItem(win)) if p.objectName() == 'compatibilityRow']
         texts = [p.property('text') for row in rows for p in items(row) if p.isVisible()]
-        assert (miku['name'] in texts) == (f != 'cemu')
-        assert (persona['name'] in texts) == (f != 'wiiu')
+        assert (console['name'] in texts) == (f != 'cemu')
+        assert (emulator['name'] in texts) == (f != 'wiiu')
         assert ('Wii U · ' + usa['wiiu_note'] in texts) == (f != 'cemu')
         assert ('Cemu · ' + usa['cemu_note'] in texts) == (f != 'wiiu')
     games_page.setProperty('platformFilter', 'all')
     settle('every platform again')
-    for result, badge in ((miku, 'Plays on Wii U'), (persona, 'Plays in Cemu')):
+    for result, badge in ((console, 'Plays on Wii U'), (emulator, 'Plays in Cemu')):
         state.game = SimpleNamespace(title_id=int(result['program_id'], 16))
         assert gui.pipeline.profile_for(state.game) is None
         state.refresh_note()
