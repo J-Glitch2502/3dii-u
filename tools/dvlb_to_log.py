@@ -193,24 +193,27 @@ def programs(game, romfs_name="romfs.bin", include_code=True):
     # Inspect wrapped files without the literal-magic prefilter. Bound the
     # input by the RomFS file's own size, and the output by MAX_UNPACKED.
     # Other compression formats retain their original discovery path.
-    wrapped = decoded = 0
+    wrapped_files = set()
+    decoded = 0
     for i, (at, size) in enumerate(files):
-        if size < 8 or at < 0 or at > len(data) or size > len(data) - at:
+        if size < 8 or at < 0 or at + 8 > len(data):
             continue
         if not lz13_header(data[at:at + 8]):
             continue
-        wrapped += 1
-        if size > 2 * MAX_UNPACKED + 12:
+        wrapped_files.add(i)
+        if size > min(len(data) - at, 2 * MAX_UNPACKED + 12):
             continue
         inner = lz13(data[at:at + size])
         if inner is not None:
-            tried.add(i)
             decoded += 1
             yield from plain(inner)
-    if wrapped:
-        print(f'LZ13 assets: {decoded}/{wrapped} decoded', flush=True)
+    if wrapped_files:
+        print(f'LZ13 assets: {decoded}/{len(wrapped_files)} decoded', flush=True)
     for m in MAGIC.finditer(data):
         at = m.start()
+        i = bisect.bisect_right(starts, at) - 1
+        if i in wrapped_files and at < files[i][0] + files[i][1]:
+            continue
         if m.group() == b'DVLB':
             blob = data[at:at + MAX_BINARY]
             if not readable(blob):  # the start of a stream, then: its header and one flag byte come just before
@@ -218,7 +221,6 @@ def programs(game, romfs_name="romfs.bin", include_code=True):
             if blob and readable(blob):
                 yield blob
                 continue
-        i = bisect.bisect_right(starts, at) - 1
         if i < 0 or i in tried or at >= files[i][0] + files[i][1]:
             continue
         tried.add(i)

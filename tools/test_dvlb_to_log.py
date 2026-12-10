@@ -103,5 +103,10 @@ with tempfile.TemporaryDirectory() as game:
             assert f.read() == dvlb_to_log.gs_record(550, code, swz)
     finally:
         dvlb_to_log.MAGIC = original_magic
+    # Bytes beyond a wrapped file do not complete its decoding.
+    entry = struct.pack('<IIQQII', 0, 0, 0, len(payload) - 1, 0, 0)
+    with open(os.path.join(game, 'romfs.bin'), 'wb') as f:
+        f.write(header + entry + payload)
+    assert list(dvlb_to_log.programs(game)) == []
 
 print('dvlb_to_log ok: the vertex view, whole geometry program and bounded LZ13 discovery')
