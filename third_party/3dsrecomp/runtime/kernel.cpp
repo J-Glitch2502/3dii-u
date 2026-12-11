@@ -32,6 +32,28 @@ static std::map<Handle, ObjPtr> handles;
 static Handle next_handle = 0x00010001;
 static std::vector<std::shared_ptr<Thread>> threads;
 static Thread *running = nullptr;
+static std::atomic<u32> running_id{0}, running_svc{0}, running_cmd{0};
+static_assert(std::atomic<u32>::is_always_lock_free);
+static constexpr u32 ipc_snapshot = 1u << 31;
+
+static void publish_svc() {
+    u32 svc = 0;
+    if (running && running->in_svc >= 0) {
+        svc = (u32)running->in_svc + 1;
+        if (running->in_service) {
+            running_cmd.store(running->in_cmd, std::memory_order_relaxed);
+            svc |= ipc_snapshot;
+        }
+    }
+    running_svc.store(svc, std::memory_order_relaxed);
+}
+
+static void set_running(Thread *next) {
+    running = next;
+    running_id.store(next ? next->id : 0, std::memory_order_release);
+    publish_svc();
+}
+
 static u64 ready_counter = 1;
 static u32 next_thread_id = 1;
 static std::set<u32> tls_used;
@@ -105,12 +127,28 @@ u32 heap_size, linear_used;
 static thread_local Thread *tls_thread;
 #endif
 static void flush_deferred();
-#ifdef RECOMP_RESUMABLE
-static std::vector<std::weak_ptr<Object>> &checkpoint_objects() {
-    static auto *objects = new std::vector<std::weak_ptr<Object>>;
+using ObjectRegistry = std::map<Object *, std::weak_ptr<Object>>;
+static ObjectRegistry &registered_objects() {
+    static auto *objects = new ObjectRegistry;
     return *objects;
 }
+
+static void register_object(const ObjPtr &o) {
+    if (!o) return;
+#ifndef RECOMP_RESUMABLE
+    // Native execution only needs hidden mutex owners; checkpoints track every identity.
+    if (o->type() != Type::Mutex) return;
 #endif
+    auto &objects = registered_objects();
+    auto [it, inserted] = objects.try_emplace(o.get(), o);
+    if (!inserted) {
+        if (!it->second.expired()) return;
+        it->second = o;
+    }
+    static unsigned registrations;
+    if (++registrations % 64 == 0)
+        std::erase_if(objects, [](const auto &entry) { return entry.second.expired(); });
+}
 static std::atomic<int> lock_wanted;  // host threads in lock_soon: svc_dispatch lets them go first
 
 bool lock_soon(Lock &lk) {
@@ -130,9 +168,10 @@ bool lock_soon(Lock &lk) {
     lock_wanted--;
     if (!got && !without_since) {
         without_since = real_ns();
-        const Thread *t = running;  // read without the lock, for the log alone: threads are never freed, and a stale answer costs a wrong name
-        if (t && t->in_svc >= 0 && t->in_service) snprintf(holder, sizeof holder, "%s command %08x", t->in_service, t->in_cmd);
-        else if (t && t->in_svc >= 0) snprintf(holder, sizeof holder, "svc %02x", (unsigned)t->in_svc);
+        const u32 svc = running_svc.load(std::memory_order_relaxed);
+        if (svc & ipc_snapshot)
+            snprintf(holder, sizeof holder, "IPC command %08x", running_cmd.load(std::memory_order_relaxed));
+        else if (svc) snprintf(holder, sizeof holder, "svc %02x", svc - 1);
         else snprintf(holder, sizeof holder, "a host thread");
     } else if (got && without_since) {
         if (said++ < 200) LOG("[lock] the kernel lock was held for about %u ms (%s): the sound went on without it\n", (u32)((real_ns() - without_since) / 1000000), holder);
@@ -143,9 +182,7 @@ bool lock_soon(Lock &lk) {
 
 // ---------------------------------------------------------------- handles
 Handle add_handle(ObjPtr o) {
-#ifdef RECOMP_RESUMABLE
-    checkpoint_objects().push_back(o);
-#endif
+    register_object(o);
     Handle h = next_handle++;
     handles[h] = std::move(o);
     return h;
@@ -169,13 +206,19 @@ Thread *current_thread() { return (Thread *)OSGetThreadSpecific(OS_THREAD_SPECIF
 Thread *current_thread() { return tls_thread; }
 #endif
 
+static void set_current_thread(Thread *t) {
+#ifdef __WIIU__
+    OSSetThreadSpecific(OS_THREAD_SPECIFIC_0, t);
+#else
+    tls_thread = t;
+#endif
+}
+
 std::shared_ptr<Event> make_event(ResetType rt, const char *name) {
     auto e = std::make_shared<Event>();
     e->reset = rt;
     e->name = name;
-#ifdef RECOMP_RESUMABLE
-    checkpoint_objects().push_back(e);
-#endif
+    register_object(e);
     return e;
 }
 
@@ -218,25 +261,28 @@ u64 system_tick() {
 // timeouts run on a host thread
 #ifdef RECOMP_RESUMABLE
 static std::function<void()> restore_timeout(const TimeoutState &);
+#endif
 struct TimedCallback {
     std::function<void()> fn;
-    TimeoutState state;
+    Thread *waiter = nullptr; // guarded by kmutex and canceled before scheduler ownership ends
     void operator()() { fn(); }
+#ifdef RECOMP_RESUMABLE
+    TimeoutState state;
     void state_fields(checkpoint::Archive &a) {
         a.fields(state.kind, state.object, state.service, state.generation, state.argument);
         if (state.kind == TimeoutKind::Unknown) { a.fail("unidentified timeout callback"); return; }
         if (a.reading && a.ok) {
             fn = restore_timeout(state);
-            if (!fn) a.fail("timeout cannot be reconstructed");
+            if (!fn) { a.fail("timeout cannot be reconstructed"); return; }
+            if (state.kind == TimeoutKind::Sleep || state.kind == TimeoutKind::WaitSync ||
+                state.kind == TimeoutKind::WaitArb)
+                waiter = static_cast<Thread *>(state.object.get());
         }
     }
-};
-using TimeoutCallback = TimedCallback;
-#else
-using TimeoutCallback = std::function<void()>;
 #endif
+};
 struct TimeoutQueue {
-    std::multimap<u64, TimeoutCallback> q;
+    std::multimap<u64, TimedCallback> q;
     std::condition_variable cv;
     std::thread th;
 };
@@ -280,17 +326,33 @@ void set_clock_speed(u32 pct) {
     tq_wake();  // pending timeouts now fall due at another real time
 }
 
+static void add_wait_timeout(u64 deadline, Thread *waiter, std::function<void()> fn
+#ifdef RECOMP_RESUMABLE
+    , TimeoutState state
+#endif
+) {
+    tq.q.emplace(deadline, TimedCallback{std::move(fn), waiter
+#ifdef RECOMP_RESUMABLE
+        , std::move(state)
+#endif
+    });
+    tq_wake();
+}
+
 void add_timeout(u64 deadline, std::function<void()> fn
 #ifdef RECOMP_RESUMABLE
     , TimeoutState state
 #endif
 ) {
+    add_wait_timeout(deadline, nullptr, std::move(fn)
 #ifdef RECOMP_RESUMABLE
-    tq.q.emplace(deadline, TimedCallback{std::move(fn), std::move(state)});
-#else
-    tq.q.emplace(deadline, std::move(fn));
+        , std::move(state)
 #endif
-    tq_wake();
+    );
+}
+
+static void cancel_wait_timeouts(Thread *t) {
+    std::erase_if(tq.q, [t](const auto &entry) { return entry.second.waiter == t; });
 }
 
 void timers_poke() { tq_wake(); }
@@ -336,7 +398,7 @@ static void make_ready(Thread *t, bool front = false) {
 static void switch_from(Thread *cur, Lock &lk) {
     flush_deferred();
     Thread *next = best_ready();
-    running = next;
+    set_running(next);
     if (next) {
         next->status = TStatus::Running;
         if (next != cur) next->cv.notify_one();
@@ -369,7 +431,9 @@ void resume_thread(Thread *t) {
 #endif
     for (auto &o : t->wait_objs) o->remove_waiter(t);
     t->wait_objs.clear();
+    t->arb.reset();
     t->wait_gen++;
+    cancel_wait_timeouts(t);
     make_ready(t);
 }
 
@@ -405,7 +469,7 @@ void schedule_async() {
     flush_deferred();
     Thread *next = best_ready();
     if (!next) return;
-    running = next;
+    set_running(next);
     next->status = TStatus::Running;
     kstats.wakes++;
     next->cv.notify_one();
@@ -485,7 +549,7 @@ void sleep_current(u64 ns, Lock &lk) {
     Thread *t = current_thread();
     t->status = TStatus::WaitSleep;
     u64 gen = t->wait_gen;
-    add_timeout(now_ns() + ns, [t, gen] {
+    add_wait_timeout(now_ns() + ns, t, [t, gen] {
         if (t->wait_gen == gen && t->status == TStatus::WaitSleep) resume_thread(t);
     } STATE_TIMEOUT(TimeoutKind::Sleep, t->shared_from_this(), nullptr, gen));
     block_current(lk);
@@ -510,7 +574,7 @@ void run_blocked(Lock &lk, const std::function<void()> &work) {
     cur->status = TStatus::WaitSleep;  // with no timeout set: nothing resumes it but the end of this
     cur->wait_gen++;
     flush_deferred();
-    running = best_ready();
+    set_running(best_ready());
     if (running) {
         running->status = TStatus::Running;
         running->cv.notify_one();
@@ -578,6 +642,7 @@ void Event::signal() {
 }
 
 void Mutex::acquire(Thread *t) {
+    if (!owner) register_object(shared_from_this());
     owner = t;
     lock_count++;
 }
@@ -650,7 +715,7 @@ static u32 alloc_tls() {
 
 static void thread_exit_locked(Thread *t, Lock &lk);
 #ifdef RECOMP_RESUMABLE
-static void resumable_runner();
+[[noreturn]] static void resumable_runner();
 #endif
 
 #ifdef __WIIU__
@@ -660,11 +725,9 @@ void *guest_host_thread(u32 i) { return i < 64 ? guest_hosts[i] : nullptr; }
 
 static void *thread_main(void *arg) {
     Thread *t = (Thread *)arg;
+    set_current_thread(t);
 #ifdef __WIIU__
-    OSSetThreadSpecific(OS_THREAD_SPECIFIC_0, t);
     guest_hosts[t->id % 64] = OSGetCurrentThread();
-#else
-    tls_thread = t;
 #endif
     {
         Lock lk(kmutex);
@@ -674,10 +737,10 @@ static void *thread_main(void *arg) {
     resumable_runner();
 #else
     run_guest(&t->cpu);
-#endif
     Lock lk(kmutex);
     thread_exit_locked(t, lk);
     return nullptr;
+#endif
 }
 
 #ifdef __WIIU__
@@ -739,7 +802,7 @@ std::shared_ptr<Thread> create_thread(u32 entry, u32 arg, u32 stack_top, s32 pri
     threads.push_back(t);
 #ifdef __WIIU__
 #ifdef RECOMP_RESUMABLE
-    if (threads.size() == 1)
+    if (t->id == 1)
 #endif
     start_guest_host(t.get());
 #else
@@ -748,7 +811,7 @@ std::shared_ptr<Thread> create_thread(u32 entry, u32 arg, u32 stack_top, s32 pri
     pthread_attr_setstacksize(&attr, 64 << 20);
     pthread_t pt;
 #ifdef RECOMP_RESUMABLE
-    if (threads.size() == 1) {
+    if (t->id == 1) {
 #endif
     if (pthread_create(&pt, &attr, thread_main, t.get())) FATAL("pthread_create failed\n");
     t->mach = pthread_mach_thread_np(pt);
@@ -761,26 +824,48 @@ std::shared_ptr<Thread> create_thread(u32 entry, u32 arg, u32 stack_top, s32 pri
     return t;
 }
 
+static void release_owned_mutexes(Thread *t) {
+    for (;;) {
+        std::shared_ptr<Mutex> owned;
+        for (const auto &[key, weak] : registered_objects()) {
+            auto o = weak.lock();
+            if (!o || o->type() != Type::Mutex) continue;
+            auto m = std::static_pointer_cast<Mutex>(std::move(o));
+            if (m->owner == t) {
+                owned = std::move(m);
+                break;
+            }
+        }
+        if (!owned) return;
+        // Waking a waiter can register more mutexes and prune the registry.
+        owned->lock_count = 1;
+        owned->release(t);
+    }
+}
+
 static void thread_exit_locked(Thread *t, Lock &lk) {
     t->status = TStatus::Dead;
-#ifdef __WIIU__
-    guest_hosts[t->id % 64] = nullptr;
-#endif
     tls_used.erase((t->tls - mem::TLS_BASE) / mem::TLS_SLOT);
     t->wakeup_waiters();
-    // release mutexes it holds
-    for (auto &kv : handles)
-        if (auto m = std::dynamic_pointer_cast<Mutex>(kv.second))
-            if (m->owner == t) {
-                m->lock_count = 1;
-                m->release(t);
-            }
+    release_owned_mutexes(t);
+    cancel_wait_timeouts(t);
     Thread *next = best_ready();
-    running = next;
+    set_running(next);
     if (next) {
         next->status = TStatus::Running;
         next->cv.notify_one();
     }
+#ifndef RECOMP_RESUMABLE
+#ifdef __WIIU__
+    guest_hosts[t->id % 64] = nullptr;
+#endif
+    // Native pthread_exit need not unwind C++ locals on Wii U.
+    set_current_thread(nullptr);
+#endif
+    auto entry = std::find_if(threads.begin(), threads.end(), [t](const auto &thread) {
+        return thread.get() == t;
+    });
+    if (entry != threads.end()) threads.erase(entry);
 #ifndef RECOMP_RESUMABLE
     lk.unlock();
     pthread_exit(nullptr);
@@ -789,19 +874,13 @@ static void thread_exit_locked(Thread *t, Lock &lk) {
 
 #ifdef RECOMP_RESUMABLE
 extern "C" const u32 guest_resumable;
-static void resumable_runner() {
+[[noreturn]] static void resumable_runner() {
     if (!guest_resumable) FATAL("resumable kernel requires resumable generated code\n");
     LOG("[state] experimental single-runner scheduler active\n");
     for (;;) {
         std::unique_lock<checkpoint::Gate> checkpoint_lock(checkpoint::gate());
-        // A reload may release a thread that was created after the checkpoint.
-        // Timer callbacks must not inspect the previous step's TLS pointer.
-#ifdef __WIIU__
-        OSSetThreadSpecific(OS_THREAD_SPECIFIC_0, nullptr);
-#else
-        tls_thread = nullptr;
-#endif
-        Thread *t;
+        std::shared_ptr<Thread> active;
+        set_current_thread(nullptr);
 #ifdef __WIIU__
         const bool sample_runner = diagnostics_level.load(std::memory_order_relaxed) >= 2;
         const u64 scheduler_begin = sample_runner ? real_ns() : 0;
@@ -818,23 +897,20 @@ static void resumable_runner() {
                 Thread *best = best_ready();
                 if (best && best->priority < running->priority) {
                     make_ready(running, true);
-                    running = nullptr;
+                    set_running(nullptr);
                 }
             }
             rt_preempt_flag = 0;
             schedule_async();
-            t = running;
+            if (running) active = std::static_pointer_cast<Thread>(running->shared_from_this());
         }
-        if (!t) {
+        if (!active) {
             checkpoint_lock.unlock(); // video/audio/input must be able to make a waiting guest ready
             std::this_thread::sleep_for(std::chrono::microseconds(100));
             continue;
         }
-#ifdef __WIIU__
-        OSSetThreadSpecific(OS_THREAD_SPECIFIC_0, t);
-#else
-        tls_thread = t;
-#endif
+        Thread *const t = active.get();
+        set_current_thread(t);
 #ifdef __WIIU__
         const bool sampled = sample_runner && detailed_diagnostics(t);
         const u64 batch_begin = sampled ? real_ns() : 0;
@@ -843,7 +919,7 @@ static void resumable_runner() {
         unsigned steps = 0;
         for (; steps < 256;) {
             run_guest_step(&t->cpu); ++steps;
-            if (t->cpu.pc == EXIT_MAGIC || running != t || t->status != TStatus::Running || rt_preempt_flag || rt_checkpoint_requested) break;
+            if (t->cpu.pc == EXIT_MAGIC || running_id.load(std::memory_order_acquire) != t->id || rt_preempt_flag || rt_checkpoint_requested) break;
         }
 #ifdef __WIIU__
         if (sampled) {
@@ -853,10 +929,11 @@ static void resumable_runner() {
                           batch_begin - scheduler_begin, rt_lookups - lookups_begin, rt_lookup_misses - misses_begin);
         }
 #endif
-        if (t->cpu.pc == EXIT_MAGIC && t->status != TStatus::Dead) {
+        if (t->cpu.pc == EXIT_MAGIC) {
             Lock lk(kmutex);
-            thread_exit_locked(t, lk);
+            if (running == t) thread_exit_locked(t, lk);
         }
+        set_current_thread(nullptr);
     }
 }
 #endif
@@ -983,7 +1060,7 @@ static void wait_on(Thread *t, std::vector<std::shared_ptr<WaitObject>> objs, bo
     for (auto &o : objs) o->add_waiter(t);
     if (timeout >= 0) {
         u64 gen = t->wait_gen;
-        add_timeout(now_ns() + (u64)timeout, [t, gen] {
+        add_wait_timeout(now_ns() + (u64)timeout, t, [t, gen] {
             if (t->wait_gen != gen || t->status != TStatus::WaitSync) return;
             t->wait_result = RES_TIMEOUT;
             t->wait_index = -1;
@@ -1081,7 +1158,7 @@ static u32 svc_arbitrate(CPU *c, Lock &lk) {
     case 0: {  // signal
         std::vector<Thread *> ws;
         for (auto &th : threads)
-            if (th->status == TStatus::WaitArb && th->arb == arb.get() && th->arb_addr == addr) ws.push_back(th.get());
+            if (th->status == TStatus::WaitArb && th->arb == arb && th->arb_addr == addr) ws.push_back(th.get());
         std::sort(ws.begin(), ws.end(), [](Thread *a, Thread *b) {
             return a->priority != b->priority ? a->priority < b->priority : a->ready_seq < b->ready_seq;
         });
@@ -1103,13 +1180,13 @@ static u32 svc_arbitrate(CPU *c, Lock &lk) {
         if (!(mv < value)) return RES_OK;
         if (type == 2 || type == 4) w32(addr, (u32)(mv - 1));
         t->status = TStatus::WaitArb;
-        t->arb = arb.get();
+        t->arb = arb;
         t->arb_addr = addr;
         t->wait_result = RES_OK;
         if (type >= 3 && ns >= 0) {
             u64 gen = t->wait_gen;
             t->wait_result = RES_TIMEOUT;
-            add_timeout(now_ns() + (u64)ns, [t, gen] {
+            add_wait_timeout(now_ns() + (u64)ns, t, [t, gen] {
                 if (t->wait_gen != gen || t->status != TStatus::WaitArb) return;
                 t->wait_result = RES_TIMEOUT;
                 resume_thread(t);
@@ -1365,7 +1442,7 @@ static void svc_locked(CPU *c, u32 imm, Lock &lk) {
                 // waits for nothing: just sleep
                 t->status = TStatus::WaitSleep;
                 u64 gen = t->wait_gen;
-                add_timeout(now_ns() + (u64)std::max<s64>(ns, 0), [t, gen] {
+                add_wait_timeout(now_ns() + (u64)std::max<s64>(ns, 0), t, [t, gen] {
                     if (t->wait_gen == gen && t->status == TStatus::WaitSleep) resume_thread(t);
                 } STATE_TIMEOUT(TimeoutKind::Sleep, t->shared_from_this(), nullptr, gen));
                 block_current(lk);
@@ -1443,6 +1520,10 @@ static void svc_locked(CPU *c, u32 imm, Lock &lk) {
             LOG("[svc] SendSyncRequest: bad handle %08x\n", c->r[0]);
             c->r[0] = RES_INVALID_HANDLE;
             break;
+        }
+        if (running == t) {
+            running_cmd.store(r32(t->tls + 0x80), std::memory_order_relaxed);
+            running_svc.store(ipc_snapshot | (imm + 1), std::memory_order_relaxed);
         }
         c->r[0] = service_request(s, t, lk);
         reschedule(lk);
@@ -1551,6 +1632,9 @@ std::string kstats_report(u64 frames) {
     snprintf(b, sizeof b, " | indirect jumps %.1f, %.1f not in the cache", (double)(lookups - previous_lookups) / frames, (double)(misses - previous_misses) / frames);
     out += b;
     previous_lookups = lookups; previous_misses = misses;
+    snprintf(b, sizeof b, " | kernel objects: %zu threads, %zu handles, %zu timers, %zu tracked, %u created",
+             threads.size(), handles.size(), tq.q.size(), registered_objects().size(), next_thread_id - 1);
+    out += b;
     const bool ipc = kstats.ipc;
     kstats = KStats{};
     kstats.ipc = ipc;
@@ -1573,6 +1657,7 @@ void svc_dispatch(CPU *c, u32 imm) {
 #endif
     t->in_svc = (s32)imm;
     t->in_service = nullptr;
+    if (running == t) publish_svc();
     kstats.svc[imm & 127]++;
     svcs = svcs + 1;
     flush_deferred();
@@ -1598,6 +1683,7 @@ void svc_dispatch(CPU *c, u32 imm) {
     }
 #endif
     t->in_svc = -1;
+    if (running == t) publish_svc();
 }
 
 // The guest functions (f_<address>) on a thread's host stack, innermost first: a thread that spins without SVCs
@@ -1656,7 +1742,7 @@ void dump_memory(const char *prefix) {
         if (r.perm & 1) put(base, r.size);
 }
 
-bool guest_idle() { return running == nullptr; }
+bool guest_idle() { return !running_id.load(std::memory_order_relaxed); }
 
 void dump_threads() {
     Lock lk(kmutex);
@@ -1760,6 +1846,37 @@ bool capture_object(checkpoint::Image &im, const ObjPtr &o) {
 }
 }
 
+static void finish_kernel_restore(const kernel::ObjectRegistry &objects) {
+    using namespace kernel;
+    Lock lk(kmutex);
+    registered_objects() = objects;
+    // Older states kept exited threads and their stale wait callbacks.
+    std::erase_if(tq.q, [](const auto &entry) {
+        const auto *t = entry.second.waiter;
+        return t && t->status == TStatus::Dead;
+    });
+    for (const auto &t : threads) {
+        if (t->status != TStatus::WaitArb) t->arb.reset();
+        if (t->status == TStatus::Dead) release_owned_mutexes(t.get());
+    }
+    for (const auto &[key, weak] : registered_objects()) {
+        auto o = weak.lock();
+        if (o && o->type() == Type::Thread) {
+            auto t = static_cast<Thread *>(o.get());
+            if (t->status != TStatus::WaitArb) t->arb.reset();
+        }
+    }
+    if (running && running->status == TStatus::Dead) running = nullptr;
+    std::erase_if(threads, [](const auto &t) { return t->status == TStatus::Dead; });
+    set_running(running);
+}
+
+static void save_registry_for_restore(checkpoint::Image &im) {
+    auto &objects = kernel::registered_objects();
+    std::erase_if(objects, [](const auto &entry) { return entry.second.expired(); });
+    im.after_restore = [saved = objects] { finish_kernel_restore(saved); };
+}
+
 bool checkpoint::kernel_capture(Image &im) {
     using namespace kernel;
     Lock lk(kmutex);
@@ -1767,14 +1884,15 @@ bool checkpoint::kernel_capture(Image &im) {
     im.take(handles); im.take(threads); im.take(running); im.take(next_handle); im.take(next_thread_id);
     im.take(ready_counter); im.take(tls_used); im.take(heap_size); im.take(linear_used);
     im.take(regions); im.take(linear_free); im.take(tq.q); im.take(deferred_work); im.take(boot_ns);
+    save_registry_for_restore(im);
     const u64 clock = now_ns();
     im.restore.push_back([clock] {
         std::lock_guard<std::mutex> lk(clock_m); clock_vbase = clock; clock_rbase = real_ns();
     });
     im.take(clock_pct);
-    // Retain all live object identities, including service-owned events whose
-    // guest handle has been closed. Dead weak references cost no payload.
-    for (auto &weak : checkpoint_objects()) if (auto o = weak.lock()) if (!capture_object(im, o)) return false;
+    // Retain live identities including service objects whose guest handle was closed.
+    for (const auto &[key, weak] : registered_objects())
+        if (auto o = weak.lock()) if (!capture_object(im, o)) return false;
     for (auto &t : threads) if (!capture_object(im, t)) return false;
     // Capture canonical guest ranges only. The unused code/heap gap is lent
     // to the host allocator on Wii U and must never be rewound as guest RAM.
@@ -1825,10 +1943,15 @@ class PersistentGraph {
     std::vector<std::shared_ptr<Service>> services{nullptr};
     std::map<const Object *, u32> object_ids;
     std::map<const Service *, u32> service_ids;
+    std::shared_ptr<ObjectRegistry> restored_objects;
 public:
     explicit PersistentGraph(checkpoint::Image &im) : image(im), archive(*im.archive) {
         archive.object = [this](ObjPtr &p) { object(p); };
         archive.service = [this](std::shared_ptr<Service> &p) { service(p); };
+        if (archive.reading) {
+            restored_objects = std::make_shared<ObjectRegistry>();
+            image.after_restore = [saved = restored_objects] { finish_kernel_restore(*saved); };
+        }
     }
     ~PersistentGraph() { archive.object = {}; archive.service = {}; }
     void object(ObjPtr &p) {
@@ -1868,7 +1991,7 @@ public:
             }
             p->name = name;
             objects.push_back(p); // cycles can refer back before their fields are decoded
-            checkpoint_objects().push_back(p);
+            restored_objects->emplace(p.get(), p);
         }
         if (!capture_object(image, p)) archive.fail("object cannot be persisted");
     }
@@ -1907,6 +2030,7 @@ bool checkpoint::kernel_persist(Image &im) {
     Lock lk(kmutex);
     if (!im.archive || ro_has_modules()) return false;
     flush_deferred();
+    if (!im.archive->reading) save_registry_for_restore(im);
     im.archive_graph = std::make_shared<PersistentGraph>(im);
     im.fields(handles, threads, running, self_process, self_reslimit, next_handle, next_thread_id,
               ready_counter, tls_used, heap_size, linear_used, regions, linear_free, tq.q, boot_ns, clock_pct);
@@ -1946,4 +2070,5 @@ bool checkpoint::kernel_persist(Image &im) {
     }
     return im.ok && im.archive->ok;
 }
+
 #endif
