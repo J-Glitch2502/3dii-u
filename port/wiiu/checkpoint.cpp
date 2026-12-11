@@ -393,6 +393,7 @@ void pump() {
                     ++boundary;
                 }
             }
+            if (slot->after_restore) slot->after_restore();
             audio::checkpoint_clear_output();
             g_3dii_state_status = from_file ? 5 : 2;
             OSReport("[state] LOADED session checkpoint: %u bytes\n", g_3dii_state_bytes);

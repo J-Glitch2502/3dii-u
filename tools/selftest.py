@@ -311,6 +311,7 @@ def main():
                                                        [py, ROOT + '/tools/test_shader_install.py']],
         'draw-state cache eviction': [[py, ROOT + '/tools/test_draw_state_cache.py']],
         'GX command completion': [[py, ROOT + '/tools/test_gsp_queue.py']],
+        'guest thread lifetime': [[py, ROOT + '/tools/test_thread_lifetime.py']],
         'fragment cache transitions': [[py, ROOT + '/tools/test_fragment_requests.py']],
         'shader learning': [[py, ROOT + '/tools/test_shader_learning.py']],
         'shader budget': [[py, ROOT + '/tools/test_shader_budget.py']],
