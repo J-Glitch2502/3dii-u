@@ -1399,7 +1399,7 @@ void vtx_cache_flip() {
     const bool trim_buffers = vtx_cache_size > kVtxCacheMax;
     if (trim_buffers || (now & 7) == 0) {
         for (auto it = vtx_cache.begin(); it != vtx_cache.end();)
-            if (now - it->second.used > 2 && (trim_buffers || !it->second.buf)) {
+            if (now - it->second.used > 2 && (vtx_cache_size > kVtxCacheMax || !it->second.buf)) {
                 vtx_retire(it->second);
                 it = vtx_cache.erase(it);
             } else ++it;
@@ -1618,6 +1618,10 @@ std::unordered_map<u64, Tex *> tex_index;
 inline u64 tex_key(u32 addr, u32 w, u32 h, u32 fmt, u32 levels) { return (u64)addr << 32 | w << 20 | h << 8 | fmt << 4 | levels; }
 u64 tex_memory;
 constexpr u64 TEX_MEMORY_LIMIT = 128ull << 20;
+// Keep the normal cache until an allocation actually fails. Thereafter retain
+// less idle storage, leaving headroom for new scenes and larger render targets.
+u64 texture_memory_budget = TEX_MEMORY_LIMIT;
+u32 memory_recovery_calls, memory_texture_retries, memory_budget_drops;
 // A game may write a texture with the CPU and never flush it, as a 3DS's small cache puts the bytes in memory within a frame anyway: Animal
 // Crossing's design canvas, Brain Age's handwriting. So small textures are hashed in turn, up to TURN_BYTES a flip (one up to TURN_LARGEST
 // when it's the flip's first), each at most every TURN_FLIPS; one found changed with no notice is hashed at its first use every flip, until
@@ -1877,9 +1881,13 @@ static u64 trim_idle_textures(u32 wanted, bool exhaust) {
 void relieve_memory(u32 wanted) {
     const u32 now = (u32)st_flips;
     draw_done();
+    ++memory_recovery_calls;
     for (auto it = vtx_cache.begin(); it != vtx_cache.end();)
         if (it->second.used != now) {
-            vtx_retire(it->second);
+            // Queued reads have finished. Retiring this buffer could grow a
+            // vector while the heap is already full, so release it directly.
+            free(it->second.buf);
+            vtx_cache_size -= it->second.size;
             it = vtx_cache.erase(it);
         } else ++it;
     for (size_t i = 0; i < vtx_retired.size();)
@@ -1890,6 +1898,11 @@ void relieve_memory(u32 wanted) {
         } else i++;
     const u64 tex_before = tex_memory;
     trim_idle_textures(wanted, false);
+    const u64 next = std::max<u64>(64ull << 20, tex_memory + (16ull << 20));
+    if (next < texture_memory_budget) {
+        texture_memory_budget = next;
+        ++memory_budget_drops;
+    }
     LOG("[gx2] memory full (%u bytes wanted): textures %u KB -> %u KB, the vertex cache now %u KB\n", wanted, (u32)(tex_before >> 10), (u32)(tex_memory >> 10),
         (u32)(vtx_cache_size >> 10));
 }
@@ -1907,6 +1920,28 @@ void evict_textures(u64 keep = TEX_MEMORY_LIMIT) {
     }
 }
 
+// These retries may discard older textures, but never ones already selected by
+// the current frame, including cubemap faces bound before the draw is issued.
+void *allocate_texture_image(u32 align, u32 size) {
+    if (texture_memory_budget < TEX_MEMORY_LIMIT && tex_memory + size > texture_memory_budget)
+        evict_textures(texture_memory_budget > size ? texture_memory_budget - size : 0);
+    void *p = mem::host_alloc(align, size);
+    if (!p) {
+        ++memory_texture_retries;
+        evict_textures(tex_memory / 2);
+        p = mem::host_alloc(align, size);
+    }
+    if (!p) {
+        relieve_memory(size);
+        p = mem::host_alloc(align, size);
+        if (!p) {
+            trim_idle_textures(size, true);
+            p = mem::host_alloc(align, size);
+        }
+    }
+    return p;
+}
+
 // Before new contents go in, the GPU has to have finished with the old. That's fine for a texture changing once, in a scene loading, but one that keeps changing gets a second
 // image: its old image stays as it is for the draws already queued, and the one written is the one those draws before them last used.
 // True when the images were swapped: the one now current lacks what the last upload wrote (lag), and the other now lacks this upload's bytes.
@@ -1918,6 +1953,8 @@ bool replace_image(Tex &e) {
         return false;
     }
     if (!e.spare) {
+        if (texture_memory_budget < TEX_MEMORY_LIMIT && tex_memory + e.mem > texture_memory_budget)
+            evict_textures(texture_memory_budget > e.mem ? texture_memory_budget - e.mem : 0);
         e.spare = mem::host_alloc(f.alignment, e.mem);
         if (!e.spare) {
             draw_done();
@@ -2121,15 +2158,7 @@ GX2Texture *get_texture(u32 addr, u32 w, u32 h, u32 fmt, u32 levels, Surface **f
     GX2CalcSurfaceSizeAndAlignment(&f);
     GX2InitTextureRegs(&e.t);
     e.mem = f.imageSize + f.mipmapSize;
-    f.image = mem::host_alloc(f.alignment, e.mem);
-    if (!f.image) {  // the cache's limit is a budget, not what's left: half of what no queued draw reads goes, and it's asked again
-        evict_textures(tex_memory / 2);
-        f.image = mem::host_alloc(f.alignment, e.mem);
-    }
-    if (!f.image) {  // still none: the vertex cache and the textures no draw of this frame reads go too (relieve_memory)
-        relieve_memory(e.mem);
-        f.image = mem::host_alloc(f.alignment, e.mem);
-    }
+    f.image = allocate_texture_image(f.alignment, e.mem);
     if (!f.image) FATAL("out of memory for a %u byte texture\n", e.mem);
     junk(f.image, e.mem, 2);
     if (e.gpu) for_gpu_writes(f.image, e.mem);  // the CPU decoder's writes are flushed as it goes; the GPU's decode isn't
@@ -2163,7 +2192,7 @@ GX2Texture *get_texture(u32 addr, u32 w, u32 h, u32 fmt, u32 levels, Surface **f
     upload_texture(e);
     tex_index[tkey] = p.get();
     textures.push_back(std::move(p));
-    if (tex_memory > TEX_MEMORY_LIMIT) evict_textures();
+    if (tex_memory > texture_memory_budget) evict_textures(texture_memory_budget);
     return &textures.back()->t;
 }
 
@@ -7528,6 +7557,8 @@ static void write_report() {
         for (const auto &x : surfaces) surf += x->mem1 ? 0 : (x->depth ? x->db.surface.imageSize : x->cb.surface.imageSize);
         LOG("[prof] memory the renderer holds: textures %u KB, vertex cache %u KB (%u buffers let go), surfaces outside MEM1 %u KB (%u surfaces)\n", (u32)(tex_memory >> 10),
             (u32)(vtx_cache_size >> 10), (u32)(vtx_retired.size()), (u32)(surf >> 10), (u32)surfaces.size());
+        LOG("[renderer-memory] texture budget %u KB, recovery calls %u, texture retries %u, budget drops %u\n",
+            (u32)(texture_memory_budget >> 10), memory_recovery_calls, memory_texture_retries, memory_budget_drops);
         // vertices the CPU shaded instead of the GPU, by why (vertex.cpp)
         static const char *const why[VCPU_COUNT] = {"no compiled shader", "geometry shader", "continued strip"};
         char line[300] = "";

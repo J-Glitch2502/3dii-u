@@ -915,7 +915,8 @@ static int card_thread(int, void *) {
         }
         if (kMeasure && pass % 300 == 0) {
             const struct mallinfo m = mallinfo();
-            LOG("[wiiu] memory: %u KB in use, %u KB taken from the system, top at %p\n", (u32)m.uordblks >> 10, (u32)m.arena >> 10, sbrk(0));
+            LOG("[wiiu] memory: %u KB in use, %u KB taken from the system, free %u KB in %u blocks, top free %u KB, top at %p\n",
+                (u32)m.uordblks >> 10, (u32)m.arena >> 10, (u32)m.fordblks >> 10, (u32)m.ordblks, (u32)m.keepcost >> 10, sbrk(0));
         }
         wiiu::save_flush(false);
         // a live.txt means a test run, likely in Cemu, which gets killed rather than quit

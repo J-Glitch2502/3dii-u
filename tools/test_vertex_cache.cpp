@@ -163,6 +163,24 @@ int main(int argc, char **) {
     vtx_drop_all = true; vtx_cache_flip();
     assert(vtx_cache.empty() && !vtx_retired.empty());
     clear();
+    // Crossing the budget must not discard every idle mesh. Stop once enough
+    // has been retired, and keep both current meshes and placeholder cleanup.
+    st_flips = 100;
+    for (u32 i = 0; i < 4; ++i) {
+        VtxEntry e{};
+        e.buf = malloc(64);
+        assert(e.buf);
+        e.size = (u32)(kVtxCacheMax / 3);
+        e.used = i ? 97 : 100;
+        vtx_cache.emplace(i, e);
+        vtx_cache_size += e.size;
+    }
+    vtx_cache.emplace(4, VtxEntry{});
+    vtx_cache_flip();
+    assert(vtx_cache_size == kVtxCacheMax && vtx_retired.size() == 1);
+    assert(vtx_cache.size() == 3 && vtx_cache.at(0).used == 100);
+    assert(!vtx_cache.contains(4));
+    clear();
     puts("vertex cache: list reuse, unannounced writes, indices, overlap, retirement, fallback and cache off agree");
 
     // A stream draws from a range once before the guest flushes and writes it again.
