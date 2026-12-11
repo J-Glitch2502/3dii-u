@@ -1365,6 +1365,7 @@ struct VtxEntry {
 std::unordered_map<u64, VtxEntry> vtx_cache;
 std::vector<std::pair<void *, u32>> vtx_retired;  // buffers the GPU may still read, and the flip from which they can go
 u64 vtx_cache_size, st_vtx_hits, st_vtx_misses;
+u64 st_vtx_alloc_failures, st_vtx_failed_bytes;
 u32 vtx_list;
 constexpr u64 kVtxCacheMax = 48u << 20;
 
@@ -1439,7 +1440,13 @@ const void *vtx_cached(u32 addr, const u8 *src, u32 src_stride, u32 count, u32 k
     // Bound the ring use per draw, and keep outline attributes on the heap while their generated indices are in the ring.
     if (first_use && allow_stream && size <= RING_SIZE / 3 / 16) return stream();
     void *buf = memalign(64, size + 64);
-    if (!buf) return stream();
+    if (!buf) {
+        if (cpu_timing_enabled()) {
+            ++st_vtx_alloc_failures;
+            st_vtx_failed_bytes += size + 64;
+        }
+        return stream();
+    }
     fill(buf, src);
     // A retired mesh's heap address can still be in the GPU attribute cache.
     GX2Invalidate(GX2_INVALIDATE_MODE_CPU_ATTRIBUTE_BUFFER, buf, size);
@@ -7559,6 +7566,8 @@ static void write_report() {
             (u32)(vtx_cache_size >> 10), (u32)(vtx_retired.size()), (u32)(surf >> 10), (u32)surfaces.size());
         LOG("[renderer-memory] texture budget %u KB, recovery calls %u, texture retries %u, budget drops %u\n",
             (u32)(texture_memory_budget >> 10), memory_recovery_calls, memory_texture_retries, memory_budget_drops);
+        LOG("[vertex-memory] failed cache allocations %llu, %llu KB streamed after allocation failure\n",
+            (unsigned long long)st_vtx_alloc_failures, (unsigned long long)(st_vtx_failed_bytes >> 10));
         // vertices the CPU shaded instead of the GPU, by why (vertex.cpp)
         static const char *const why[VCPU_COUNT] = {"no compiled shader", "geometry shader", "continued strip"};
         char line[300] = "";

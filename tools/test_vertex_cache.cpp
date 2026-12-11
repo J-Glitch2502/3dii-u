@@ -155,8 +155,10 @@ int main(int argc, char **) {
     assert(lo == 5 && hi == 12);
     clear();
     fail_alloc = true;
+    const u64 failures_before = st_vtx_alloc_failures, bytes_before = st_vtx_failed_bytes;
     assert(memcmp(copy(0x20001000, src.data()), src.data(), 64) == 0);
     assert(memcmp(copy(0x20001000, src.data()), src.data(), 64) == 0 && vtx_cache_size == 0);
+    assert(st_vtx_alloc_failures > failures_before && st_vtx_failed_bytes > bytes_before);
     fail_alloc = false;
     copy(0x20001000, src.data());
     copy(0x20001000, src.data());
