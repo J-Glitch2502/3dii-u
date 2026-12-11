@@ -572,10 +572,11 @@ static u32 ds_last_regs[0x200];
 
 void draw_state_cache_trim() {
     // Between command lists no queued draws still reference these states.
-    // Spread eviction across lists to avoid a full-cache rebuild in one frame.
+    // Spread eviction across lists without letting sustained admissions outpace
+    // a fixed retirement quota. Keep the newest materials instead of clearing.
     constexpr size_t limit = 4096;
-    constexpr size_t max_evictions = 64;
     const size_t excess = ds_cache.size() > limit ? ds_cache.size() - limit : 0;
+    const size_t max_evictions = std::max<size_t>(64, excess - excess / 2);
     for (size_t count = std::min(excess, max_evictions); count; --count) {
         ds_cache.erase(ds_cache_order.front());
         ds_cache_order.pop_front();
