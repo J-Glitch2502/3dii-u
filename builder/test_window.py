@@ -455,9 +455,37 @@ try:
     assert state.stored_icon(picked) == square and json.load(open(settings))['icon_picked'][gamekey] == square
     state.set_art(None, state.stored_icon(picked), remember=False)
     state.cover_ready(gamekey, banner, '')
-    assert state.icon_art == square and state.iconText == gui.CUSTOM
+    assert state.icon_art == square and state.iconText == gui.FROM_SGDB
     state.removeIcon()
     assert gamekey not in state.st['icon_picked'] and state.icon_art is None
+
+    # a separate modded game has a look of its own: the normal game's until something is chosen for it, and the normal one's stays as it was
+    plain_fetch, state.fetch_cover = state.fetch_cover, lambda *a: None
+    state.load_look()
+    state.pickIcon(square)
+    state.set_art(banner, square)
+    state.setOwnName('Plain')
+    state.set(hasMod=True)
+    state.setSeparateMod(True)
+    assert (state.art, state.icon_art, state.ownName) == (banner, square, ''), 'the normal look, not its name'
+    state.setOwnName('Modded')
+    state.set_art(cover, square)
+    state.removeIcon()
+    state.setSeparateMod(False)
+    assert (state.art, state.icon_art, state.ownName) == (banner, square, 'Plain')
+    state.setSeparateMod(True)
+    assert (state.art, state.icon_art, state.ownName) == (cover, None, 'Modded')
+    state.set(hasMod=False)
+    state.refresh_look()
+    assert state.icon_art == square, 'without a mod it is the normal game'
+    state.st['separate_mods'].clear()
+    state.set(separateMod=False)
+    state.look_shown = None
+    state.setOwnName('')
+    state.removeIcon()
+    for kept in ('art', 'icon_art', 'own_names'):
+        state.st[kept].pop(gamekey + '-mod')
+    state.fetch_cover = plain_fetch
 
     # a new key fetches the open game's art again, unless the player chose its picture or removed it on purpose
     asked_again = threading.Event()
@@ -682,16 +710,34 @@ try:
              mock.patch.object(gui.subprocess, 'Popen', side_effect=[worker, OSError('launch failed'), worker, worker]) as launch:
             state.update = SimpleNamespace(path='queued update.cia')
             state.save_in = 'queued save folder'
+            state.setMenuShortcut('ZL+ZR')  # no longer the default (a 3DS game's L and R too), so a choice like any other
+            assert json.load(open(settings))['menu_shortcut'] == 'ZL+ZR'
             state.setMenuShortcut('L+R')
             assert json.load(open(settings))['menu_shortcut'] == 'L+R'
             state.setMenuStyle('classic')
+            state.game = SimpleNamespace(title_id=0x0004000000054500)
+            state.offer_separate()
+            assert state.dialog['title'] == 'Install it as a separate game?' and 'then' not in state.dialog
+            state.answer(True)
+            assert state.separateMod and json.load(open(settings))['separate_mods'] == {f'{state.game.title_id:016x}': True}
+            state.offer_separate()
+            assert not state.dialog, 'asked once for a game'
+            state.set(hasMod=True)
+            state.setVanillaSave(True)
+            state.setOwnName('  -My \n mod ')
+            assert state.ownName == '-My mod' and json.load(open(settings))['own_names'] == {f'{state.game.title_id:016x}-mod': '-My mod'}
+            state.setCirclePadPro(False)
+            assert json.load(open(settings))['no_circle_pad_pro'] == {f'{state.game.title_id:016x}': True}
             enqueue('First', language='French')
             state.setMenuStyle('new')
+            state.setCirclePadPro(True)
+            assert json.load(open(settings))['no_circle_pad_pro'] == {}
             assert json.load(open(settings))['game_languages'][f'{state.game.title_id:016x}'] == 'French'
             enqueue('First', language='German')
             assert state.queuePending == 1 and state.dialog['title'] == 'That output is already queued'
             state.answer(True)
             state.update = state.save_in = None
+            state.set(hasMod=False)
             state.st['otp'] = 'second otp'
             state.setMenuShortcut('L+L')
             assert state.menuShortcut == 'L+R'
@@ -717,7 +763,8 @@ try:
             assert first_args[first_args.index('--save') + 1] == 'queued save folder'
             assert first_args[first_args.index('--language') + 1] == 'French'
             assert first_args[first_args.index('--menu-shortcut') + 1] == 'L+R'
-            assert first_args[first_args.index('--menu-style') + 1] == 'classic'
+            assert first_args[first_args.index('--menu-style') + 1] == 'classic' and '--no-circle-pad-pro' in first_args and '--separate-mod' in first_args
+            assert '--vanilla-save' in first_args and '--name=-My mod' in first_args
             assert first_env['THREEDII_BUILD'] == 'first work folder' and first_env['BOOT9_PATH'] == 'first keys'
             state.build()
             state.clearQueue()
@@ -740,7 +787,7 @@ try:
             assert queue_status() == ['Done', 'Failed', 'Cancelled', 'Queued']
             state.startQueue()
             assert launch.call_count == 4 and state.buildName == 'Fourth'
-            assert all(flag not in launch.call_args.args[0] for flag in ('--no-menu', '--menu-shortcut', '--menu-style'))
+            assert all(flag not in launch.call_args.args[0] for flag in ('--no-menu', '--menu-shortcut', '--menu-style', '--no-circle-pad-pro', '--separate-mod'))
             complete('@error build failed')
             settle('queue finished')
             assert not state.busy() and state.queuePending == 0 and state.queueItems[-1]['detail'] == 'build failed'

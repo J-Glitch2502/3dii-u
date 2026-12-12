@@ -180,7 +180,9 @@ with tempfile.TemporaryDirectory() as tmp:
             data = open(os.path.join(out, 'meta', tga), 'rb').read()
             at = 18 + ((h - 1 - h // 2) * w + w // 2) * 3  # 24-bit, bottom row first
             middle[tga] = tuple(data[at + 2:at - 1:-1])
-        return middle, open(os.path.join(out, 'meta', 'bootSound.btsnd'), 'rb').read()
+        # in content/, which the game plays itself as it starts; none in meta/, which the Wii U Menu would cut off
+        assert not os.path.exists(os.path.join(out, 'meta', 'bootSound.btsnd'))
+        return middle, open(os.path.join(out, 'content', 'boot_sound.btsnd'), 'rb').read()
 
     def menu_pixel(x, y):
         data = open(os.path.join(tmp, 'title', 'meta', 'iconTex.tga'), 'rb').read()

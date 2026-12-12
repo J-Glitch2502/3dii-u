@@ -1512,6 +1512,14 @@ static void svc_locked(CPU *c, u32 imm, Lock &lk) {
         gsp_cache_op(c->r[1], c->r[2], imm == 0x54);
         c->r[0] = RES_OK;
         break;
+    case 0x33:  // OpenProcess(id=r1): this process is the only one
+        c->r[1] = 0xFFFF8001u;
+        c->r[0] = RES_OK;
+        break;
+    case 0x70:  // ControlProcessMemory: a Luma mod makes its own code's memory executable. That code is recompiled with the game's
+        LOG("[svc] ControlProcessMemory(%08x, %08x, %x)\n", c->r[1], c->r[2], c->r[3]);
+        c->r[0] = RES_OK;
+        break;
     default:
         LOG("[svc] unimplemented SVC 0x%02x (lr=%08x)\n", imm, c->r[14]);
         c->r[0] = 0xF8C007F4;

@@ -8,15 +8,15 @@ import tempfile
 
 from build_fallback_pack import build
 from fallback_pack import read_packet, write_packet, replace_generics
+from setup_fallback_compiler import host_platform
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def compiler_path():
-    platform = 'windows-x86_64' if os.name == 'nt' else 'linux-x86_64'
     name = 'glslcompiler.exe' if os.name == 'nt' else 'glslcompiler'
     path = Path(os.environ.get('THREEDII_FALLBACK_GLSLC') or
-                ROOT / 'third_party/cafeglsl_fallback' / platform / 'bin' / name)
+                ROOT / 'third_party/cafeglsl_fallback' / host_platform() / 'bin' / name)
     if not path.is_file():
         raise ValueError('Missing CafeGLSL 1.0.0-rc1 fallback compiler. Run tools/setup_fallback_compiler.py; '
                          'the legacy shader compiler is not a compatible replacement.')

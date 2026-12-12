@@ -89,6 +89,18 @@ assert c.apply(out, 147, body) == (out, None), 'the same report twice changed so
 for key in ('_wiiu', '_cemu'):
     assert list(got[key]) == sorted(got[key]), f'the {key} lines are out of order'
 
+# a game with a profile, played on a Wii U: its line there stands in for the profile, so it has the profile's name, and Complete stays
+# (report #166 left a line without a name, and no Builder could read the list)
+for profile in [k for k in data if not k.startswith('_') and k not in data['_wiiu']]:
+    out, _ = c.apply(text, 148, report('Profile Game', profile, 'issues', 'wiiu', 'Slow.'))
+    got = json.loads(out)['_wiiu'][profile]
+    assert got['name'] == data[profile]['name'] and got.get('edition') == data[profile].get('edition') and '#148' in got['note'], got
+    assert got['status'] == ('Complete' if data[profile]['status'] == 'Complete' else 'Plays'), got
+    assert all(r['name'] for r in gui.build_compat_list(json.loads(out)))
+nameless = json.loads(out)
+del nameless['_wiiu'][profile]['name']  # should one ever slip in again, the app takes the profile's
+assert next(r for r in gui.build_compat_list(nameless) if r['program_id'] == profile)['name'].startswith(data[profile]['name'])
+
 # a report edited on GitHub with Windows line ends still reads
 out, _ = c.apply(text, 146, report('Some Game', new, 'great', 'wiiu', 'fine').replace('\n', '\r\n'))
 assert json.loads(out)['_wiiu'][new]['status'] == 'Plays'

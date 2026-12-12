@@ -87,18 +87,38 @@ namespace BuilderWindow
         void OpenGame(string path) { if (!IsBusy()) { Go("game"); app.Call("openRecent", path); } }
 
         // ================================================================ your games
+        // only the first games are drawn, and more as the page is scrolled down (GrowGames): hundreds at once held the window up (issue #172)
+        const int GamesStep = 60;
+        int gamesLimit = GamesStep;
+        Action growGames;
+
+        void GrowGames()
+        {
+            if (page == "games" && growGames != null && pageScroll.VerticalOffset + pageScroll.ViewportHeight > pageScroll.ExtentHeight - 600) growGames();
+        }
+
+        // the first games drawn into panel, before anything else it gets; growGames adds the next ones
+        void DrawGames(Panel panel, List<object> games, Func<object, UIElement> draw)
+        {
+            int drawn = 0;
+            Action fill = () => { for (; drawn < games.Count && drawn < gamesLimit; drawn++) panel.Children.Insert(drawn, draw(games[drawn])); };
+            fill();
+            growGames = () => { if (drawn < games.Count) { gamesLimit += GamesStep; fill(); } };
+        }
+
         void GamesPage(StackPanel col)
         {
+            gamesLimit = GamesStep;
             col.Children.Add(Section(UpdateCard, UpdateNames));
             var head = new DockPanel { Margin = new Thickness(0, 0, 0, 18) };
             ContentControl list = null;
-            var search = Ui.Field(gamesQuery, tr("Search games"), 190, q => { gamesQuery = q; if (list != null) Refresh(list); });
+            var search = Ui.Field(gamesQuery, tr("Search games"), 190, q => { gamesQuery = q; gamesLimit = GamesStep; if (list != null) Refresh(list); });
             search.Height = 44;
             var actions = Section(() => Line(
-                P(tr("Scan a folder"), "secondary", () => app.Call("scanFolder"), !IsBusy(), false),
+                P(app.B("scanning") ? tr("Scanning...") : tr("Scan a folder"), "secondary", () => app.Call("scanFolder"), !IsBusy() && !app.B("scanning"), false),
                 P("+ " + tr("Add game"), "primary", () => app.CallThen("chooseGame", r => { if (app.B("hasGame")) Go("game"); }), !IsBusy(), false),
                 P("▦", "chip", () => app.Call("setLibraryList", false), true, false, !app.B("libraryList")),
-                P("☰", "chip", () => app.Call("setLibraryList", true), true, false, app.B("libraryList"))), With(Busy, "libraryList"));
+                P("☰", "chip", () => app.Call("setLibraryList", true), true, false, app.B("libraryList"))), With(Busy, "libraryList", "scanning"));
             var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Bottom };
             search.Margin = new Thickness(0, 0, 8, 0);
             right.Children.Add(search);
@@ -227,12 +247,12 @@ namespace BuilderWindow
             if (app.B("libraryList"))
             {
                 var rows = new StackPanel();
-                foreach (var g in games) rows.Children.Add(LibraryRow(g, busy, missing));
+                DrawGames(rows, games, g => LibraryRow(g, busy, missing));
                 if (games.Count == 0) rows.Children.Add(Ui.Text(tr("Add a game"), 15, "muted"));
                 return rows;
             }
             var wrap = new WrapPanel();
-            foreach (var g in games) wrap.Children.Add(LibraryTile(g, busy, missing));
+            DrawGames(wrap, games, g => LibraryTile(g, busy, missing));
             var add = new Grid { Width = 200, Height = 316, Margin = new Thickness(0, 0, 16, 16), Cursor = Cursors.Hand, Background = Brushes.Transparent };
             add.Children.Add(new Rectangle { RadiusX = 16, RadiusY = 16, Stroke = Pal.B("track"), StrokeThickness = 2, StrokeDashArray = new DoubleCollection { 4, 3 } });
             var ac = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
@@ -449,12 +469,13 @@ namespace BuilderWindow
                     default: ExtrasTab(p); break;
                 }
                 return p;
-            }, With(Busy, "hasUpdate", "updateText", "hasDlc", "dlcText", "hasMod", "modText", "mods",
+            }, With(Busy, "hasUpdate", "updateText", "hasDlc", "dlcText", "hasMod", "modText", "mods", "separateMod", "vanillaSave", "hasSave",
+                    "storeState", "storeText", "storeGame", "storeSearch", "storeGames", "storeMods", "storeFiles", "storeMod", "storePage", "storeMore", "storeBusy",
                     "saveText", "hasSave", "saveEditing", "saveFiles", "saveFile", "saveValue", "saveFound", "saveHex", "savePage", "savePages", "saveBackups",
-                    "artStyle", "hasArt", "artUrl", "tileUrl", "icon", "gameName", "coverState", "coverChoices", "artText", "artOwn", "iconText", "hasIconArt",
+                    "artStyle", "hasArt", "artUrl", "tileUrl", "icon", "gameName", "coverState", "coverChoices", "iconState", "iconChoices", "iconArtUrl", "ownName", "separateMod", "hasMod", "outputFormat", "artText", "artOwn", "iconText", "hasIconArt",
                     "padArtText", "hasPadArt", "bezelText", "hasBezel", "autoBezel", "bezelUrl", "hasGameSound", "soundSet",
                     "outputFormat", "wupBaseText", "wupUpdateParts", "wupUpdateVersion", "wupBaseVersion", "homebrewParts", "cards", "target", "wiiuAddress", "destText",
-                    "gameLanguages", "gameLanguage", "gameMenu"));
+                    "gameLanguages", "gameLanguage", "circlePadPro", "gameMenu"));
             col.Children.Add(body);
             card.Child = col;
             return card;
@@ -467,8 +488,8 @@ namespace BuilderWindow
             Ui.Row(p, "DLC", app.B("hasDlc") ? app.S("dlcText") : tr("None"), app.B("hasDlc") ? "ok" : "idle", true,
                 P(tr("Choose"), "secondary", () => app.Call("chooseExtra", "dlc")), Visible(P(tr("Remove"), "danger", () => app.Call("removeExtra", "dlc")), app.B("hasDlc")));
             var mods = app.L("mods");
-            Ui.Row(p, tr("Mods"), mods.Length > 0 ? app.S("modText") : tr("A Luma3DS mod: a .zip or a folder. With a mod, the game counts as untested."), app.B("hasMod") ? "ok" : "idle", true,
-                P(".zip", "secondary", () => app.Call("chooseMod", "zip"), tip: tr("Add a mod .zip")), P(tr("Folder"), "secondary", () => app.Call("chooseMod", "folder"), tip: tr("Add a mod folder")));
+            Ui.Row(p, tr("Mods"), mods.Length > 0 || app.S("modText") == "Unpacking..." ? tr(app.S("modText")) : tr("For Luma3DS or an emulator, loose game files or an .xdelta patch. With a mod, the game counts as untested."), app.B("hasMod") ? "ok" : "idle", true,
+                P(tr("File"), "secondary", () => app.Call("chooseMod", "zip"), tip: tr("Add a mod file (.zip, .7z, .rar or .xdelta)")), P(tr("Folder"), "secondary", () => app.Call("chooseMod", "folder"), tip: tr("Add a mod folder")));
             // the game's mods, in the order they go on: each on or off, moved, or taken off the list
             for (int i = 0; i < mods.Length; i++)
             {
@@ -482,7 +503,57 @@ namespace BuilderWindow
             }
             if (mods.Length > 1)
                 p.Children.Add(Note(tr("Mods go on from the top down: one lower in the list wins where two change the same file.")));
+            if (app.B("hasMod"))
+                Ui.Row(p, tr("Separate game on the Wii U"), app.B("separateMod") ? tr("Installed next to the normal game, with its own ID and save. Its name and pictures are under Look and sound") : tr("Replaces the normal game and uses its save"), null, true,
+                    Ui.Toggle(app.B("separateMod"), v => app.Call("setSeparateMod", v), tr("Separate game on the Wii U")));
+            if (app.B("hasMod") && app.B("separateMod"))
+                Ui.Row(p, tr("Start with the normal game's save"), app.B("hasSave") && app.B("vanillaSave") ? tr("The 3DS save you added is used instead") : app.B("vanillaSave") ? tr("Copied once, if the modded game has no save yet. The normal game's save stays as it is") : tr("Starts with a new save"), null, true,
+                    Ui.Toggle(app.B("vanillaSave"), v => app.Call("setVanillaSave", v), tr("Start with the normal game's save")));
+            StorePart(p);
             p.Children.Add(Note(tr("Drop an update, DLC or mod on the window and it lands here. What you choose is remembered for this game.")));
+        }
+
+        // GameBanana's mods for this game, under its own list of mods
+        void StorePart(StackPanel p)
+        {
+            string state = app.S("storeState"), game = app.S("storeGame"), text = app.S("storeText");
+            bool busy = app.B("storeBusy");
+            Ui.Row(p, tr("More mods"), game.Length > 0 ? "GameBanana  ·  " + game : tr("From GameBanana, downloaded straight into this list"), null, true,
+                Visible(P(tr("Another game"), "secondary", () => app.Call("findStoreGame"), !busy, tip: tr("Choose which game on GameBanana")), state == "done" || state == "failed"),
+                P(state.Length == 0 ? tr("Show mods") : tr("Close"), "secondary", () => app.Call(state.Length == 0 ? "openStore" : "closeStore")));
+            if (state.Length == 0) return;
+            if (game.Length > 0)
+            {
+                var field = Ui.Field(app.S("storeSearch"), tr("Search mods"), 220);
+                field.KeyDown += (s, e) => { if (e.Key == Key.Enter) app.Call("searchStore", field.Text); };
+                p.Children.Add(Flow(field, P(tr("Search"), "secondary", () => app.Call("searchStore", field.Text), !busy)));
+            }
+            var games = app.L("storeGames");
+            var found = app.L("storeMods");
+            p.Children.Add(Note(state == "looking" ? tr("Looking...") : text.Length > 0 ? tr(text)
+                : state == "games" ? (games.Length > 0 ? tr("Which game is it on GameBanana?") : tr("GameBanana doesn't have this game."))
+                : found.Length == 0 ? tr("No mods found.") : tr("Plugins and saves don't work; the Builder checks each mod when you add it.")));
+            if (state == "games")
+                p.Children.Add(Flow(games.Select(g => (UIElement)P(Conv.F(g, "name"), "secondary", () => app.Call("pickStoreGame", Conv.Field(g, "id")))).ToArray()));
+            foreach (var m in found)
+            {
+                var id = Conv.Field(m, "id");
+                bool open = Conv.F(m, "id") == app.S("storeMod"), here = busy && open;
+                var kind = Conv.F(m, "kind");
+                Ui.Row(p, Conv.F(m, "name"), Conv.F(m, "by") + (kind.Length > 0 ? "  ·  " + kind : ""), null, false,
+                    Ui.RoundImage(Conv.F(m, "picture"), 96, 54, 8, "", 192),
+                    P(tr("Page"), "secondary", () => app.Call("openStorePage", id), tip: tr("Open the mod's page")),
+                    P(here ? tr("Stop") : tr("Add"), "secondary", () => { if (here) app.Call("stopStore"); else app.Call("addStoreMod", id); }, here || !busy));
+                if (!open) continue;
+                foreach (var f in app.L("storeFiles"))
+                {
+                    var file = Conv.Field(f, "id");
+                    Ui.Row(p, "   " + Conv.F(f, "file"), "   " + Conv.F(f, "text"), null, false, P(tr("Download"), "secondary", () => app.Call("addStoreFile", file), !busy));
+                }
+            }
+            int page = (int)app.D("storePage");
+            if (state == "done" && (page > 1 || app.B("storeMore")))
+                p.Children.Add(Flow(P(tr("Previous"), "secondary", () => app.Call("turnStorePage", -1), !busy && page > 1), P(tr("Next"), "secondary", () => app.Call("turnStorePage", 1), !busy && app.B("storeMore"))));
         }
 
         void SavesTab(StackPanel p)
@@ -541,8 +612,40 @@ namespace BuilderWindow
             p.Children.Add(ed);
         }
 
+        // pictures to choose from: SteamGridDB's, GameTDB's cover and, for the start-up art, the title screen
+        void Choices(StackPanel p, string what, string hint, string current, string pick, double w, double h)
+        {
+            var state = app.S(what + "State");
+            if (state.Length == 0) return;
+            var choices = app.L(what + "Choices");
+            p.Children.Add(Ui.Text(state == "looking" ? tr("Looking for pictures...") : state == "badkey" ? tr("SteamGridDB turned the key down. Check it under Settings.")
+                                 : state == "failed" || choices.Length == 0 ? tr("No pictures found. With a SteamGridDB key (Settings) there are more.") : hint, 12, "muted"));
+            var list = new WrapPanel { Margin = new Thickness(0, 6, 0, 8) };
+            foreach (var c in choices)
+            {
+                var url = Conv.F(c, "url"); var path = Conv.F(c, "path"); var source = Conv.F(c, "source");
+                var g = new Grid { Width = w + 6, Height = h + 6, Margin = new Thickness(0, 0, 8, 8), Cursor = Cursors.Hand, ToolTip = tr("Use this picture") + ": " + source };
+                g.Children.Add(Ui.RoundImage(url, w, h, 8, source, (int)w * 2));
+                bool chosen = current == url;
+                g.Children.Add(new Border { CornerRadius = new CornerRadius(11), BorderBrush = chosen ? Pal.B("accent") : Pal.B("line"), BorderThickness = new Thickness(chosen ? 3 : 1) });
+                var b = Ui.Badge(source, "info"); b.VerticalAlignment = VerticalAlignment.Bottom; b.Margin = new Thickness(8, 0, 0, 8);
+                g.Children.Add(b);
+                g.MouseLeftButtonUp += (s, e) => { Ui.Sound("select"); app.Call(pick, path); };
+                list.Children.Add(g);
+            }
+            p.Children.Add(list);
+        }
+
         void LookTab(StackPanel p)
         {
+            bool modded = app.B("separateMod") && app.B("hasMod");
+            if (modded) p.Children.Add(Note(tr("These are the name, pictures and sound of the modded version.")));
+            var name = Ui.Field(app.S("ownName"), modded ? app.S("gameName") + " (Modded)" : tr("The game's own name"), 300);
+            name.MaxLength = 100;
+            Action named = () => { if (name.Text.Trim() != app.S("ownName")) app.Call("setOwnName", name.Text); };
+            name.LostKeyboardFocus += (s, e) => named();
+            name.KeyDown += (s, e) => { if (e.Key == Key.Enter) named(); };
+            Ui.Row(p, tr("Name on the Wii U"), app.S("outputFormat") == "homebrew" ? tr("A Homebrew game with another name may start with a new save") : null, null, true, name);
             var styleRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 10) };
             var sl = Ui.Text(tr("Start-up screens"), 14, "text", FontWeights.SemiBold, false, false); sl.VerticalAlignment = VerticalAlignment.Center; sl.Margin = new Thickness(0, 0, 12, 0);
             styleRow.Children.Add(sl);
@@ -561,33 +664,13 @@ namespace BuilderWindow
             ic.Children.Add(Ui.Text(tr("Wii U Menu icon"), 12, "muted"));
             pics.Children.Add(ic);
             p.Children.Add(pics);
-            var cs = app.S("coverState");
-            if (cs.Length > 0)
-            {
-                var choices = app.L("coverChoices");
-                p.Children.Add(Ui.Text(cs == "looking" ? tr("Looking for pictures...") : cs == "badkey" ? tr("SteamGridDB turned the key down. Check it under Settings.")
-                                     : cs == "failed" || choices.Length == 0 ? tr("No pictures found. With a SteamGridDB key (Settings) there are more.") : tr("Click one to use it as the start-up art."), 12, "muted"));
-                var w = new WrapPanel { Margin = new Thickness(0, 6, 0, 8) };
-                foreach (var c in choices)
-                {
-                    var url = Conv.F(c, "url"); var path = Conv.F(c, "path"); var source = Conv.F(c, "source");
-                    var g = new Grid { Width = 176, Height = 112, Margin = new Thickness(0, 0, 8, 8), Cursor = Cursors.Hand, ToolTip = tr("Use this picture") + ": " + source };
-                    var im = Ui.RoundImage(url, 170, 106, 8, source, 340);
-                    g.Children.Add(im);
-                    bool chosen = app.S("artUrl") == url;
-                    g.Children.Add(new Border { CornerRadius = new CornerRadius(11), BorderBrush = chosen ? Pal.B("accent") : Pal.B("line"), BorderThickness = new Thickness(chosen ? 3 : 1) });
-                    var b = Ui.Badge(source, "info"); b.VerticalAlignment = VerticalAlignment.Bottom; b.Margin = new Thickness(8, 0, 0, 8);
-                    g.Children.Add(b);
-                    g.MouseLeftButtonUp += (s, e) => { Ui.Sound("select"); app.Call("pickCover", path); };
-                    w.Children.Add(g);
-                }
-                p.Children.Add(w);
-            }
+            Choices(p, "cover", tr("Click one to use it as the start-up art."), app.S("artUrl"), "pickCover", 170, 106);
             Ui.Row(p, tr("Start-up art"), tr(app.S("artText")), app.B("hasArt") ? "ok" : "idle", true,
-                P(tr("More choices"), "secondary", () => app.Call("findCoverChoices"), cs != "looking"), P(tr("Choose"), "secondary", () => app.Call("chooseArt")),
+                P(tr("More choices"), "secondary", () => app.Call("findCoverChoices"), app.S("coverState") != "looking"), P(tr("Choose"), "secondary", () => app.Call("chooseArt")),
                 Visible(P(tr("Default"), "secondary", () => app.Call("findArt")), app.B("artOwn")), Visible(P(tr("Remove"), "danger", () => app.Call("removeArt")), app.B("hasArt")));
+            Choices(p, "icon", tr("Click one to use it as the Wii U Menu icon."), app.S("iconArtUrl"), "pickIcon", 106, 106);
             Ui.Row(p, tr("Wii U Menu icon"), tr(app.S("iconText")), app.B("hasIconArt") ? "ok" : "idle", true,
-                P(tr("Choose"), "secondary", () => app.Call("chooseIcon")), Visible(P(tr("Remove"), "danger", () => app.Call("removeIcon")), app.B("hasIconArt")));
+                P(tr("More choices"), "secondary", () => app.Call("findIconChoices"), app.S("iconState") != "looking"), P(tr("Choose"), "secondary", () => app.Call("chooseIcon")), Visible(P(tr("Remove"), "danger", () => app.Call("removeIcon")), app.B("hasIconArt")));
             Ui.Row(p, tr("GamePad start-up"), tr(app.S("padArtText")), app.B("hasPadArt") ? "ok" : "idle", true,
                 P(tr("Choose"), "secondary", () => app.Call("choosePadArt")), Visible(P(tr("Remove"), "danger", () => app.Call("removePadArt")), app.B("hasPadArt")));
             bool bez = app.B("hasBezel"), auto = app.B("autoBezel");
@@ -688,6 +771,8 @@ namespace BuilderWindow
             var cur = app.S("gameLanguage");
             Ui.Row(p, tr("Game language"), tr("Used when the game supports it"), null, false,
                 Ui.Combo(langs, cur.Length > 0 ? Math.Max(0, langs.IndexOf(cur)) : 0, i => app.Call("setGameLanguage", langs[i])));
+            Ui.Row(p, tr("Right stick as Circle Pad Pro"), tr("For games and mods that use the Circle Pad Pro or C-stick. Others play the same either way."), null, true,
+                Ui.Toggle(app.B("circlePadPro"), v => app.Call("setCirclePadPro", v), tr("Right stick as Circle Pad Pro")));
             Ui.Row(p, tr("Remembered for this game"), tr("Its update, DLC, mod and language come back when you open it again."), null, true,
                 P(tr("Forget"), "secondary", () => app.Call("resetGameOptions")));
             Ui.Row(p, tr("In-game menu"), app.B("gameMenu") ? tr("On, for every game you build. Its shortcut is under Settings.") : tr("Off: left out of the games you build."), null, true,
@@ -1102,7 +1187,7 @@ namespace BuilderWindow
                 if (on)
                 {
                     var sc = app.S("menuShortcut");
-                    Ui.Row(c, tr("Shortcut"), sc.Length > 0 ? tr("Press both buttons together. Applies to new builds.") : tr("Default: click the left stick or press ZL + ZR."), null, true);
+                    Ui.Row(c, tr("Shortcut"), sc.Length > 0 ? tr("Press both buttons together. Applies to new builds.") : tr("Default: click the left stick."), null, true);
                     var buttons = app.L("menuButtons").Select(Conv.Str).ToList();
                     var parts = sc.Split('+');
                     string first = sc.Length > 0 ? parts[0] : "", second = parts.Length > 1 ? parts[1] : "";

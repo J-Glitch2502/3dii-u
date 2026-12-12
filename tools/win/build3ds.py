@@ -107,6 +107,12 @@ class MemoryStatus(ctypes.Structure):
 
 
 def free_mb():
+    if sys.platform == 'darwin':
+        # what macOS can hand out at once: free pages, and the file cache it drops when asked
+        said = subprocess.run(['/usr/bin/vm_stat'], capture_output=True, text=True).stdout
+        page = int((re.search(r'page size of (\d+)', said) or [0, 4096])[1])
+        pages = [int(n) for n in re.findall(r'^Pages (?:free|inactive|speculative|purgeable):\s+(\d+)', said, re.M)]
+        return sum(pages) * page >> 20 if pages else MIN_FREE_MB + 1
     if not WINDOWS:
         with open('/proc/meminfo') as f:
             return next(int(l.split()[1]) >> 10 for l in f if l.startswith('MemAvailable:'))
@@ -123,6 +129,8 @@ def lower_priority():
 def run(argv, **kw):
     if WINDOWS:
         return subprocess.run(argv, creationflags=BELOW_NORMAL, **kw)
+    if sys.platform == 'darwin':  # macOS's frameworks (Qt's, here) can stop a process that runs code between fork and exec
+        return subprocess.run(['/usr/bin/nice', '-n', '10', *argv], **kw)
     return subprocess.run(argv, preexec_fn=lower_priority, **kw)
 
 

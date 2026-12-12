@@ -129,7 +129,8 @@ LiveCmd parse_live(const std::string &line) {
     static const std::pair<const char *, u32> btns[] = {
         {"A", 1 << 0}, {"B", 1 << 1}, {"SELECT", 1 << 2}, {"START", 1 << 3}, {"DRIGHT", 1 << 4}, {"DLEFT", 1 << 5},
         {"DUP", 1 << 6}, {"DDOWN", 1 << 7}, {"R", 1 << 8}, {"L", 1 << 9}, {"X", 1 << 10}, {"Y", 1 << 11},
-        {"ZL", 1 << 14}, {"ZR", 1 << 15}};
+        {"ZL", 1 << 14}, {"ZR", 1 << 15},
+        {"RSRIGHT", 1 << 24}, {"RSLEFT", 1 << 25}, {"RSUP", 1 << 26}, {"RSDOWN", 1 << 27}};  // the C-stick (ir:rst only)
     for (auto &p : parts) {
         for (auto &[name, bit] : btns)
             if (p == name) c.buttons |= bit;
@@ -246,7 +247,9 @@ void hid_update(u32 buttons, s16 cx, s16 cy, bool touch, u16 tx, u16 ty) {
     checkpoint::Scope state_lock(checkpoint::gate());
     live_input(buttons, cx, cy, touch, tx, ty);
     hid_extra_pad_live(live.active ? live.cur.buttons : 0);
+    buttons &= ~(15u << 24);  // (the scripted C-stick's)
     Lock lk(kmutex);
+    irrst_update();
     if (!hid.shm) return;
     u32 b = hid.shm->backing;
     u64 now = system_tick();

@@ -7,6 +7,7 @@ A game's folder gets what tools/win/build3ds.py and the runtime read: exheader.b
 info.json. An update adds its own code and exheader and update_romfs.bin, which the game lays over the base RomFS itself (SelfNCCH path type 5).
 DLC adds dlc_<content index>.romfs per content and the records am:app hands out (runtime/services/misc.cpp).
 Download Play's optional content 2 is retained as dlp_child.romfs, for a future service; it is not executable support."""
+import contextlib
 import hashlib
 import json
 import os
@@ -328,6 +329,45 @@ def copy_romfs(p, nh, out_path, progress=None):
         if os.path.exists(tmp):
             os.remove(tmp)
     return True
+
+
+class Section:
+    """part of a file as a file of its own, for reading"""
+    def __init__(self, f, off, size):
+        self.f, self.off, self.size, self.at = f, off, size, 0
+
+    def seek(self, pos, whence=0):
+        self.at = pos + (self.size if whence == 2 else self.at if whence == 1 else 0)
+        return self.at
+
+    def tell(self):
+        return self.at
+
+    def read(self, n=-1):
+        left = max(0, self.size - self.at)
+        self.f.seek(self.off + self.at)
+        data = self.f.read(left if n < 0 else min(n, left))
+        self.at += len(data)
+        return data
+
+
+@contextlib.contextmanager
+def romfs_image(dump):
+    """a dump's RomFS level 3 image to read from, decrypted on the fly if it has to be; None for a game without one"""
+    def level3(f, off):
+        f.seek(off)
+        ivfc = f.read(0x60)
+        if len(ivfc) != 0x60 or ivfc[:4] != b'IVFC' or u32(ivfc, 0x4C) > 31:
+            raise DumpError('The RomFS has no IVFC header.')
+        block = 1 << u32(ivfc, 0x4C)
+        return Section(f, off + ((0x60 + u32(ivfc, 8) + block - 1) & ~(block - 1)), struct.unpack_from('<Q', ivfc, 0x44)[0])
+    if dump.encrypted():
+        with decrypt.romfs_section(dump.path) as f:
+            yield level3(f, 0) if f else None
+        return
+    p = dump.program()
+    nh = p.pread(0, 0x200)
+    yield level3(p.f, p.off + u32(nh, 0x1B0) * MU) if u32(nh, 0x1B4) else None
 
 
 def copy_dlp(dump, out_dir):

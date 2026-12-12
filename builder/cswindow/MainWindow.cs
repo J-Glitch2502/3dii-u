@@ -239,6 +239,7 @@ namespace BuilderWindow
             pageScroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false };
             pageHost = new ContentControl { Focusable = false, IsTabStop = false };
             pageScroll.Content = pageHost;
+            pageScroll.ScrollChanged += (s, e) => { if (e.VerticalChange > 0) GrowGames(); };
             Grid.SetRow(pageScroll, 1);
             frame.Children.Add(pageScroll);
             var dock = Dock();

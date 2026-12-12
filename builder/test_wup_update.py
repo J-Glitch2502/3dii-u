@@ -59,6 +59,8 @@ class UpdateTests(unittest.TestCase):
    root=Path(d);base,manifest=self.fixture(root)
    (base/'content/menu_enabled.txt').write_bytes(b'1\n')
    (base/'content/menu_shortcut.txt').write_text('ZR+R\n')
+   (base/'content/circle_pad_pro.txt').write_bytes(b'0\n')
+   (base/'content/vanilla_save.txt').write_bytes(b'000500001D033600\n')
    (base/'content/language.txt').write_text('2\n')
    for parts in u.PARTS:
     out=root/parts
@@ -66,7 +68,7 @@ class UpdateTests(unittest.TestCase):
     self.assertEqual(ET.parse(out/'code/app.xml').findtext('title_id'),'0005000E1D054500')
     self.assertEqual(ET.parse(out/'meta/meta.xml').findtext('title_id'),'000500001D054500')
     self.assertEqual(info['version'],1)
-    for name in ('language.txt','menu_enabled.txt','menu_shortcut.txt'):
+    for name in ('language.txt','menu_enabled.txt','menu_shortcut.txt','circle_pad_pro.txt','vanilla_save.txt'):
      self.assertEqual((out/'content'/name).read_bytes(),(base/'content'/name).read_bytes())
     self.assertFalse((out/'content/romfs.bin').exists())
     self.assertFalse((out/'content/no_menu').exists())
@@ -75,6 +77,8 @@ class UpdateTests(unittest.TestCase):
     self.assertNotIn('language.txt',links)
     self.assertNotIn('menu_shortcut.txt',links)
     self.assertNotIn('no_menu',links)
+    self.assertNotIn('circle_pad_pro.txt',links)
+    self.assertNotIn('vanilla_save.txt',links)
     self.assertEqual('shaders.gsh' in links, parts=='binary')
     self.assertEqual((out/'content'/u.UPDATE_MARKER).read_bytes(),(base/'content'/u.BASE_MARKER).read_bytes())
     self.assertEqual(len((out/'content'/u.UPDATE_MARKER).read_bytes()),65)
@@ -83,6 +87,13 @@ class UpdateTests(unittest.TestCase):
     self.assertEqual(result.returncode,0,result.stderr)
     self.assertIn('round trip verified',result.stdout)
     u.make_update(base,out,parts,base_manifest=manifest,contract='a'*64)
+
+ def test_modded_copy_has_an_id_of_its_own(self):
+  for program,normal,modded in ((0x0004000000033600,0x000500001d033600,0x000500001c033600),(0x000400000f700200-0x200,0x000500001e700000,0x000500001f700000)):
+   self.assertEqual(u.native_base_id(0x000500003d000336,program),normal)
+   self.assertEqual(u.separate_id(normal),modded)
+   self.assertEqual(u.native_base_id(modded),modded)
+  with self.assertRaises(ValueError): u.separate_id(0x000500003d000336)
 
  def test_native_base_reinstall_changes_content_ids(self):
   import subprocess

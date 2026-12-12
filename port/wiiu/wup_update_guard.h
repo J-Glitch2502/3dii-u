@@ -32,12 +32,13 @@ inline Match check(const std::string &content) {
     ok = marker(base, actual); std::fclose(base);
     return ok && std::strcmp(wanted, actual)==0 ? Match::Matched : Match::WrongBase;
 }
-inline bool menu_enabled(const std::string &content, bool legacy_enabled) {
-    FILE *file = std::fopen((content+"/menu_enabled.txt").c_str(), "rb");
+inline bool option_enabled(const std::string &content, const char *name, bool legacy_enabled) {  // a file with 1 or 0
+    FILE *file = std::fopen((content+"/"+name).c_str(), "rb");
     if (!file) return legacy_enabled;
     char bytes[4]{}; const size_t count=std::fread(bytes,1,sizeof bytes,file);
     const bool valid=!std::ferror(file) && (count==1 || (count==2 && bytes[1]=='\n') || (count==3 && bytes[1]=='\r' && bytes[2]=='\n'));
     std::fclose(file);
     return valid && (bytes[0]=='0' || bytes[0]=='1') ? bytes[0]=='1' : legacy_enabled;
 }
+inline bool menu_enabled(const std::string &content, bool legacy_enabled) { return option_enabled(content, "menu_enabled.txt", legacy_enabled); }
 }

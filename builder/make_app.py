@@ -27,9 +27,13 @@ import shaderlogs  # noqa: E402
 ROOT = os.path.dirname(HERE)
 OUT = os.path.join(HERE, 'dist')
 WINDOWS = sys.platform == 'win32'
+MAC = sys.platform == 'darwin'
 EXE = '.exe' if WINDOWS else ''
 # Linux: the same app for a Linux PC (a folder with an executable, packed as a .tar.gz), built on Linux with tools/linux's toolchain
-PLATFORM = 'windows-x86_64' if WINDOWS else 'linux-x86_64'
+# macOS: an .app on a disk image, built on a Mac (.github/workflows/macos-test.yml)
+sys.path.append(os.path.join(ROOT, 'tools'))
+from setup_fallback_compiler import host_platform  # noqa: E402
+PLATFORM = host_platform()
 DEVKITPRO = 'C:/devkitPro/opt/devkitpro' if WINDOWS else (os.environ.get('THREEDII_DEVKITPRO') or os.environ.get('DEVKITPRO') or '/opt/devkitpro')
 ENGINE_DIRS = ('third_party/3ds-link', 'tools', 'phase0/tools', 'phase0/title_code', 'port','third_party/3dsrecomp/runtime', 'third_party/3dsrecomp/tools', 'third_party/3dsrecomp/games',
                'third_party/cafeglsl_fallback/' + PLATFORM, 'third_party/nlohmann', 'third_party/system_archives', 'toolchain/network_ppc', 'third_party/stb', 'third_party/cafeglsl_ppc/cafeglsl-1.0.0-rc1-wiiu-ppc', 'toolchain/aac_ppc',
@@ -42,6 +46,17 @@ ENGINE_FILES = ('builder/multiplayer-defaults.json', 'third_party/3dsrecomp/LICE
 WINDOWS_QT = '6.12.0'
 WORK = os.path.join(HERE, 'build_app')  # PyInstaller's own work folder, gone afterwards
 NAME = '3Dii U Builder'
+MAC_README = f"""{NAME} on a Mac: a TEST version
+
+For Macs with an Apple chip (M1 or newer), macOS 13 or newer.
+
+1. Drag "{NAME}" onto Applications, then open it from there (not from this disk image).
+2. macOS says it can't check the app, as it isn't signed with a paid Apple developer account. Close that message, open System Settings >
+   Privacy & Security, scroll down and press "Open Anyway". You do this once. Only do it for a copy from the team's own GitHub page.
+
+No window sounds yet, and no in-app updates: a new version is a new download.
+Report what works and what doesn't: https://github.com/J-Glitch2502/3dii-u/issues/119
+"""
 # what the build's scripts import that the window's code doesn't (they're run from the repository by path, so PyInstaller can't see them)
 SCRIPT_MODULES = ('urllib.request', 'ssl',  # covers.py, when the window is the frozen app
                   'wave',  # tools/make_boot_sound.py, for the window's start-up sound
@@ -191,7 +206,12 @@ def bundle_engine(engine):
     # libstdc++'s policy-based data structures: nothing here uses them, and theirs are the deepest paths, past what Windows can copy in a deep folder.
     # binutils' bfd-plugins: nm and ld load each file there as a DLL, and its libdep.a (a static library) made Windows stop a build with a
     # "bad image" box on a tester's PC (issue 1); the builds use no plugin
-    shutil.copytree(DEVKITPRO, os.path.join(engine, 'devkitpro'), ignore=shutil.ignore_patterns('pb_ds', 'bfd-plugins'))
+    left_out = shutil.ignore_patterns('pb_ds', 'bfd-plugins', '.DS_Store')
+
+    def unused(folder, names):  # a Mac's /opt/devkitpro is shared with other projects: their consoles' parts, and pacman, stay out
+        others = {n for n in names if n not in ('devkitPPC', 'wut', 'tools')} if MAC and os.path.samefile(folder, DEVKITPRO) else set()
+        return left_out(folder, names) | others
+    shutil.copytree(DEVKITPRO, os.path.join(engine, 'devkitpro'), ignore=unused)
     os.makedirs(os.path.join(engine, 'bin'))
     shutil.copy2(shadergen(), os.path.join(engine, 'bin', 'shadergen' + EXE))
     with open(os.path.join(engine, 'stamp.txt'), 'w') as f:  # which engine this is: app.py starts the compiled cache over for another one
@@ -284,7 +304,30 @@ def release_tag(argv, version):
     return tag
 
 
+def mac_folder():
+    """PyInstaller's .app in a folder of its own, with room for the read-me beside it. Returns the .app's Resources, where its engine goes: a
+    Mac's signature covers everything in an .app, and only programs may be beside its executable."""
+    app = os.path.join(OUT, NAME)
+    shutil.rmtree(app)  # the same app as a plain folder
+    os.makedirs(app)
+    shutil.move(os.path.join(OUT, NAME + '.app'), app)
+    return os.path.join(app, NAME + '.app', 'Contents', 'Resources')
+
+
+def sign_mac(bundle):
+    """signed again, as the engine came into it after PyInstaller signed it. Ad hoc (no Apple developer account): an Apple chip runs no
+    unsigned program, and macOS still asks the user to allow the app once."""
+    subprocess.run(['codesign', '--force', '--sign', '-', bundle], check=True)
+    subprocess.run(['codesign', '--verify', '--deep', '--strict', bundle], check=True)
+
+
 def archive_app(name):
+    if MAC:  # never a .zip: older Builders on Windows take any zip with a newer tag as their update (updater.ASSET)
+        target = os.path.join(OUT, name + '.dmg')
+        folder = os.path.join(OUT, NAME)
+        os.symlink('/Applications', os.path.join(folder, 'Applications'))  # to drag the app onto
+        subprocess.run(['hdiutil', 'create', '-volname', NAME, '-srcfolder', folder, '-fs', 'HFS+', '-format', 'UDZO', '-ov', target], check=True)
+        return target
     if not WINDOWS:  # a .tar.gz keeps the executables' permissions, which a zip unpacked on Linux loses
         import tarfile
         target = os.path.join(OUT, name + '.tar.gz')
@@ -352,7 +395,7 @@ def main():
         sys.exit('Complete in compat.json, but with no confirmed shader list (shaderlogs.py --confirm): ' + ', '.join(loose))
     os.makedirs(WORK, exist_ok=True)
     ico = os.path.join(WORK, 'icon.ico')
-    windows_only = []
+    windows_only = ['--icon', os.path.join(HERE, 'icon.png'), '--osx-bundle-identifier', 'io.github.j-glitch2502.3dii-u-builder'] if MAC else []
     if WINDOWS:  # the exe's icon and Details tab: Linux executables carry neither (the .desktop file names icon.png)
         make_icon(ico)
         details = os.path.join(WORK, 'version.txt')
@@ -373,6 +416,14 @@ def main():
             '--add-data', f'{os.path.join(HERE, "icon.png")}{os.pathsep}.',
             '--add-data', f'{os.path.join(HERE, "bin", "makerom" + EXE)}{os.pathsep}bin',
             '--collect-submodules', 'pyctr', '--hidden-import', 'gui', '--hidden-import', 'covers', '--hidden-import', 'cia_to_decrypted_3ds', '--hidden-import', 'wup_update']
+    import texpack
+    if not texpack.can_compress():
+        sys.exit('Pillow is missing or too old for texture packs: pip install --upgrade pillow')
+    if not WINDOWS and not MAC:  # unpacks .7z and .rar mods (modsite.unpacker), with the libraries it needs
+        bsdtar = shutil.which('bsdtar')
+        if not bsdtar:
+            sys.exit('bsdtar is missing, which the Linux app unpacks .7z and .rar mods with: install it (Fedora: bsdtar, Debian and Ubuntu: libarchive-tools).')
+        args += ['--add-binary', f'{bsdtar}{os.pathsep}.']
     for m in SCRIPT_MODULES:
         args += ['--hidden-import', m]
     for m in EXCLUDE:
@@ -390,8 +441,10 @@ def main():
         else:
             os.environ['PATH'] = previous_path
     shutil.rmtree(WORK, ignore_errors=True)
-    freed = prune(os.path.join(OUT, NAME, '_internal', 'PySide6'))
-    engine = bundle_engine(os.path.join(OUT, NAME, 'engine'))
+    # inner: where the engine and _internal's own files go (app.app_folder)
+    inner = mac_folder() if MAC else os.path.join(OUT, NAME)
+    freed = 0 if MAC else prune(os.path.join(OUT, NAME, '_internal', 'PySide6'))
+    engine = bundle_engine(os.path.join(inner, 'engine'))
     print(f'{NAME}: {os.path.join(OUT, NAME, NAME + EXE)} ({freed >> 20} MB of unused Qt left out, engine {engine >> 20} MB)')
     app = os.path.join(OUT, NAME)
     with open(os.path.join(HERE, 'app_readme.txt'), encoding='utf-8') as f:
@@ -402,7 +455,8 @@ def main():
     shutil.copyfile(os.path.join(HERE, 'HOMEBREW_GUIDE.txt'), os.path.join(app, 'Homebrew import guide.txt'))
     # the same app under a name of its own, which starts drawn without the graphics card's driver (app.py, SAFE_MODE): for a PC whose
     # window stays white. The exe carries its code; the copy shares _internal and engine with it.
-    shutil.copy2(os.path.join(app, NAME + EXE), os.path.join(app, f'{NAME} (safe mode){EXE}'))
+    if not MAC:
+        shutil.copy2(os.path.join(app, NAME + EXE), os.path.join(app, f'{NAME} (safe mode){EXE}'))
     if WINDOWS:
         # the C# window (cswindow/): drawn by Windows' own WPF instead of Qt Quick, on the same engine (app.py --service)
         if not os.path.isfile(ico):  # PyInstaller's work folder may be gone by now: the icon as it was made
@@ -410,7 +464,7 @@ def main():
             with open(ico, 'wb') as f:
                 f.write(icon_bytes)
         print(f'C# window: {compile_window(os.path.join(app, NAME + " (C#).exe"), ico)}')
-    else:
+    elif not MAC:
         linux_launchers(app)
     import aroma_support
     module = os.environ.get('THREEDII_AROMA_MODULE')
@@ -435,13 +489,18 @@ def main():
     leaked = user_files.bundled(app)
     if leaked:  # keys and console dumps are each user's own: an app carrying one must never ship
         sys.exit('The app holds files only a user may supply, so it was not packed:\n  ' + '\n  '.join(leaked))
-    shutil.copyfile(os.path.join(app, 'engine', 'stamp.txt'), os.path.join(app, '_internal', 'stamp.txt'))  # app.py: one version, not two mixed
+    os.makedirs(os.path.join(inner, '_internal'), exist_ok=True)
+    shutil.copyfile(os.path.join(inner, 'engine', 'stamp.txt'), os.path.join(inner, '_internal', 'stamp.txt'))  # app.py: one version, not two mixed
     if release:  # updater.py: the release this app is, which an older app checks before it takes it
-        with open(os.path.join(app, '_internal', 'release.txt'), 'w') as f:
+        with open(os.path.join(inner, '_internal', 'release.txt'), 'w') as f:
             f.write(release)
-    files = sum(len(fs) for _, _, fs in os.walk(app)) + 1  # and files.txt, which app.py checks by that a tester unzipped the whole app
-    with open(os.path.join(app, '_internal', 'files.txt'), 'w') as f:
+    files = sum(len(fs) for _, _, fs in os.walk(inner)) + 1  # and files.txt, which app.py checks by that a tester unzipped the whole app
+    with open(os.path.join(inner, '_internal', 'files.txt'), 'w') as f:
         f.write(str(files))
+    if MAC:
+        with open(os.path.join(app, 'Open on a Mac first.txt'), 'w', encoding='utf-8') as f:
+            f.write(MAC_README)
+        sign_mac(os.path.join(app, NAME + '.app'))
     # a release's zip is named after its tag, which is how the updater knows the build (updater.NAMED), with no spaces for GitHub to change
     z = archive_app(release.replace('builder-', '3Dii-U-Builder-', 1) if release else f'{NAME} {gui.VERSION} beta')
     print(f'for testers: {z} ({os.path.getsize(z) >> 20} MB)')
