@@ -590,5 +590,7 @@
   "Start-up sound": "启动音效",
   "A game's start-up sound now plays as it starts, on the Wii U and in Cemu.": "游戏的启动音效现在会在启动时播放，在 Wii U 和 Cemu 上都是如此。",
   "Game menu button": "游戏菜单按键",
-  "The game menu opens with a click of the left stick, so ZL+ZR stays with the game (drifting in Mario Kart 7). ZL+ZR can still be chosen in Settings.": "按下左摇杆即可打开游戏菜单，ZL+ZR 留给游戏使用（马力欧卡丁车7 中的漂移）。仍可在设置中选择 ZL+ZR。"
+  "The game menu opens with a click of the left stick, so ZL+ZR stays with the game (drifting in Mario Kart 7). ZL+ZR can still be chosen in Settings.": "按下左摇杆即可打开游戏菜单，ZL+ZR 留给游戏使用（马力欧卡丁车7 中的漂移）。仍可在设置中选择 ZL+ZR。",
+  "Now on Mac": "现已支持 Mac",
+  "3Dii U Builder runs on Macs with an Apple chip (M1 or newer) now, with the same window and builds. Its download is the .dmg on the releases page.": "3Dii U Builder 现在可在搭载 Apple 芯片（M1 或更新）的 Mac 上运行，窗口和构建都相同。请在发布页面下载 .dmg。"
 }

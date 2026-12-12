@@ -213,6 +213,8 @@ COLOR_THEMES = ('default', 'ocean', 'forest', 'sunset', 'berry', 'console', 'han
 # English here; each window translates it (lang/<code>.json). 'cs': only in the C# window, the one it is about.
 NEWS_VERSION = '2.2.0'
 NEWS = (
+    ('', 'Now on Mac',
+     '3Dii U Builder runs on Macs with an Apple chip (M1 or newer) now, with the same window and builds. Its download is the .dmg on the releases page.'),
     ('', 'Mods',
      "Give a game mods in its Mods section: for Luma3DS, Azahar or Citra, loose game files, .xdelta patches and texture packs. A mod's code is recompiled with the game, so it plays at full speed."),
     ('', 'Mods from GameBanana',

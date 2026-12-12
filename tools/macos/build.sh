@@ -82,7 +82,7 @@ done
 
 step 'The app'
 export THREEDII_AROMA_MODULE=$ROOT/aroma/RPXLoadingModule.wms THREEDII_AROMA_SOURCE=$ROOT/aroma/RPXLoadingModule
-"$PY" builder/make_app.py
+"$PY" builder/make_app.py ${RELEASE:+--release "$RELEASE"}  # RELEASE=builder-<version>-macos-<date>.1 for a release
 
 step 'The finished app, checked by itself'
 APP="$ROOT/builder/dist/3Dii U Builder/3Dii U Builder.app/Contents/MacOS/3Dii U Builder"

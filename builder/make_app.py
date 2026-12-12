@@ -46,7 +46,7 @@ ENGINE_FILES = ('builder/multiplayer-defaults.json', 'third_party/3dsrecomp/LICE
 WINDOWS_QT = '6.12.0'
 WORK = os.path.join(HERE, 'build_app')  # PyInstaller's own work folder, gone afterwards
 NAME = '3Dii U Builder'
-MAC_README = f"""{NAME} on a Mac: a TEST version
+MAC_README = f"""{NAME} on a Mac: the first Mac version
 
 For Macs with an Apple chip (M1 or newer), macOS 13 or newer.
 
@@ -54,7 +54,7 @@ For Macs with an Apple chip (M1 or newer), macOS 13 or newer.
 2. macOS says it can't check the app, as it isn't signed with a paid Apple developer account. Close that message, open System Settings >
    Privacy & Security, scroll down and press "Open Anyway". You do this once. Only do it for a copy from the team's own GitHub page.
 
-No window sounds yet, and no in-app updates: a new version is a new download.
+No in-app updates yet: a new version is a new download.
 Report what works and what doesn't: https://github.com/J-Glitch2502/3dii-u/issues/119
 """
 # what the build's scripts import that the window's code doesn't (they're run from the repository by path, so PyInstaller can't see them)

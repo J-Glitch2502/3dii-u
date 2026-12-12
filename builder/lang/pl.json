@@ -590,5 +590,7 @@
   "Start-up sound": "Dźwięk startowy",
   "A game's start-up sound now plays as it starts, on the Wii U and in Cemu.": "Dźwięk startowy gry gra teraz przy jej uruchomieniu, na Wii U i w Cemu.",
   "Game menu button": "Przycisk menu gry",
-  "The game menu opens with a click of the left stick, so ZL+ZR stays with the game (drifting in Mario Kart 7). ZL+ZR can still be chosen in Settings.": "Menu gry otwiera się kliknięciem lewej gałki, więc ZL+ZR zostaje dla gry (drift w Mario Kart 7). ZL+ZR wciąż można wybrać w Ustawieniach."
+  "The game menu opens with a click of the left stick, so ZL+ZR stays with the game (drifting in Mario Kart 7). ZL+ZR can still be chosen in Settings.": "Menu gry otwiera się kliknięciem lewej gałki, więc ZL+ZR zostaje dla gry (drift w Mario Kart 7). ZL+ZR wciąż można wybrać w Ustawieniach.",
+  "Now on Mac": "Teraz na Macu",
+  "3Dii U Builder runs on Macs with an Apple chip (M1 or newer) now, with the same window and builds. Its download is the .dmg on the releases page.": "3Dii U Builder działa teraz na Macach z chipem Apple (M1 lub nowszym), z tym samym oknem i kompilacjami. Do pobrania jest plik .dmg na stronie wydań."
 }
