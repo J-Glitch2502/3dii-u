@@ -132,7 +132,7 @@ def save_from_content():
     os.makedirs(fake + '/coreinit', exist_ok=True)
     for h in ('dynload.h', 'filesystem.h', 'time.h'):
         open(f'{fake}/coreinit/{h}', 'a').close()
-    return [build3ds.HOST_CXX + ['-std=c++20', '-O1', '-w', f'-I{fake}', f'-I{build3ds.PORT}/wiiu', f'-I{build3ds.PORT}/pc/win', f'-I{build3ds.PORT}/pc',
+    return [build3ds.HOST_CXX + ['-std=c++20', '-O1', '-w', f'-I{ROOT}/tools/fake_wut', f'-I{fake}', f'-I{build3ds.PORT}/wiiu', f'-I{build3ds.PORT}/pc/win', f'-I{build3ds.PORT}/pc',
                                  f'-I{build3ds.RT}', '-include', f'{build3ds.PORT}/pc/shim.h', '-static', ROOT + '/tools/test_save_from_content.cpp',
                                  f'{build3ds.PORT}/pc/win/win_compat.cpp', '-lpthread', '-lwinmm', '-o', exe], [exe]]
 

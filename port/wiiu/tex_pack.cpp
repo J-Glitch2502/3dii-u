@@ -40,7 +40,6 @@ struct Job {
     std::vector<u8> bytes;  // a texture to look up, or
     Image *image = nullptr;  // a picture to read
     u32 w = 0, h = 0, fmt = 0;
-    u64 quick = 0;
     int entry = UNKNOWN;
     std::atomic<bool> done{false};
 };
@@ -53,7 +52,6 @@ constexpr u32 READ = 64u << 10;        // at a time, so the game's own reads nev
 static FILE *file;
 static std::vector<Entry> entries;
 static std::unordered_set<u32> shapes;
-static std::unordered_map<u64, int> known;  // quick key -> entry
 static std::unordered_map<int, std::unique_ptr<Image>> images;
 static std::deque<std::shared_ptr<Job>> jobs;
 static OSMutex mutex;
@@ -125,9 +123,10 @@ static int worker(int, void *) {
                 j->entry = lookup(texhash::city64(rows.data(), texhash::row_size(j->w, j->h, j->fmt)), j->w, j->h, j->fmt);
                 if (rows.size() > (256u << 10)) std::vector<u8>().swap(rows);
             }
-            j->done.store(true, std::memory_order_release);
         }
+        std::vector<u8>().swap(j->bytes);
         waiting -= bytes;
+        j->done.store(true, std::memory_order_release);
     }
 }
 
@@ -210,14 +209,14 @@ static bool make_room_for(Image &im, const Entry &e) {
         im.mem = s.imageSize + s.mipmapSize;
     }
     if (in_memory + im.mem > LIMIT) {
-        wanted += im.mem;
+        wanted = std::max(wanted, im.mem);
         return false;
     }
     void *spare = malloc(SPARE);  // is there still that much?
-    if (!spare) return false;
-    free(spare);
+    if (!spare) { wanted = std::max(wanted, im.mem); return false; }
     s.image = memalign(s.alignment, im.mem);
-    if (!s.image) return false;
+    free(spare);
+    if (!s.image) { wanted = std::max(wanted, im.mem); return false; }
     if (s.mipmapSize) s.mipmaps = (u8 *)s.image + s.imageSize;
     in_memory += im.mem;
     return true;
@@ -250,7 +249,7 @@ static GX2Texture *image(int n, u64 now) {
     }
 }
 
-GX2Texture *find(Use &u, const u8 *src, u32 w, u32 h, u32 fmt, u64 quick, u64 now) {
+GX2Texture *find(Use &u, const u8 *src, u32 w, u32 h, u32 fmt, u64 now) {
     if (u.entry == NONE) return nullptr;
     if (u.entry >= 0) return image(u.entry, now);
     if (fmt > 13 || !src || !shapes.count(shape(w, h, fmt))) {
@@ -260,25 +259,16 @@ GX2Texture *find(Use &u, const u8 *src, u32 w, u32 h, u32 fmt, u64 quick, u64 no
     if (u.job) {
         if (!u.job->done.load(std::memory_order_acquire)) return nullptr;
         u.entry = u.job->entry;
-        if (u.job->quick) {
-            if (known.size() > 20000) known.clear();
-            known[u.job->quick] = u.entry;
-        }
         u.job.reset();
         return u.entry >= 0 ? image(u.entry, now) : nullptr;
     }
-    if (quick)
-        if (auto k = known.find(quick); k != known.end()) {
-            u.entry = k->second;
-            return u.entry >= 0 ? image(u.entry, now) : nullptr;
-        }
     // one the game keeps rewriting (a film, a canvas) is looked up once it has stayed the same for a while
     if (u.changes > 3 && now - u.since < std::min(u.changes, 60u)) return nullptr;
     const u32 bytes = texhash::raw_size(w, h, fmt);
     if (waiting && waiting + bytes > WAITING) return nullptr;
     auto j = std::make_shared<Job>();
     j->bytes.assign(src, src + bytes);
-    j->w = w, j->h = h, j->fmt = fmt, j->quick = quick;
+    j->w = w, j->h = h, j->fmt = fmt;
     waiting += bytes;
     u.job = j;
     give(std::move(j));

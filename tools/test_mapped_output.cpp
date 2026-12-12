@@ -11,6 +11,7 @@ u64 g_frame;
 GameInfo g_game;
 void rt_log(const char *, ...) {}
 [[noreturn]] void rt_fatal(const char *, ...) { abort(); }
+namespace mem { u32 hle_alloc(u32, u32) { assert(false); return 0; } }
 namespace kernel {
 bool guest_writable(u32 addr, u32 size) {
     return size && addr >= 0x4000 && (u64)addr + size <= 0x5000;

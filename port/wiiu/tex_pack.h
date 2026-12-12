@@ -25,9 +25,8 @@ struct Use {
 
 void init();
 bool on();
-// (GPU thread) the pack's picture for a texture, or nullptr: none, or not there yet. quick: a key to its contents where the renderer has a
-// hash of all of them, 0 where it doesn't.
-GX2Texture *find(Use &u, const u8 *src, u32 w, u32 h, u32 fmt, u64 quick, u64 now);
+// (GPU thread) the pack's picture for this texture, or nullptr until its full-content lookup finishes.
+GX2Texture *find(Use &u, const u8 *src, u32 w, u32 h, u32 fmt, u64 now);
 void flip(u64 now, void (*gpu_done)());  // once a frame: pictures not used lately go when others need their room
 u32 trim(u64 now);                       // memory is short, and the GPU is done: every picture this frame hasn't used goes. Their bytes.
 }  // namespace texpack

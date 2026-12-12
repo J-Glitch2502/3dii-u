@@ -204,24 +204,30 @@ bool copy_any(Client &c,const std::string &from,const std::string &to,int depth=
     return true;
 }
 // The normal game's save folder: an installed title's (usb, then the console), or a Homebrew game's on the SD card, where Aroma keeps each
-// one's under its own name. tail, <player>/save/<3DS program id>, is the same in all of them.
+// one's under its own name. Prefer the active account; older installs may still have their save under common.
 std::string vanilla_folder(Client &c,const std::vector<u64> &titles,const std::string &name,const std::string &tail){
+    std::vector<std::string> tails{tail};
+    const auto slash=tail.find('/');
+    if(slash!=std::string::npos && tail.substr(0,slash)!="common")tails.push_back("common"+tail.substr(slash));
+    for(const auto &candidate_tail:tails){
     for(u64 title:titles)for(const char *volume:{"/vol/storage_usb01","/vol/storage_mlc01"}){
         if(title==OSGetTitleID())continue;
         char at[64];snprintf(at,sizeof at,"/usr/save/%08x/%08x/user/",(u32)(title>>32),(u32)title);
-        const auto folder=std::string(volume)+at+tail;
+        const auto folder=std::string(volume)+at+candidate_tail;
         if(is_folder(c,folder+"/savedata"))return folder;
     }
     const std::string card="/vol/external01/wiiu/apps/save";
     std::vector<FSADirectoryEntry> apps;std::string found;
-    if(!list_folder(c,card,apps))return {};
+    if(!list_folder(c,card,apps))continue;
     const std::string named=" ("+name+")";
     for(const auto &e:apps){
-        const std::string app=e.name,folder=card+"/"+app+"/"+tail;
+        const std::string app=e.name,folder=card+"/"+app+"/"+candidate_tail;
         if(app.size()>named.size() && !app.compare(app.size()-named.size(),named.size(),named) && is_folder(c,folder+"/savedata"))return folder;
         if(found.empty() && is_folder(c,folder+"/savedata"))found=folder;
     }
-    return found;
+    if(!found.empty())return found;
+    }
+    return {};
 }
 }
 void save_from_vanilla(const std::string &option,const std::string &root){

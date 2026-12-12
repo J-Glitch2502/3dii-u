@@ -24,7 +24,6 @@ PREAMBLE = r'''
 #include "surface_readback.h"
 using surface_readback::guest_wrote;
 using u64=uint64_t;using u32=uint32_t;
-namespace wiiu { bool menu_open() { return false; } }
 struct Surface {u64 drawn=0,written_after=0; surface_readback::Spans written; u64 last_use=0; u32 addr=0x1000,written_lo=0,written_hi=0;bool first_use=false;u32 bytes()const{return 16;}bool depth=false,in_list=false,shared_depth=false,gpu_newer=false,guest_newer=false,mem1=false; void *image(){return nullptr;} };
 std::vector<std::unique_ptr<Surface>> surfaces;
 Surface *cur_color=nullptr,*cur_depth=nullptr,*depth_owner=nullptr;

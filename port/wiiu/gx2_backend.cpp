@@ -2038,8 +2038,7 @@ void upload_texture(Tex &e, const u32 *rows = nullptr) {
 // from: where to say which surface the texture is, when it's one
 GX2Texture *shown_texture(Tex &e) {
     if (!texpack::on()) return &e.t;
-    const u64 quick = e.hash_stale ? 0 : (u64)e.hash << 32 | (e.sample ^ (e.w << 20 | e.h << 8 | e.fmt << 4 | e.levels));
-    GX2Texture *t = texpack::find(e.pack, pptr(e.addr), e.w, e.h, e.fmt, quick, use_counter);
+    GX2Texture *t = texpack::find(e.pack, pptr(e.addr), e.w, e.h, e.fmt, st_flips);
     return t ? t : &e.t;
 }
 
@@ -2132,7 +2131,7 @@ GX2Texture *get_texture(u32 addr, u32 w, u32 h, u32 fmt, u32 levels, Surface **f
                     else memset(e.lag_rows, 0xff, sizeof rows);
                 }
                 upload_texture(e, part ? rows : nullptr);
-                e.pack.changed(use_counter);
+                e.pack.changed(st_flips);
             }
             e.hash = hh;
             e.hash_stale = e.dirty && !e.maybe_dirty && !partial_hash;
@@ -4221,7 +4220,7 @@ void present() {
     st_flips++;
     if (st_flips == 1) OSReport("[3dii-u startup] first GPU present submitted\n");
     use_counter++;
-    texpack::flip(use_counter, draw_done);
+    texpack::flip(st_flips, draw_done);
     turn_budget = TURN_BYTES;
     forget_unused();
     ring_next_segment();

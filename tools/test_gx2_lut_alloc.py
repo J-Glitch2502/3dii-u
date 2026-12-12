@@ -60,6 +60,7 @@ static void *test_allocate(u32, u32) {
 namespace mem { static void *host_alloc(u32 a, u32 n) { return test_allocate(a, n); } }
 constexpr u64 TEX_MEMORY_LIMIT = 128ull << 20;
 static u64 texture_memory_budget = TEX_MEMORY_LIMIT, vtx_cache_size;
+namespace texpack { static u32 trim(u64) { return 0; } }
 static u32 memory_recovery_calls, memory_texture_retries, memory_budget_drops, st_flips = 10;
 struct VtxEntry { void *buf; u32 used, size; };
 static std::map<u32, VtxEntry> vtx_cache;

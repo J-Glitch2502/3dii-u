@@ -208,6 +208,7 @@ try:
                 mock.patch.object(make_app, 'make_icon', side_effect=lambda path: Path(path).touch()), \
                 mock.patch.object(make_app, 'version_resource'), \
                 mock.patch.object(make_app, 'unconfirmed', return_value=[]), \
+                mock.patch('texpack.can_compress', return_value=True), \
                 mock.patch.object(make_app, 'WORK', os.path.join(base, 'make-app-work')):
             try:
                 make_app.main()

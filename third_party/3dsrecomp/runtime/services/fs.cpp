@@ -421,6 +421,12 @@ struct StreamHeader {
 };
 static std::vector<StreamHeader> track_music_headers;
 
+// Mario Kart 7, Japan, Europe or America: the same courses and streams, with the same names (the hints come from tools/mk7_romfs_hints.py)
+static bool mario_kart_7() {
+    const u64 id = g_game.program_id & ~0xffULL;
+    return id == 0x0004000000030600ULL || id == 0x0004000000030700ULL || id == 0x0004000000030800ULL;
+}
+
 #ifdef ROMFS_WIIU_WORKERS
 // A trace-guided hint file names immutable ranges in the currently mounted ROM.
 struct RomfsFree {
@@ -566,12 +572,6 @@ static void start_course_music_worker() {
         romfs_workers_active = true;
         OSResumeThread(&course_music_thread);
     }
-}
-
-// Mario Kart 7, Japan, Europe or America: the same courses and streams, with the same names (the hints come from tools/mk7_romfs_hints.py)
-static bool mario_kart_7() {
-    const u64 id = g_game.program_id & ~0xffULL;
-    return id == 0x0004000000030600ULL || id == 0x0004000000030700ULL || id == 0x0004000000030800ULL;
 }
 
 // The PC resolves course and stream names against this dump's RomFS index.
