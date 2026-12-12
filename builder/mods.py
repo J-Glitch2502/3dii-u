@@ -102,8 +102,19 @@ class Mod:
         self.romfs, self.loose, self.codes, self.code, self.exheader = {}, [], [], None, None
         self.patches = [n for n in names if n.lower().endswith(PATCHES)]
         self.plugin = any(n.lower().endswith('.3gx') for n in names)
+        found = set()
+        for n in names:
+            parts = n.split('/')
+            low = [x.lower() for x in parts]
+            if low[-1] in CODE + ('exheader.bin',):
+                found.add('/'.join(parts[:-2] if len(parts) > 1 and low[-2] == 'exefs' else parts[:-1]))
+            if 'romfs' in low[:-1]:
+                found.add('/'.join(parts[:low.index('romfs')]))
         roots = {p.lower(): p for n in names for p in self._prefixes(n)
                  if TID.match(p.lower().rsplit('/', 1)[-1]) and 'textures' not in p.lower().split('/')}
+        # A plugin's title folder can appear ahead of the files the Builder can use.
+        payloads = {f.lower() for f in found}
+        roots = {k: v for k, v in roots.items() if k in payloads} or roots
         prefix = ''
         if tid in {r.rsplit('/', 1)[-1] for r in roots}:
             mine = sorted(v for k, v in roots.items() if k.rsplit('/', 1)[-1] == tid)
@@ -115,14 +126,6 @@ class Mod:
             others = sorted({r.rsplit('/', 1)[-1].upper() for r in roots})
             raise ModError(f'This mod is for {", ".join(others)}, not this game ({tid.upper()}): it may be for another region or edition.')
         else:  # the title folder's contents, or a folder holding them: where code.* or romfs/ sits
-            found = set()
-            for n in names:
-                parts = n.split('/')
-                low = [x.lower() for x in parts]
-                if low[-1] in CODE + ('exheader.bin',):
-                    found.add('/'.join(parts[:-2] if len(parts) > 1 and low[-2] == 'exefs' else parts[:-1]))
-                if 'romfs' in low[:-1]:
-                    found.add('/'.join(parts[:low.index('romfs')]))
             own = [f for f in found if f.rsplit('/', 1)[-1].lower() == tid[8:]]  # OnionFS's folders have half the title id
             halves = {f.rsplit('/', 1)[-1].upper() for f in found if re.fullmatch('[0-9a-fA-F]{8}', f.rsplit('/', 1)[-1])}
             if halves and not own:
@@ -130,7 +133,7 @@ class Mod:
             if found:
                 root = min(own or found, key=len)
                 beside = [f for f in own or found if root and f != root and not f.startswith(root + '/')]
-                root = self._for_version(sorted([root, *beside]), version) if beside else root
+                root = self._for_version(sorted([root, *beside]), version)
                 prefix = root + '/' if root else ''
         self.files = {n[len(prefix):]: n for n in names if n.startswith(prefix)}
         self.romfs = {k[len('romfs/'):]: v for k, v in self.files.items() if k.lower().startswith('romfs/')}
@@ -459,6 +462,29 @@ def patch_game(mod, sources, out_path, log=print, progress=lambda done, total: N
                 problem = e
     raise ModError(f'{mod.name}: {problem}' if problem else f'{mod.name} was made for another dump of this game: another region or version, or a .cia where '
                    'this is a .3ds (or the other way round). Its page says which dump it needs.')
+
+
+def overwritten_program_files(original, patched, update):
+    """Program files changed by a whole-game patch that the update would replace."""
+    def program_files(dump):
+        program = dump.program()
+        exheader = bytearray(program.pread(dumps.MU, 0x400))  # before the signed access descriptor
+        compressed = exheader[0xD] & 1
+        exheader[0xD] &= ~1  # compare the code after decoding, independent of how the dump stores it
+        exefs = dumps.exefs_files(program, program.pread(0, dumps.MU))
+        code = exefs.pop('.code', None)
+        files = {'exefs/' + os.path.normcase(name.lstrip('.')) + '.bin': data for name, data in exefs.items()}
+        files['exheader.bin'] = exheader
+        if code is not None:
+            files['code.bin'] = dumps.blz_decompress(code) if compressed else code
+        return files
+
+    before, after = program_files(original), program_files(patched)
+    changed = {name for name in before.keys() | after.keys() if before.get(name) != after.get(name)}
+    if not changed:
+        return []
+    replacements = program_files(update)
+    return sorted(name for name in changed & replacements.keys() if replacements[name] != after.get(name))
 
 
 def find_file(root, path):

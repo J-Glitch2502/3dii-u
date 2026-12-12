@@ -484,7 +484,7 @@ def pack(title, out_dir):
         content.content_id=candidate
     # Native base reinstalls need fresh content identities too: a new base
     # manifest must not be hidden by the installer's same-version content cache.
-    changing_ids = title_id>>32 == 0x0005000e or ((title_id & 0xff000000) in (0x1d000000,0x1e000000))
+    changing_ids = title_id >> 32 == 0x0005000e or (title_id >> 24 & 0xff) in (0x1c, 0x1d, 0x1e, 0x1f)
     if changing_ids:
         for content in contents[1:]:
             update_content_id(content)

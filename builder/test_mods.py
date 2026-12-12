@@ -142,8 +142,9 @@ class TestMods(unittest.TestCase):
     def test_plugin_beside_files(self):
         path = self.root / 'plugin.zip'
         with zipfile.ZipFile(path, 'w') as z:
-            z.writestr('luma/titles/0004000000123400/code.ips', ips((12, words(0xE2800002))))
             z.writestr('luma/plugins/0004000000123400/a.3gx', b'')
+            z.writestr('luma/plugins/0004000000123400/readme.txt', b'Plugin notes')
+            z.writestr('luma/titles/0004000000123400/code.ips', ips((12, words(0xE2800002))))
         m = mods.Mod(str(path), TID)
         self.addCleanup(m.close)
         self.apply(m)
@@ -206,6 +207,10 @@ class TestMods(unittest.TestCase):
         self.assertEqual(m.code, 'Widescreen/v1.1/luma/titles/0004000000123400/code.ips')
         self.assertIn('version 1.1.0', m.version_note)
         self.assertIn('1.2.0', m.version_note)
+        bare = self.version_mod('Widescreen/v1.1/exefs/code.ips', version=1 << 10 | 2 << 4)
+        self.assertEqual(bare.code, 'Widescreen/v1.1/exefs/code.ips')
+        self.assertIn('version 1.1.0', bare.version_note)
+        self.assertIn('1.2.0', bare.version_note)
         # a mod's own version in its name ("Weapons HD 1.4.2") is no game version
         self.assertEqual(self.version_mod('Weapons HD 1.4.2/luma/titles/0004000000123400/romfs/a.bin', version=0).version_note, '')
 

@@ -586,7 +586,9 @@ def build(a):
     try:
         plain = {d: dumps.Dump(decrypt.to_plain(d.path, os.path.join(tmp, d.kind), d.kind)) if d.encrypted() and d.kind != 'dlc' else d for d in [game] + extras}
         PROGRESS.at(0.8)
-        for i, m in enumerate(m for m in mod_list if m.patches):  # patches to the whole game file, before anything comes out of it
+        original_game = plain[game]
+        whole_game_mods = [m for m in mod_list if m.patches]
+        for i, m in enumerate(whole_game_mods):  # patches to the whole game file, before anything comes out of it
             patched = os.path.join(tmp, f'patched{i}')
             mods.patch_game(m, list(dict.fromkeys((plain[game].path, game.path))), patched, lambda s: print(s, flush=True))
             d = dumps.Dump(patched)
@@ -607,6 +609,12 @@ def build(a):
             except (dumps.DumpError, decrypt.DecryptError) as e:
                 print(f'Warning: skipping unreadable optional Download Play data. {e}', flush=True)
         if update:
+            if whole_game_mods:
+                overwritten = mods.overwritten_program_files(original_game, plain[game], plain[update])
+                if overwritten:
+                    names = ', '.join(m.name for m in whole_game_mods)
+                    fail(f'The official update would replace {", ".join(overwritten)} changed by the whole-game patch ({names}). '
+                         'Remove the official update or use a mod made for the updated game.')
             info_u = dumps.add_update(update, plain[update], game_dir, lambda d, t: PROGRESS.at(0.6 + d / t * 0.2))
             print(f'update v{update.version}: its code runs as {info_u["program_id"]}', flush=True)
         if dlc:
@@ -635,6 +643,8 @@ def build(a):
         except (OSError, ValueError):
             pass
         code_mods = not changes
+    if original_game is not plain[game]:
+        original_game.f.close()
     for d in plain.values():
         d.f.close()
     shutil.rmtree(tmp, ignore_errors=True)

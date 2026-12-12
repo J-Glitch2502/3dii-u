@@ -37,11 +37,11 @@ class UpdateTests(unittest.TestCase):
    for _ in range(5):self.assertEqual(u.update_build_info(date)[0],1)
   with self.assertRaises(ValueError):u.update_build_info(dates[0].replace(tzinfo=None))
 
- def fixture(self, root, inputs=None):
+ def fixture(self, root, inputs=None, *, base_id=0x000500001d054500):
   base=root/'base'
   for folder in ('code','meta','content'): (base/folder).mkdir(parents=True)
-  (base/'code/app.xml').write_text('<app><title_id type="hexBinary">000500001D054500</title_id><title_version type="hexBinary">0000</title_version><group_id type="hexBinary">00003344</group_id><os_version type="hexBinary">000500101000400A</os_version><app_type type="hexBinary">80000000</app_type></app>')
-  (base/'meta/meta.xml').write_text('<menu><title_id type="hexBinary">000500001D054500</title_id><title_version>0</title_version></menu>')
+  (base/'code/app.xml').write_text(f'<app><title_id type="hexBinary">{base_id:016X}</title_id><title_version type="hexBinary">0000</title_version><group_id type="hexBinary">00003344</group_id><os_version type="hexBinary">000500101000400A</os_version><app_type type="hexBinary">80000000</app_type></app>')
+  (base/'meta/meta.xml').write_text(f'<menu><title_id type="hexBinary">{base_id:016X}</title_id><title_version>0</title_version></menu>')
   (base/'code/game.rpx').write_bytes(b'updated executable')
   (base/'code/cos.xml').write_text('<app/>')
   for name in ('bootMovie.h264','bootLogoTex.tga','iconTex.tga'): (base/'meta'/name).write_bytes(b'synthetic art')
@@ -50,7 +50,7 @@ class UpdateTests(unittest.TestCase):
   (base/'content/no_menu').touch()
   (base/'content/menu_shortcut.txt').write_text('L+R\n')
   manifest=root/'base.base.json'
-  u.remember_base(manifest,base,0x000500001d054500,inputs=inputs,contract='a'*64)
+  u.remember_base(manifest,base,base_id,inputs=inputs,contract='a'*64)
   return base,manifest
 
  def test_mk7_hints_come_with_an_update_to_an_older_base(self):
@@ -113,16 +113,17 @@ class UpdateTests(unittest.TestCase):
 
  def test_native_base_reinstall_changes_content_ids(self):
   import subprocess
-  with tempfile.TemporaryDirectory() as d:
-   root=Path(d);base,manifest=self.fixture(root)
-   def pack():
-    result=subprocess.run([sys.executable,str(Path(__file__).resolve().parents[1]/'phase0/tools/pack_wup.py'),str(base),str(root/'wup')],input='00'*16+'\n',capture_output=True,text=True)
-    self.assertEqual(result.returncode,0,result.stderr)
-    return {p.name for p in (root/'wup').glob('*.app')}
-   old=pack()
-   (base/'content/new-data.bin').write_bytes(b'a changed full base')
-   u.remember_base(manifest,base,0x000500001d054500,contract='a'*64)
-   self.assertNotEqual(old,pack())
+  for base_id in (0x000500001d054500, 0x000500001c054500, 0x000500001f054500):
+   with self.subTest(base_id=f'{base_id:016X}'), tempfile.TemporaryDirectory() as d:
+    root=Path(d);base,manifest=self.fixture(root,base_id=base_id)
+    def pack():
+     result=subprocess.run([sys.executable,str(Path(__file__).resolve().parents[1]/'phase0/tools/pack_wup.py'),str(base),str(root/'wup')],input='00'*16+'\n',capture_output=True,text=True)
+     self.assertEqual(result.returncode,0,result.stderr)
+     return {p.name for p in (root/'wup').glob('*.app')}
+    old=pack()
+    (base/'content/code.bin').write_bytes(b'a changed full base')
+    u.remember_base(manifest,base,base_id,contract='a'*64)
+    self.assertNotEqual(old,pack())
 
  def test_settings_clear_old_presence_flags_and_shortcuts(self):
   with tempfile.TemporaryDirectory() as d:
