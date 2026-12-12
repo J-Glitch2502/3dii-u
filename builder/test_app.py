@@ -300,15 +300,21 @@ finally:
     sys.platform, sys.executable = real_platform, real_exe
 print('Mac app folder ok')
 
-# a user name such as Łukasz or 山田: the build's folders go by plain names devkitPPC's tools can open (Windows' 8.3 names)
+# Windows paths can use an 8.3 alias, or their original name when the ANSI code page can represent it.
 if os.name == 'nt':
     base = tempfile.mkdtemp(prefix='plain-path-')
     try:
         assert app.plain_path(base) == base  # already plain: as it is
         for name in ('José', 'Łukasz', '山田', os.path.join('Łukasz', 'two words', 'Ółą')):
             folder = os.path.join(base, name)
-            plain = app.plain_path(folder)  # makes the folder, as the work folder is made
-            assert plain and plain.isascii() and os.path.samefile(plain, folder), (name, plain)
+            ansi = folder.encode('mbcs', errors='replace').decode('mbcs') == folder
+            with mock.patch.object(os.path, 'samefile', return_value=False):
+                assert app.plain_path(folder) == (folder if ansi else ''), folder
+            plain = app.plain_path(folder)
+            if plain:
+                assert os.path.samefile(plain, folder) and (plain.isascii() or ansi), (name, plain)
+            else:
+                assert not ansi, name
     finally:
         shutil.rmtree(base)
     print('plain folder names ok')

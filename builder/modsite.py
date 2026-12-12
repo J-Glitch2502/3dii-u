@@ -168,7 +168,7 @@ def unpack(path, to):
 
 
 def download(f, folder, progress=lambda percent: None, stopped=lambda: False, opener=open_url):
-    """one of files() in folder: the path of its .zip, or of the folder a .7z or .rar was unpacked to"""
+    """Return the cached ZIP or unpacked folder. Its contents are shared by every game using this file ID."""
     name = re.sub(r'[^\w.+-]+', '_', os.path.basename(f['file'].replace('\\', '/'))).lstrip('.')
     stem, kind = os.path.splitext(name)
     to = os.path.join(folder, str(int(f['id'])), name if kind.lower() == '.zip' else stem)
@@ -207,10 +207,3 @@ def download(f, folder, progress=lambda percent: None, stopped=lambda: False, op
         shutil.rmtree(half, ignore_errors=True)
         if os.path.exists(part):
             os.remove(part)
-
-
-def forget(path, folder):
-    """a download that turned out to be no mod for this game, off the disk again"""
-    own = os.path.dirname(os.path.abspath(path))
-    if os.path.dirname(own) == os.path.abspath(folder):
-        shutil.rmtree(own, ignore_errors=True)

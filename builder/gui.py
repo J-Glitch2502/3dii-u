@@ -1995,8 +1995,8 @@ class App(QObject):
         self.mods_changed()  # the list's own text again
         if problem:
             self.tell('That mod can\'t be used', problem, 'error')
-        elif not self._s['building'] and not self.add_mod(path):
-            modsite.forget(path, mods_folder())
+        elif not self._s['building']:
+            self.add_mod(path)
 
     def game_files(self):
         """the paths of the game's and its update's own files, read once for the open game"""
@@ -2125,8 +2125,6 @@ class App(QObject):
             self.set(storeBusy=False, storeText='', storeFiles=[], storeMod=0)
             if self.add_mod(value):
                 self.set(storeText='Added to the mods above.')
-            else:
-                modsite.forget(value, mods_folder())
         elif self._s['storeBusy']:  # a download: the list stays
             self.set(storeBusy=False, storeText=value)
         else:
@@ -2155,7 +2153,7 @@ class App(QObject):
         if not self.game:
             return
         game, name = self.game, self._s['gameName']
-        again = self._s['storeState'] == 'done'  # it took the wrong one: asked, not matched again
+        again = self._s['storeState'] in ('done', 'failed')
 
         def work(turn):
             found, sure = modsite.games([name])
@@ -3029,7 +3027,11 @@ class App(QObject):
         from app import plain_path
         os.environ['THREEDII_BUILD'] = plain_path(new) or new  # the folder as the compiler can open it (app.plain_path)
         self.refresh_build()
-        if os.path.normcase(os.path.abspath(old)) != os.path.normcase(os.path.abspath(new)):
+        try:
+            same_folder = os.path.samefile(old, new)
+        except OSError:
+            same_folder = os.path.normcase(os.path.abspath(old)) == os.path.normcase(os.path.abspath(new))
+        if not same_folder:
             stale = [os.path.join(old, n) for n in pipeline.BUILD_FILES if os.path.isdir(os.path.join(old, n))]
             size = sum(os.path.getsize(os.path.join(d, f)) for s in stale for d, _, fs in os.walk(s) for f in fs)
             if size >> 20:

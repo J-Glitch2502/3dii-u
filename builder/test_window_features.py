@@ -11,6 +11,8 @@ import sys
 import tempfile
 import time
 from types import SimpleNamespace
+from unittest import mock
+from zipfile import ZipFile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 os.environ['QT_QPA_PLATFORM'] = 'offscreen'
@@ -306,6 +308,32 @@ try:
     assert len(many) == 130
     once = gui.trim_history([dict(path='a', ok=False)] * 60 + [dict(path='a', ok=True)] * 5)
     assert len(once) == gui.HISTORY_MAX + 1 and once[-1]['ok']
+    # One download can be saved for one region even though another region rejects it.
+    app = gui.App()
+    usa, eur = 0x0004000000123400, 0x0004000000123500
+    cached = os.path.join(gui.mods_folder(), '17', 'game.zip')
+    os.makedirs(os.path.dirname(cached))
+    with ZipFile(cached, 'w') as z:
+        z.writestr(f'luma/titles/{usa:016x}/romfs/data/test.txt', 'region-specific change')
+    app.game = SimpleNamespace(title_id=usa, icon=None)
+    app.store_event(app.store_turn, 'mod', cached)
+    saved = app.st['extras'][f'{usa:016x}']
+    assert saved['mods'][0]['path'] == cached
+    app.game = SimpleNamespace(title_id=eur, icon=None)
+    app.mod_list.clear()
+    app.store_event(app.store_turn, 'mod', cached)
+    assert not app.mod_list and os.path.isfile(cached)
+    app.game = SimpleNamespace(title_id=usa, icon=None)
+    assert app.restore_extras(app.game, saved)
+
+    # "Another game" opens the chooser even when the initial result failed to load.
+    app.set(storeState='failed')
+    candidates = [dict(id=1, name='First game'), dict(id=2, name='Second game')]
+    with mock.patch.object(gui.modsite, 'games', return_value=(candidates, 1)), mock.patch.object(app, 'store_job') as job:
+        app.findStoreGame()
+        event, value = job.call_args.args[0](app.store_turn)
+    app.store_event(app.store_turn, event, value)
+    assert app.storeState == 'games' and app.storeGames == candidates
     # a Mac's volumes (diskutil's answer faked): a card and a USB stick are offered, its own disk, a backup disk and a disk image never
     import plistlib
     real_run = gui.subprocess.run

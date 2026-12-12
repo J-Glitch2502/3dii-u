@@ -1,12 +1,19 @@
 #!/usr/bin/env bash
 # Builds the 3Dii U Builder for a Mac with an Apple chip, on that Mac, and checks it:  bash tools/macos/build.sh
-# Needs Homebrew (https://brew.sh) and Xcode's command line tools (xcode-select --install). It says what it will install and asks first.
+# Needs Homebrew, Xcode's command line tools, and our built Aroma update loader with its matching source (builder/README.md).
 # Ends with builder/dist/*.dmg (the app) and mac-report.zip (the log, pictures of the window and the checks' results, to send back).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 ROOT=$PWD
 [ "$(uname)" = Darwin ] || { echo 'This script is for a Mac.' >&2; exit 1; }
 [ "$(uname -m)" = arm64 ] || { echo 'This test is for Macs with an Apple chip (M1 or newer).' >&2; exit 1; }
+export THREEDII_AROMA_MODULE=${THREEDII_AROMA_MODULE:-"$ROOT/aroma/RPXLoadingModule.wms"}
+export THREEDII_AROMA_SOURCE=${THREEDII_AROMA_SOURCE:-"$ROOT/aroma/RPXLoadingModule"}
+if [[ ! -r "$THREEDII_AROMA_MODULE" || $(head -c 4 "$THREEDII_AROMA_MODULE") != $'\x7fELF' ||
+      ! -f "$THREEDII_AROMA_SOURCE/src/DevBundlePaths.h" || ! -f "$THREEDII_AROMA_SOURCE/LICENSE" ]]; then
+    echo 'Set THREEDII_AROMA_MODULE to the built RPXLoadingModule.wms and THREEDII_AROMA_SOURCE to its matching source checkout. See builder/README.md.' >&2
+    exit 1
+fi
 xcode-select -p >/dev/null 2>&1 || { echo "Run this first: xcode-select --install" >&2; exit 1; }
 command -v brew >/dev/null || { echo 'Install Homebrew first: https://brew.sh' >&2; exit 1; }
 cat <<EOF
@@ -81,7 +88,6 @@ for t in test_app test_window test_window_features test_updater test_covers test
 done
 
 step 'The app'
-export THREEDII_AROMA_MODULE=$ROOT/aroma/RPXLoadingModule.wms THREEDII_AROMA_SOURCE=$ROOT/aroma/RPXLoadingModule
 "$PY" builder/make_app.py ${RELEASE:+--release "$RELEASE"}  # RELEASE=builder-<version>-macos-<date>.1 for a release
 
 step 'The finished app, checked by itself'

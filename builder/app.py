@@ -37,9 +37,8 @@ def find_root():
 def plain_path(path):
     """devkitPPC's gcc and assembler open files through Windows' ANSI functions: a character outside the PC's code page (a user name such as
     Łukasz or 山田, in every path under C:\\Users\\<name>) reaches them as '?', and the build can't find its own files. A folder whose path
-    isn't plain ASCII goes by the short 8.3 names of the folders in it that aren't, which are, and is the same folder. '' where one has none
-    (8.3 names turned off on that drive). Each name is looked up itself: GetShortPathNameW keeps a name such as Łukasz, which Windows counts
-    as a short name already."""
+    isn't plain ASCII can use 8.3 names for those components, or its original name if it survives the ANSI code page. An empty result
+    means neither name works. Look up each component because GetShortPathNameW can keep a short Unicode name as it is."""
     if os.name != 'nt' or path.isascii():
         return path
     try:
@@ -62,14 +61,19 @@ def plain_path(path):
                 found = Found()
                 handle = kernel.FindFirstFileW(os.path.join(plain, name), ctypes.byref(found))
                 if handle in (None, wintypes.HANDLE(-1).value):
-                    return ''
+                    break
                 kernel.FindClose(handle)
                 name = found.short
+                if not name:
+                    break
             plain = os.path.join(plain, name)
-        if drive.isascii() and plain.isascii() and os.path.samefile(full, plain):
-            return plain
+        else:
+            if plain.isascii() and os.path.samefile(full, plain):
+                return plain
     except (AttributeError, OSError, ValueError):
         pass
+    if path.encode('mbcs', errors='replace').decode('mbcs') == path:
+        return path
     return ''
 
 

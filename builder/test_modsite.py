@@ -57,8 +57,8 @@ class ModSite(unittest.TestCase):
             path = modsite.download(f, d, seen.append, opener=site({'dl/5': data}))
             self.assertEqual((os.path.relpath(path, d), seen[-1]), (os.path.join('5', 'my_mod.zip'), 100))
             self.assertTrue(zipfile.is_zipfile(path))
-            modsite.forget(path, d)
-            self.assertEqual(os.listdir(d), [])
+            self.assertEqual(modsite.download(f, d, opener=site({})), path)
+            os.remove(path)
             for wrong in (data[:-1], data + b'x', b'y' * len(data)):
                 with self.assertRaises(modsite.SiteError):
                     modsite.download(f, d, opener=site({'dl/5': wrong}))

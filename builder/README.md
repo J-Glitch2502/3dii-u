@@ -319,9 +319,14 @@ The pipeline exposes the same choices through `--output-format homebrew` and
 Homebrew build written to an SD card goes under `wiiu/apps`; small exports go
 under `wiiu/3dii-u/updates` for explicit import. Game saves are not replaced.
 
-To package the Windows app with the custom loader, set `THREEDII_AROMA_MODULE`
-to its built `RPXLoadingModule.wms` and `THREEDII_AROMA_SOURCE` to its matching
-source checkout before running `make_app.py`.
+To package the Builder, set `THREEDII_AROMA_MODULE` to the built
+`RPXLoadingModule.wms` and `THREEDII_AROMA_SOURCE` to its matching source
+checkout before running `make_app.py`. The
+[loader build instructions](../tools/wiiu_diagnostics/README.md#rebuild-the-external-modules)
+list the pinned source and patch. On an Apple silicon Mac, run
+`bash tools/macos/build.sh` with those variables set to absolute paths. The
+script needs Homebrew and Xcode Command Line Tools. If the Wii U dependency pack
+is missing, install and sign in to the GitHub CLI before running the script.
 
 
 ### Validation of the November 25 Windows test package
