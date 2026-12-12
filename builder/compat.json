@@ -81,7 +81,8 @@
     "00040000001D4000": {"name": "Bloodstained: Curse of the Moon", "status": "Plays", "note": "Playtest report #257: played with issues. Immediately after selecting a save file and starting the game (opening scene and Stage 1 gameplay), framerate drops sharply to a steady 12 FPS, making it unplayable due to heavy slowdown."},
     "00040000001D7100": {"name": "Persona Q2 New Cinema Labyrinth", "status": "Plays", "note": "Playtest report #236: played with issues. frame dropped from 30 to 20 once the spotlight in the main menu appeared, and didn't recover after. In the whole test, the game just kept hovering between 25-28. No audio or graphical glitches to note"},
     "0004000000934200": {"name": "CODE OF PRINCESS", "status": "Plays", "note": "Playtest report #192: played well. The game works pretty well, video is like 29-30, gameplay is like 50-60fps"},
-    "000400000F700200": {"name": "Xenoblade Chronicles 3D", "status": "Plays", "note": "Playtest report #177: played with issues. Low framerates on WiiU (hovering around 15FPS, also lowering the resolution to 480p doesn't change it)."}
+    "000400000F700200": {"name": "Xenoblade Chronicles 3D", "status": "Plays", "note": "Playtest report #177: played with issues. Low framerates on WiiU (hovering around 15FPS, also lowering the resolution to 480p doesn't change it)."},
+    "000400000F8B2700": {"name": "Built with devkitARM & libctru", "status": "Limited", "note": "Playtest report #302: didn't work. When I launched the game on my Wii U, a black screen appeared with white text stating that there was no compiled code at a location called \"0x003e4848\". (Note that this is not an actual Wii U game, but rather a CIA homebrew.)"}
   },
   "_cemu": {
     "0004000000030100": {"name": "Kid Icarus: Uprising", "note": "About 30 fps in the recorded run. Cutscene videos played slowly."},
