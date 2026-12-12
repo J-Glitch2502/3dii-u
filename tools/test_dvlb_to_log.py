@@ -61,4 +61,47 @@ except pica_to_c.Unsupported as exc:
     assert 'outside the matched program' in str(exc)
 else:
     raise AssertionError('native geometry accepted a jump outside the hashed program')
-print('dvlb_to_log ok: the vertex view and the whole geometry program')
+# LZ13-wrapped LZ11: use literal blocks to construct a synthetic stream.
+# A short LZ11 back-reference test also covers the real decoder path.
+def wrapped(body, extended=False):
+    size = bytes(3) if extended else len(body).to_bytes(3, 'little')
+    inner = b'\x11' + size
+    if extended:
+        inner += struct.pack('<I', len(body))
+    return b'\x13\0\0\0' + inner + b''.join(b'\0' + body[i:i + 8] for i in range(0, len(body), 8))
+
+
+binary = dvlb(code, swz, [(0, 0, outs), (1, 550, [])])
+for extended in (False, True):
+    payload = wrapped(binary, extended)
+    assert dvlb_to_log.lz13(payload) == binary
+    assert dvlb_to_log.unpacked(payload, 0) == binary
+    assert dvlb_to_log.lz13(payload[:-1]) is None
+assert dvlb_to_log.lz13(b'\x13\0\0\0\x11\0\0\0') is None
+assert dvlb_to_log.lz13(b'\x13\0\0\0\x11\0\0\0' + struct.pack('<I', dvlb_to_log.MAX_UNPACKED + 1)) is None
+# Four literal bytes followed by an LZ11 short copy of four bytes at distance 4.
+assert dvlb_to_log.lz13(b'\x13\0\0\0\x11\x08\0\0\x08abcd\x30\x03') == b'abcdabcd'
+assert dvlb_to_log.unpacked(wrapped(binary)[4:], 0) == binary
+
+# A minimal RomFS file table. Discovery must work on a wrapped file even
+# when the old compressed-magic prefilter never sees a candidate.
+with tempfile.TemporaryDirectory() as game:
+    payload = wrapped(binary)
+    header = struct.pack('<10I', 40, 0, 0, 0, 0, 0, 0, 40, 32, 72)
+    entry = struct.pack('<IIQQII', 0, 0, 0, len(payload), 0, 0)
+    with open(os.path.join(game, 'romfs.bin'), 'wb') as f:
+        f.write(header + entry + payload)
+    os.makedirs(os.path.join(game, 'shader_logs'))
+    original_magic = dvlb_to_log.MAGIC
+    try:
+        import re
+        dvlb_to_log.MAGIC = re.compile(rb'(?!)')
+        found = list(dvlb_to_log.programs(game))
+        assert found and any(dvlb_to_log.parse(b)[0] == code for b in found)
+        dvlb_to_log.discover_geometry(game)
+        with open(os.path.join(game, 'shader_logs', 'assets_geometry.gsl'), 'rb') as f:
+            assert f.read() == dvlb_to_log.gs_record(550, code, swz)
+    finally:
+        dvlb_to_log.MAGIC = original_magic
+
+print('dvlb_to_log ok: the vertex view, whole geometry program and bounded LZ13 discovery')

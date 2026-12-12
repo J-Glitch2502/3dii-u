@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Every vertex program in a game's data, so no scene needs a test run to have reached it first.
 
-Walks code.bin and the whole romfs, inside LZ10, LZ11 and Yaz0 streams and whatever they hold, for shader binaries (DVLB), and writes them as shader log records, which the shader
+Walks code.bin and the whole romfs, inside LZ10, LZ11, LZ13-wrapped LZ11 and Yaz0 streams and whatever they hold, for shader binaries (DVLB), and writes them as shader log records, which the shader
 generator reads like any other log: one for each vertex program and each one that can draw an outline. Which output each register feeds comes from the program's own table, as a game
 sets it up. With --lists and the shader generator's path, the programs a game loads with GPU command lists kept in its files go in too (Game Freak's model files: the generator
 finds them, tools/shadergen_lists.cpp). dvlb_to_log.py <game dir> [--check] [--lists <shadergen> [--materials <stream>]]. Output: <game dir>/shader_logs/dvlb.bin,
@@ -117,7 +117,29 @@ def yaz0(data):
     return bytes(out)
 
 
+def lz13_header(data):
+    """Fire Emblem's four-byte wrapper followed by a Nintendo LZ11 stream."""
+    return len(data) >= 8 and data[0] == 0x13 and data[4] == 0x11
+
+
+def lz13(data):
+    """Decode a bounded LZ13-wrapped LZ11 file, including extended-size headers."""
+    if not lz13_header(data):
+        return None
+    size, start = int.from_bytes(data[5:8], 'little'), 8
+    if not size:
+        if len(data) < 12:
+            return None
+        size, start = int.from_bytes(data[8:12], 'little'), 12
+    if not 4 <= size <= MAX_UNPACKED:
+        return None
+    body = unlz(data, start, size, 0x11)
+    return body if body is not None and len(body) == size else None
+
+
 def unpacked(data, at):
+    if lz13_header(data[at:at + 8]):
+        return lz13(data[at:])
     return yaz0(data[at:]) if data[at:at + 4] == b'Yaz0' else lz(data, at)
 
 
@@ -167,6 +189,26 @@ def programs(game, romfs_name="romfs.bin", include_code=True):
     files = romfs_files(data)
     starts = [f[0] for f in files]
     tried = set()
+    # The DVLB magic itself may be compressed as back-references (Awakening).
+    # Inspect wrapped files without the literal-magic prefilter. Bound the
+    # input by the RomFS file's own size, and the output by MAX_UNPACKED.
+    # Other compression formats retain their original discovery path.
+    wrapped = decoded = 0
+    for i, (at, size) in enumerate(files):
+        if size < 8 or at < 0 or at > len(data) or size > len(data) - at:
+            continue
+        if not lz13_header(data[at:at + 8]):
+            continue
+        wrapped += 1
+        if size > 2 * MAX_UNPACKED + 12:
+            continue
+        inner = lz13(data[at:at + size])
+        if inner is not None:
+            tried.add(i)
+            decoded += 1
+            yield from plain(inner)
+    if wrapped:
+        print(f'LZ13 assets: {decoded}/{wrapped} decoded', flush=True)
     for m in MAGIC.finditer(data):
         at = m.start()
         if m.group() == b'DVLB':

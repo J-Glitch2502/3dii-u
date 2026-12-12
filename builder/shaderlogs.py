@@ -125,7 +125,7 @@ class Sources(list):
         if index < len(self.romfs_files()):
             at, size = self.romfs_files()[index]
             blob, tool = self[1][at:at + size], _dvlb_tool()
-            data = (tool.yaz0(blob) if blob[:4] == b'Yaz0' else tool.lz(blob, 0)) or b''
+            data = tool.unpacked(blob, 0) or b''
         if keep:
             self._unpacked[index] = data
         return data
