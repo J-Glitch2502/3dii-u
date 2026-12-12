@@ -4,6 +4,7 @@ import hashlib
 from pathlib import Path
 import struct
 import subprocess
+import sys
 import tempfile
 import unittest
 import zlib
@@ -11,7 +12,8 @@ from contextlib import ExitStack
 from types import SimpleNamespace
 from unittest import mock
 
-from selftest import ncch
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from builder.selftest import ncch
 
 import pipeline
 
