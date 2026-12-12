@@ -32,6 +32,19 @@ settings = os.path.join(base, 'settings.json')
 gui.settings_file = lambda: settings  # the user's settings are never read or written, on any platform
 gui.updater.home = lambda: os.path.join(base, 'app')  # nor the downloaded versions' folder
 gui.pipeline.WORK = os.path.join(base, 'work')  # use the test's own workspace lock
+usa_id, eur_id, console_id, cemu_id = (f'00040000FFF0000{i}' for i in range(1, 5))
+compat = {
+    usa_id: {'name': 'Regional game', 'edition': 'North America', 'status': 'Plays', 'note': 'Played on console'},
+    eur_id: {'name': 'Regional game', 'edition': 'Europe'},
+    '_wiiu': {console_id: {'name': 'Console game', 'status': 'Plays'}},
+    '_cemu': {
+        usa_id: {'note': 'Played in the emulator'},
+        eur_id: {'note': 'Played in the emulator'},
+        console_id: {'status': 'Limited'},
+        cemu_id: {'name': 'Emulator game', 'note': 'Played in the emulator'},
+    },
+}
+gui.cached_compat = lambda: (compat, '')
 os.makedirs(os.path.join(base, 'keys'))
 json.dump({'keys': os.path.join(base, 'keys'), 'language': 'en'}, open(settings, 'w'))  # an empty key folder: the user's keys are never looked at
 try:
@@ -114,7 +127,8 @@ try:
     icon = gui.icon_url([[(90, 120, 150)] * 48] * 48)
     state.set(hasGame=True, gameName='A game', badge='Untested', icon=icon, hasArt=True, artUrl=QUrl.fromLocalFile(art).toString(),
               library=[dict(path='C:/a.3ds', name='One', icon=icon, cover='', current=True), dict(path='C:/b.3ds', name='Two', icon=icon, cover='', current=False)],
-              cards=[dict(path='E:\\', label='E:\\    set up for a Wii U'), dict(path='F:\\', label='F:\\    removable drive')])
+              cards=[dict(path='E:\\', label='E:\\    set up for a Wii U'), dict(path='F:\\', label='F:\\    removable drive')],
+              mods=[dict(name='Music mod', what='3 files', on=True), dict(name='Models mod', what='1 files, code.ips', on=False)], modText='1 of 2 on: Music mod', hasMod=True)
     for page in ('games', 'game', 'builds', 'compat', 'settings', 'help'):
         win.setProperty('page', page)
         settle(f'page {page}')
@@ -130,24 +144,24 @@ try:
     settle('compat list view')
     assert named_pills('compat list view')
     catalog = {g['program_id']: g for g in state.compatList}
-    usa, eur = (catalog[i] for i in ('0004000000033500', '0004000000033600'))
+    usa, eur = catalog[usa_id], catalog[eur_id]
     assert usa['name'] != eur['name'] and usa['wiiu_status'] == 'Plays' and eur['wiiu_status'] == 'Untested'
     assert usa['cemu_status'] == eur['cemu_status'] == 'Plays'
-    miku, persona = (catalog[i] for i in ('0004000000148900', '0004000000123400'))
-    assert (miku['wiiu_status'], miku['cemu_status']) == ('Plays', 'Limited')
-    assert (persona['wiiu_status'], persona['cemu_status']) == ('Untested', 'Plays')
+    console, emulator = catalog[console_id], catalog[cemu_id]
+    assert (console['wiiu_status'], console['cemu_status']) == ('Plays', 'Limited')
+    assert (emulator['wiiu_status'], emulator['cemu_status']) == ('Untested', 'Plays')
     for f in ('all', 'wiiu', 'cemu'):
         games_page.setProperty('platformFilter', f)
         settle(f'compat filter {f}')
         rows = [p for p in items(QQuickWindow.contentItem(win)) if p.objectName() == 'compatibilityRow']
         texts = [p.property('text') for row in rows for p in items(row) if p.isVisible()]
-        assert (miku['name'] in texts) == (f != 'cemu')
-        assert (persona['name'] in texts) == (f != 'wiiu')
+        assert (console['name'] in texts) == (f != 'cemu')
+        assert (emulator['name'] in texts) == (f != 'wiiu')
         assert ('Wii U · ' + usa['wiiu_note'] in texts) == (f != 'cemu')
         assert ('Cemu · ' + usa['cemu_note'] in texts) == (f != 'wiiu')
     games_page.setProperty('platformFilter', 'all')
     settle('every platform again')
-    for result, badge in ((miku, 'Plays on Wii U'), (persona, 'Plays in Cemu')):
+    for result, badge in ((console, 'Plays on Wii U'), (emulator, 'Plays in Cemu')):
         state.game = SimpleNamespace(title_id=int(result['program_id'], 16))
         assert gui.pipeline.profile_for(state.game) is None
         state.refresh_note()
@@ -454,9 +468,37 @@ try:
     assert state.stored_icon(picked) == square and json.load(open(settings))['icon_picked'][gamekey] == square
     state.set_art(None, state.stored_icon(picked), remember=False)
     state.cover_ready(gamekey, banner, '')
-    assert state.icon_art == square and state.iconText == gui.CUSTOM
+    assert state.icon_art == square and state.iconText == gui.FROM_SGDB
     state.removeIcon()
     assert gamekey not in state.st['icon_picked'] and state.icon_art is None
+
+    # a separate modded game has a look of its own: the normal game's until something is chosen for it, and the normal one's stays as it was
+    plain_fetch, state.fetch_cover = state.fetch_cover, lambda *a: None
+    state.load_look()
+    state.pickIcon(square)
+    state.set_art(banner, square)
+    state.setOwnName('Plain')
+    state.set(hasMod=True)
+    state.setSeparateMod(True)
+    assert (state.art, state.icon_art, state.ownName) == (banner, square, ''), 'the normal look, not its name'
+    state.setOwnName('Modded')
+    state.set_art(cover, square)
+    state.removeIcon()
+    state.setSeparateMod(False)
+    assert (state.art, state.icon_art, state.ownName) == (banner, square, 'Plain')
+    state.setSeparateMod(True)
+    assert (state.art, state.icon_art, state.ownName) == (cover, None, 'Modded')
+    state.set(hasMod=False)
+    state.refresh_look()
+    assert state.icon_art == square, 'without a mod it is the normal game'
+    state.st['separate_mods'].clear()
+    state.set(separateMod=False)
+    state.look_shown = None
+    state.setOwnName('')
+    state.removeIcon()
+    for kept in ('art', 'icon_art', 'own_names'):
+        state.st[kept].pop(gamekey + '-mod')
+    state.fetch_cover = plain_fetch
 
     # a new key fetches the open game's art again, unless the player chose its picture or removed it on purpose
     asked_again = threading.Event()
@@ -681,16 +723,34 @@ try:
              mock.patch.object(gui.subprocess, 'Popen', side_effect=[worker, OSError('launch failed'), worker, worker]) as launch:
             state.update = SimpleNamespace(path='queued update.cia')
             state.save_in = 'queued save folder'
+            state.setMenuShortcut('ZL+ZR')  # no longer the default (a 3DS game's L and R too), so a choice like any other
+            assert json.load(open(settings))['menu_shortcut'] == 'ZL+ZR'
             state.setMenuShortcut('L+R')
             assert json.load(open(settings))['menu_shortcut'] == 'L+R'
             state.setMenuStyle('classic')
+            state.game = SimpleNamespace(title_id=0x0004000000054500)
+            state.offer_separate()
+            assert state.dialog['title'] == 'Install it as a separate game?' and 'then' not in state.dialog
+            state.answer(True)
+            assert state.separateMod and json.load(open(settings))['separate_mods'] == {f'{state.game.title_id:016x}': True}
+            state.offer_separate()
+            assert not state.dialog, 'asked once for a game'
+            state.set(hasMod=True)
+            state.setVanillaSave(True)
+            state.setOwnName('  -My \n mod ')
+            assert state.ownName == '-My mod' and json.load(open(settings))['own_names'] == {f'{state.game.title_id:016x}-mod': '-My mod'}
+            state.setCirclePadPro(False)
+            assert json.load(open(settings))['no_circle_pad_pro'] == {f'{state.game.title_id:016x}': True}
             enqueue('First', language='French')
             state.setMenuStyle('new')
+            state.setCirclePadPro(True)
+            assert json.load(open(settings))['no_circle_pad_pro'] == {}
             assert json.load(open(settings))['game_languages'][f'{state.game.title_id:016x}'] == 'French'
             enqueue('First', language='German')
             assert state.queuePending == 1 and state.dialog['title'] == 'That output is already queued'
             state.answer(True)
             state.update = state.save_in = None
+            state.set(hasMod=False)
             state.st['otp'] = 'second otp'
             state.setMenuShortcut('L+L')
             assert state.menuShortcut == 'L+R'
@@ -716,7 +776,8 @@ try:
             assert first_args[first_args.index('--save') + 1] == 'queued save folder'
             assert first_args[first_args.index('--language') + 1] == 'French'
             assert first_args[first_args.index('--menu-shortcut') + 1] == 'L+R'
-            assert first_args[first_args.index('--menu-style') + 1] == 'classic'
+            assert first_args[first_args.index('--menu-style') + 1] == 'classic' and '--no-circle-pad-pro' in first_args and '--separate-mod' in first_args
+            assert '--vanilla-save' in first_args and '--name=-My mod' in first_args
             assert first_env['THREEDII_BUILD'] == 'first work folder' and first_env['BOOT9_PATH'] == 'first keys'
             state.build()
             state.clearQueue()
@@ -739,7 +800,7 @@ try:
             assert queue_status() == ['Done', 'Failed', 'Cancelled', 'Queued']
             state.startQueue()
             assert launch.call_count == 4 and state.buildName == 'Fourth'
-            assert all(flag not in launch.call_args.args[0] for flag in ('--no-menu', '--menu-shortcut', '--menu-style'))
+            assert all(flag not in launch.call_args.args[0] for flag in ('--no-menu', '--menu-shortcut', '--menu-style', '--no-circle-pad-pro', '--separate-mod'))
             complete('@error build failed')
             settle('queue finished')
             assert not state.busy() and state.queuePending == 0 and state.queueItems[-1]['detail'] == 'build failed'

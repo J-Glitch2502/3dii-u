@@ -201,20 +201,23 @@ try:
     installer = types.ModuleType('PyInstaller')
     installer.__main__ = types.ModuleType('PyInstaller.__main__')
     installer.__main__.run = collect
-    with mock.patch.dict(sys.modules, {'PyInstaller': installer, 'PyInstaller.__main__': installer.__main__,
-                                      'gui': types.SimpleNamespace(VERSION='1.0')}), \
-            mock.patch.dict(os.environ, {'PATH': 'unrelated-tools', 'WINDIR': os.environ.get('WINDIR', os.path.join(base, 'Windows'))}), \
-            mock.patch.object(make_app, 'make_icon'), mock.patch.object(make_app, 'version_resource'), \
-            mock.patch.object(make_app, 'unconfirmed', return_value=[]), \
-            mock.patch.object(make_app.os, 'makedirs'):
-        try:
-            make_app.main()
-        except Collected:
-            pass
-        else:
-            raise AssertionError('did not reach the collector')
-        assert os.environ['PATH'] == 'unrelated-tools'
-    print('packaging DLL search order ok')
+    if make_app.WINDOWS:
+        with mock.patch.dict(sys.modules, {'PyInstaller': installer, 'PyInstaller.__main__': installer.__main__,
+                                          'gui': types.SimpleNamespace(VERSION='1.0')}), \
+                mock.patch.dict(os.environ, {'PATH': 'unrelated-tools', 'WINDIR': os.environ.get('WINDIR', os.path.join(base, 'Windows'))}), \
+                mock.patch.object(make_app, 'make_icon', side_effect=lambda path: Path(path).touch()), \
+                mock.patch.object(make_app, 'version_resource'), \
+                mock.patch.object(make_app, 'unconfirmed', return_value=[]), \
+                mock.patch('texpack.can_compress', return_value=True), \
+                mock.patch.object(make_app, 'WORK', os.path.join(base, 'make-app-work')):
+            try:
+                make_app.main()
+            except Collected:
+                pass
+            else:
+                raise AssertionError('did not reach the collector')
+            assert os.environ['PATH'] == 'unrelated-tools'
+        print('packaging DLL search order ok')
     # a game called Complete must have its confirmed shader list before the app is made; the list's notes and other games don't count
     games = os.path.join(base, 'games')
     compat = {'_about': 'notes', '_wiiu': {'3': {'status': 'Plays'}}, '_cemu': {'4': {'name': 'Cemu only'}},
@@ -232,7 +235,87 @@ try:
     with open(os.path.join(base, 'shipped', 'shader_logs', 'confirmed.bin'), 'rb') as f:
         assert f.read() == states
     print('confirmed lists ok')
+    # On Windows "3Dii U Builder.exe" opens the C# window beside it and ends cleanly: an older Qt app's in-app update hands over to it
+    newer = os.path.join(base, 'newer')
+    os.makedirs(newer)
+    qt_exe, cs_exe = os.path.join(newer, '3Dii U Builder.exe'), os.path.join(newer, app.CS_WINDOW)
+    def opened(exe=qt_exe, argv=(), popen=None, os_name='nt'):
+        """the argv and environment the C# window was started with, or None where the Qt window opens"""
+        started = []
+        env = {'THREEDII_HANDED_OVER': '1', '_PYI_APPLICATION_HOME_DIR': 'old', 'THREEDII_ROOT': 'old engine'}
+        with mock.patch.object(app, 'FROZEN', True), mock.patch.object(app.os, 'name', os_name),                 mock.patch.object(app.sys, 'executable', exe), mock.patch.object(app.sys, 'argv', [exe] + list(argv)),                 mock.patch.dict(os.environ, env),                 mock.patch('subprocess.Popen', popen or (lambda cmd, env=None, creationflags=0: started.append((cmd, env)))):
+            try:
+                app.open_cs_window()
+            except SystemExit as e:
+                assert e.code == 0, "it ends cleanly, which the old app's hand-over counts as a success"
+                return started[0] if started else 'exited'
+        assert not started
+        return None
+
+    assert opened() is None, 'without a C# window beside it, the Qt window'
+    open(cs_exe, 'wb').close()
+    cmd, env = opened(argv=['-u', '--page', 'builds'])
+    assert cmd == [cs_exe, '--page', 'builds'], cmd
+    assert env.get('THREEDII_HANDED_OVER') == '1', 'still marked handed over, so the C# window does not hand over again'
+    assert not any(k.startswith(('_PYI_', 'THREEDII_ROOT')) for k in env), "nor this exe's bootloader state or engine"
+    assert opened(exe=os.path.join(newer, '3Dii U Builder (safe mode).exe')) is None, 'safe mode is the Qt window drawn without the card'
+    assert opened(os_name='posix') is None, 'Linux keeps the Qt window'
+
+    def fails(*a, **k):
+        raise OSError('blocked')
+    assert opened(popen=fails) is None, 'a C# window that will not start: the Qt window'
+    print('C# window by default ok')
+
+    # The Linux app's OpenSSL (built on Fedora) is pointed at the system's own certificates, wherever the distribution keeps them
+    def certificates(present, environ=None, frozen=True, os_name='posix'):
+        environ = {} if environ is None else environ
+        with mock.patch.object(app, 'FROZEN', frozen), mock.patch.object(app.os, 'name', os_name):
+            app.system_certificates(environ, exists=lambda p: p in present)
+        return environ
+
+    manjaro = {'/etc/ssl/cert.pem', '/etc/ssl/certs'}
+    assert certificates(manjaro) == {'SSL_CERT_FILE': '/etc/ssl/cert.pem', 'SSL_CERT_DIR': '/etc/ssl/certs'}, 'Manjaro'
+    ubuntu = {'/etc/ssl/certs/ca-certificates.crt', '/etc/ssl/certs'}
+    assert certificates(ubuntu)['SSL_CERT_FILE'] == '/etc/ssl/certs/ca-certificates.crt', 'Ubuntu'
+    fedora = {'/etc/pki/tls/certs/ca-bundle.crt', '/etc/pki/tls/certs'}
+    assert certificates(fedora) == {'SSL_CERT_FILE': '/etc/pki/tls/certs/ca-bundle.crt', 'SSL_CERT_DIR': '/etc/pki/tls/certs'}, 'Fedora'
+    assert certificates(manjaro, {'SSL_CERT_FILE': '/mine.pem'})['SSL_CERT_FILE'] == '/mine.pem', "a player's own choice stays"
+    assert certificates(set()) == {}, 'nothing found: nothing set'
+    assert certificates(manjaro, os_name='nt') == {} and certificates(manjaro, frozen=False) == {}, 'Windows and a source checkout: as they are'
+    print('Linux certificates ok')
 finally:
     resolved = Path(base).resolve()
     assert resolved.parent == Path(tempfile.gettempdir()).resolve() and resolved.name.startswith('app-cache-safety-')
     shutil.rmtree(base)
+
+# a Mac's .app keeps the engine in Contents/Resources; everywhere else it is beside the executable
+import updater  # noqa: E402
+real_platform, real_exe = sys.platform, sys.executable
+try:
+    inside = os.path.abspath(os.path.join('x', 'B.app', 'Contents', 'MacOS'))
+    sys.executable = os.path.join(inside, 'B')
+    assert app.app_folder() == updater.running_from() == inside or real_platform == 'darwin'
+    sys.platform = 'darwin'
+    assert app.app_folder() == updater.running_from() == os.path.join(os.path.dirname(inside), 'Resources')
+finally:
+    sys.platform, sys.executable = real_platform, real_exe
+print('Mac app folder ok')
+
+# Windows paths can use an 8.3 alias, or their original name when the ANSI code page can represent it.
+if os.name == 'nt':
+    base = tempfile.mkdtemp(prefix='plain-path-')
+    try:
+        assert app.plain_path(base) == base  # already plain: as it is
+        for name in ('José', 'Łukasz', '山田', os.path.join('Łukasz', 'two words', 'Ółą')):
+            folder = os.path.join(base, name)
+            ansi = folder.encode('mbcs', errors='replace').decode('mbcs') == folder
+            with mock.patch.object(os.path, 'samefile', return_value=False):
+                assert app.plain_path(folder) == (folder if ansi else ''), folder
+            plain = app.plain_path(folder)
+            if plain:
+                assert os.path.samefile(plain, folder) and (plain.isascii() or ansi), (name, plain)
+            else:
+                assert not ansi, name
+    finally:
+        shutil.rmtree(base)
+    print('plain folder names ok')

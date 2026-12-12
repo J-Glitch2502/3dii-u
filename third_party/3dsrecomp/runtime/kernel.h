@@ -135,8 +135,8 @@ struct Thread : WaitObject {
     s32 wait_index = 0;
     u64 wait_gen = 0;
     u32 arb_addr = 0;
-    Object *arb = nullptr;
-    // what it's doing under the kernel lock, for lock_soon's report: the SVC it's in (-1: none) and, in a service call, the service and command
+    ObjPtr arb;
+    // Active SVC and service command, guarded by kmutex.
     s32 in_svc = -1;
     const char *in_service = nullptr;
     u32 in_cmd = 0;

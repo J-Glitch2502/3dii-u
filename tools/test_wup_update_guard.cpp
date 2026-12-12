@@ -18,6 +18,7 @@ int main(int argc,char **argv) {
     write("menu_enabled.txt","0\r\n");assert(!menu_enabled(dir.string(),true));
     write("menu_enabled.txt","1\n");assert(menu_enabled(dir.string(),false));
     write("menu_enabled.txt","0\n");assert(!menu_enabled(dir.string(),true));
+    write("circle_pad_pro.txt","0\n");assert(!option_enabled(dir.string(),"circle_pad_pro.txt",true));assert(option_enabled(dir.string(),"absent.txt",true));
     write("menu_enabled.txt","bad");assert(menu_enabled(dir.string(),true));
     std::filesystem::remove_all(dir);
 }

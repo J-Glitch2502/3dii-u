@@ -31,6 +31,7 @@ import decrypt
 import dumps
 import jingle
 import mods
+import modsite
 import multiplayer
 import pipeline
 import saveedit
@@ -44,6 +45,8 @@ APP, VERSION = credits.APP, credits.VERSION
 HERE = os.path.dirname(os.path.abspath(__file__))
 FROZEN = getattr(sys, 'frozen', False)
 WIN = sys.platform == 'win32'
+MAC = sys.platform == 'darwin'
+OPENER = 'open' if MAC else 'xdg-open'  # what shows a folder, where it isn't Windows
 NO_WINDOW = 0x08000000 if WIN else 0  # the build's compilers would each open a console window otherwise
 DUMPS = '3DS games (*.3ds *.cci *.cia *.cxi *.app);;All files (*.*)'
 DUMP_EXTS = ('.3ds', '.cci', '.cia', '.cxi', '.app')
@@ -58,7 +61,6 @@ NO_GAME_SOUND = 'Default'  # a game without a start-up sound of its own: the one
 CUSTOM = 'Custom'  # a picture or sound the player chose
 BOOT_SOUND = os.path.join(os.path.dirname(pipeline.ARCHIVES), 'boot_sound.btsnd')  # where every build picks it up (tools/make_game_title.py)
 GAME_SOUNDS = os.path.join(os.path.dirname(BOOT_SOUND), 'boot_sounds')  # a game's own, <title id>.btsnd
-LIBRARY_MAX = 40  # games the Games page remembers
 # What each of "Your Files" is and how to get it from your own consoles: the Info buttons, and the message when one is missing.
 # Testers asked what the system files were and how to get seeddb.bin (Nov 9 and 10).
 HELP = {
@@ -91,6 +93,9 @@ HELP = {
 
 
 # ---- settings, the PC's drives, and words for what was chosen
+STORE = dict(storeState='', storeText='', storeGame='', storeSearch='', storeGames=[], storeMods=[], storeFiles=[], storeMod=0, storePage=1, storeMore=False, storeBusy=False)
+
+
 def settings_file():
     base = os.environ.get('APPDATA') if WIN else os.path.join(os.path.expanduser('~'), '.config')
     return os.path.join(base or HERE, APP, 'settings.json')
@@ -98,6 +103,10 @@ def settings_file():
 
 def covers_folder():
     return os.path.join(os.path.dirname(settings_file()), 'covers')
+
+
+def mods_folder():
+    return os.path.join(os.path.dirname(settings_file()), 'mods')
 
 
 FROM_SGDB, FROM_TDB = 'SteamGridDB', 'GameTDB'
@@ -138,7 +147,8 @@ def save_settings(s):
 # ---- the window's languages: lang/<code>.json maps each English text of the window to its translation. A text missing there stays English,
 # so a translation can grow a piece at a time. "system" follows Windows' display language.
 LANG_DIR = os.path.join(HERE, 'lang')
-LANGUAGE_NAMES = {'en': 'English', 'nl': 'Nederlands'}
+LANGUAGE_NAMES = {'en': 'English', 'nl': 'Nederlands', 'fr': 'Français', 'es': 'Español', 'de': 'Deutsch',
+                  'ja': '日本語', 'zh': '简体中文', 'ko': '한국어', 'pt': 'Português (Brasil)', 'it': 'Italiano', 'ru': 'Русский', 'pl': 'Polski'}
 
 
 def ui_languages():
@@ -185,8 +195,52 @@ def faq_for(code):
 
 # ---- the compatibility list, fresh from GitHub: new playtests reach the window without a new app. Kept beside the settings with the app version
 # that fetched it, so a newer app starts again from the list it ships.
+PLAY_RESULTS = {'great': 'Plays great', 'issues': 'Plays, with issues', 'broken': "Doesn't work"}  # App.reportPlay's answers
+PLAY_ON = {'wiiu': 'Wii U', 'cemu': 'Cemu', 'both': 'Wii U and Cemu'}  # where it was played (tools/compat_from_issue.py reads these back)
+
+
+def playtest_body(h, result, notes, on):
+    """a playtest report's text on GitHub: fields tools/compat_from_issue.py reads back once the team approves the report (the label
+    compat-approved), the notes last. h is a history entry; result a PLAY_RESULTS key; on a PLAY_ON key."""
+    return (f'**Game:** {h.get("name", "")} (`{h.get("title", "").upper()}`)\n**Builder:** {h.get("version", VERSION)}\n'
+            f'**Built:** {h.get("when", "")}\n**How it played:** {PLAY_RESULTS[result]}\n**On:** {PLAY_ON[on]}\n\n'
+            f'**Notes:**\n{private(notes.strip()) or "(none)"}\n')
+# the window's own choices (ui/Main.qml, and the C# window's Prefs): Your games' order and filter, and the colour themes (Main.qml's themes)
+LIBRARY_SORTS = ('added', 'name', 'status', 'built')
+LIBRARY_FILTERS = ('all', 'favorites', 'plays', 'built', 'notbuilt', 'outdated')
+COLOR_THEMES = ('default', 'ocean', 'forest', 'sunset', 'berry', 'console', 'handheld')
+# What's new: shown once, after an update, to a player who used an earlier version (never on a first start, which has the setup wizard).
+# English here; each window translates it (lang/<code>.json). 'cs': only in the C# window, the one it is about.
+NEWS_VERSION = '2.2.0'
+NEWS = (
+    ('', 'Now on Mac',
+     '3Dii U Builder runs on Macs with an Apple chip (M1 or newer) now, with the same window and builds. Its download is the .dmg on the releases page.'),
+    ('', 'Mods',
+     "Give a game mods in its Mods section: for Luma3DS, Azahar or Citra, loose game files, .xdelta patches and texture packs. A mod's code is recompiled with the game, so it plays at full speed."),
+    ('', 'Mods from GameBanana',
+     "Under More mods, find a game's mods on GameBanana and download them straight into its list."),
+    ('', 'Mods for your version',
+     'A mod with a folder for each version of the game gets the right one, and the Builder warns when a mod was made for another version.'),
+    ('', 'The Wii U keyboard',
+     "When a game asks for text, it now opens the Wii U's own keyboard. The GamePad overlay can still be chosen in the game's menu."),
+    ('', 'Start-up sound',
+     "A game's start-up sound now plays as it starts, on the Wii U and in Cemu."),
+    ('', 'Game menu button',
+     'The game menu opens with a click of the left stick, so ZL+ZR stays with the game (drifting in Mario Kart 7). ZL+ZR can still be chosen in Settings.'),
+)
 COMPAT_URL = 'https://raw.githubusercontent.com/J-Glitch2502/3dii-u/main/builder/compat.json'
-HISTORY_MAX = 40  # builds the Builds page remembers
+HISTORY_MAX = 40  # builds the Builds page remembers, besides each game's last one (trim_history)
+
+
+def trim_history(history):
+    """the newest builds, and of the older ones each game's last and last good one: the library says from these which games are built"""
+    kept, seen = [], set()
+    for i, h in enumerate(history):
+        keys = {(h.get('path'), 'last')} | ({(h.get('path'), 'ok')} if h.get('ok') else set())
+        if i < HISTORY_MAX or keys - seen:
+            kept.append(h)
+        seen |= keys
+    return kept
 
 
 def compat_cache():
@@ -234,7 +288,9 @@ def emulator_folders(everywhere=True):
     or a copy of one. A Miitopia built without them stopped on the console, the files being in such a copy in Downloads (Nov 9)."""
     home = os.path.expanduser('~')
     base = os.environ.get('APPDATA', '') if WIN else os.path.join(home, '.local', 'share')
-    names = ('Azahar', 'Citra', 'Lime3DS') if WIN else ('azahar-emu', 'citra-emu', 'lime3ds-emu')
+    if MAC:
+        base = os.path.join(home, 'Library', 'Application Support')
+    names = ('Azahar', 'Citra', 'Lime3DS') if WIN or MAC else ('azahar-emu', 'citra-emu', 'lime3ds-emu')
     found = [p for p in (os.path.join(base, n) for n in names) if dumps.nand_titles(p)]
     if not everywhere:
         return found
@@ -313,6 +369,35 @@ def wiiu_card(path):
     return os.path.isdir(os.path.join(path, 'wiiu'))
 
 
+@functools.lru_cache(maxsize=64)
+def mac_card(path, device):
+    """Whether a Mac's volume can be a Wii U's card: on a card or USB reader, as diskutil tells it; None for any other disk, a disk image or a
+    backup disk among them. device, the volume's number, makes a card put in later at the same path asked about anew."""
+    import plistlib
+    try:
+        info = plistlib.loads(subprocess.run(['/usr/sbin/diskutil', 'info', '-plist', path], capture_output=True, timeout=10).stdout)
+    except (OSError, ValueError, subprocess.SubprocessError, plistlib.InvalidFileException):
+        return None
+    if info.get('BusProtocol') == 'Disk Image' or info.get('FilesystemType') not in ('msdos', 'exfat'):
+        return None
+    if info.get('RemovableMedia'):
+        return True
+    return None if info.get('Internal') else False
+
+
+def mac_cards(volumes='/Volumes'):
+    found = []
+    for name in sorted(os.listdir(volumes)) if os.path.isdir(volumes) else []:
+        path = os.path.join(volumes, name)
+        try:
+            removable = None if os.path.islink(path) or not os.path.ismount(path) else mac_card(path, os.stat(path).st_dev)  # the link: this Mac's own disk
+        except OSError:
+            continue
+        if removable is not None:
+            found.append((path, removable))
+    return found
+
+
 def sd_cards():
     """(path, removable) for removable drives and card readers' disks: the ones already set up for a Wii U first, then removable ones"""
     found = []
@@ -326,6 +411,8 @@ def sd_cards():
             kind = k32.GetDriveTypeW(root)
             if kind == DRIVE_REMOVABLE or (kind == DRIVE_FIXED and card_reader_disk(k32, root)):
                 found.append((root, kind == DRIVE_REMOVABLE))
+    elif MAC:
+        found = mac_cards()
     else:
         user = os.environ.get('USER', '')
         for base in (f'/media/{user}', f'/run/media/{user}'):
@@ -368,6 +455,25 @@ def icon_url(rows):
         for x, (r, g, b) in enumerate(row):
             img.setPixel(x, y, QColor(r, g, b).rgb())
     return png_url(img)
+
+
+def library_entry(d, name):
+    """a game as the library keeps it in the settings. Its icon is a file of its own: hundreds of them in settings.json made it megabytes,
+    which an antivirus read through at every start"""
+    tid, icon = f'{d.title_id:016x}', icon_url(d.icon) if d.icon else ''
+    if icon:
+        png = base64.b64decode(icon.split(',', 1)[1])
+        path = os.path.join(covers_folder(), f'icon_{tid}_{hashlib.sha1(png).hexdigest()[:12]}.png')
+        try:
+            if not os.path.isfile(path):
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path + '.part', 'wb') as f:
+                    f.write(png)
+                os.replace(path + '.part', path)
+            icon = QUrl.fromLocalFile(path).toString()
+        except OSError:
+            pass  # kept in the settings then
+    return dict(path=d.path, name=name, id=tid, product=d.product or '', icon=icon)
 
 
 def draw_icon(size):
@@ -420,6 +526,341 @@ def theme():
             'modern': {'light': modern_light, 'dark': modern_dark}}
 
 
+ART_BEZEL = 'Game art'  # the bezel line's word for one made from the game's art
+
+
+def art_bezel(source, out, icon=None, case_scan=False):
+    """A GamePad bezel made from a game's art, written to out as a PNG of 854x480: the picture filling it, softly blurred and dimmed, so the
+    screens in its middle stand out and the black beside them becomes the game's colours. source: a picture's path; icon: the game's own
+    icon's rows, for a game with no picture. Whether it could be made."""
+    from PySide6.QtGui import QLinearGradient, QPainter
+    w, h = 854, 480
+    src = QImage(source) if source else QImage()
+    if src.isNull() and icon:
+        src = QImage(len(icon[0]), len(icon), QImage.Format_RGB32)
+        for y, row in enumerate(icon):
+            for x, (r, g, b) in enumerate(row):
+                src.setPixel(x, y, QColor(r, g, b).rgb())
+    if src.isNull():
+        return False
+    if case_scan:  # a GameTDB scan of the case's front: its white NINTENDO 3DS band on the right and the rating along the bottom left out
+        src = src.copy(0, 0, int(src.width() * 0.885), int(src.height() * 0.9))
+    cover = src.scaled(w, h, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+    cover = cover.copy((cover.width() - w) // 2, (cover.height() - h) // 2, w, h)
+    # a light blur: down to a third and up smooth, twice. The GamePad shows only the strips beside its screens, so the art stays known there
+    soft = cover
+    for size in (w // 3, w // 4):
+        soft = soft.scaled(size, max(1, size * h // w), Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+        soft = soft.scaled(w, h, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+    canvas = QImage(w, h, QImage.Format_RGB32)
+    canvas.fill(QColor(0, 0, 0))
+    painter = QPainter(canvas)
+    painter.setRenderHint(QPainter.SmoothPixmapTransform)
+    painter.drawImage(0, 0, soft)
+    painter.fillRect(0, 0, w, h, QColor(0, 0, 0, 70))  # dimmed: the game's screens stay what the eye goes to
+    for x0, x1 in ((0, 140), (w, w - 140)):  # and darker towards the edges, as a frame
+        g = QLinearGradient(x0, 0, x1, 0)
+        g.setColorAt(0, QColor(0, 0, 0, 120))
+        g.setColorAt(1, QColor(0, 0, 0, 0))
+        painter.fillRect(min(x0, x1), 0, 140, h, g)
+    painter.end()
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    return canvas.save(out, 'PNG')
+
+
+# ---- the window's log and how it's drawn. Some PCs showed only a white window (an RX 580, 2026-11-30): Qt draws through Direct3D 11 on a
+# render thread of its own, which some AMD drivers and overlays don't take. So the window draws on its own thread ("basic"), and a window that
+# draws nothing starts again in the next mode, kept in the settings: Direct3D, then OpenGL, then Qt's software painter (light, no effects).
+GRAPHICS = ('auto', 'opengl', 'software')
+GRAPHICS_ENV = ('QSG_RENDER_LOOP', 'QSG_RHI_BACKEND', 'QT_QUICK_BACKEND', 'QSG_INFO')
+set_by_us = set()  # the variables graphics() set, left out when the app starts itself again
+
+
+def log_path():
+    return os.path.join(os.path.dirname(settings_file()), 'window.log')
+
+
+def log(line):
+    """a line in window.log: the PC, how the window is drawn, Qt's warnings and errors, and a crash's traceback. Opened for each line and
+    closed again, so the file is never held: another program can read it, and its folder be removed. Never fails."""
+    try:
+        path = log_path()
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        if os.path.isfile(path) and os.path.getsize(path) > 1 << 20:  # the last start's and this one's, not every start's
+            os.replace(path, path[:-4] + '.old.log')
+        with open(path, 'a', encoding='utf-8') as f:
+            f.write(time.strftime('%Y-%m-%d %H:%M:%S ') + private(str(line)).rstrip() + '\n')
+    except Exception:
+        pass
+
+
+def main_graphics_card():
+    """(name, PCI vendor number) of the card that drives the main screen, read from Windows before Qt starts; ('', '') where it can't be
+    told. Qt draws through that card unless told otherwise."""
+    if not WIN:
+        return '', ''
+    import ctypes
+    from ctypes import wintypes
+
+    class DISPLAY_DEVICEW(ctypes.Structure):
+        _fields_ = [('cb', wintypes.DWORD), ('DeviceName', wintypes.WCHAR * 32), ('DeviceString', wintypes.WCHAR * 128),
+                    ('StateFlags', wintypes.DWORD), ('DeviceID', wintypes.WCHAR * 128), ('DeviceKey', wintypes.WCHAR * 128)]
+    try:
+        user32 = ctypes.WinDLL('user32')
+        for i in range(64):
+            d = DISPLAY_DEVICEW()
+            d.cb = ctypes.sizeof(d)
+            if not user32.EnumDisplayDevicesW(None, i, ctypes.byref(d), 0):
+                break
+            if d.StateFlags & 0x4:  # DISPLAY_DEVICE_PRIMARY_DEVICE
+                vendor = d.DeviceID.upper().split('VEN_', 1)[1][:4] if 'VEN_' in d.DeviceID.upper() else ''
+                return d.DeviceString, vendor
+    except (OSError, AttributeError, ValueError):
+        pass
+    return '', ''
+
+
+def graphics(st):
+    """sets how Qt draws the window, before it starts, from the settings' mode; a variable the player set by hand is left as it is. The mode."""
+    mode = st.get('graphics', 'auto')
+    mode = mode if mode in GRAPHICS else 'auto'
+    wanted = {'QSG_RENDER_LOOP': 'basic', 'QSG_INFO': '1'}  # one thread, and Qt says which card and which API it took (into the log)
+    if mode == 'opengl':
+        wanted['QSG_RHI_BACKEND'] = 'opengl'
+    elif mode == 'software':
+        wanted['QT_QUICK_BACKEND'] = 'software'
+    for k, v in wanted.items():
+        if k not in os.environ:
+            os.environ[k] = v
+            set_by_us.add(k)
+    return mode
+
+
+# Qt's Windows plugin (qwindows.dll, Qt 6.12) asks mscms.dll for each screen's colour profile. Wine and Proton have those four functions as
+# stubs that end the process when called, so the Builder never opened under Steam Proton with Qt 6.12. Under Wine only, they are made to
+# answer "no profile" before Qt starts: Qt then takes sRGB, as a real Windows without a profile gives it. On Windows nothing is touched.
+WINE_COLOR_FUNCTIONS = ('GetColorProfileFromHandle', 'CloseColorProfile', 'WcsCreateIccProfile', 'OpenColorProfileW')
+
+
+def under_wine():
+    if not WIN:
+        return False
+    import ctypes
+    try:
+        return hasattr(ctypes.WinDLL('ntdll'), 'wine_get_version')
+    except (OSError, AttributeError):
+        return False
+
+
+def quiet_wine_color_profiles():
+    """Under Wine: each of mscms.dll's WINE_COLOR_FUNCTIONS answers 0 (no profile, failure) instead of aborting. The names patched."""
+    if not under_wine():
+        return []
+    import ctypes
+    from ctypes import wintypes
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    kernel.GetProcAddress.restype = ctypes.c_void_p
+    kernel.GetProcAddress.argtypes = [wintypes.HMODULE, ctypes.c_char_p]
+    kernel.VirtualProtect.argtypes = [ctypes.c_void_p, ctypes.c_size_t, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
+    kernel.FlushInstructionCache.argtypes = [wintypes.HANDLE, ctypes.c_void_p, ctypes.c_size_t]
+    kernel.GetCurrentProcess.restype = wintypes.HANDLE
+    try:
+        mscms = ctypes.WinDLL('mscms')  # the same module Qt's plugin links when it loads
+    except OSError:
+        return []
+    answer = b'\x31\xc0\xc3' if ctypes.sizeof(ctypes.c_void_p) == 8 else b'\x31\xc0\xc2\x08\x00'  # xor eax,eax; ret
+    patched = []
+    for name in WINE_COLOR_FUNCTIONS:
+        address = kernel.GetProcAddress(mscms._handle, name.encode())
+        if not address:
+            continue
+        old = wintypes.DWORD()
+        if kernel.VirtualProtect(address, len(answer), 0x40, ctypes.byref(old)):  # PAGE_EXECUTE_READWRITE
+            ctypes.memmove(address, answer, len(answer))
+            kernel.VirtualProtect(address, len(answer), old.value, ctypes.byref(old))
+            kernel.FlushInstructionCache(kernel.GetCurrentProcess(), address, len(answer))
+            patched.append(name)
+    return patched
+
+
+def drawn_mode(st):
+    """how this window is drawn: the settings' mode, or software where Qt was told so from outside (the safe-mode exe, app.py, or a
+    variable set by hand), which can't draw the effects"""
+    if os.environ.get('QT_QUICK_BACKEND') == 'software':
+        return 'software'
+    return st.get('graphics') if st.get('graphics') in GRAPHICS else 'auto'
+
+
+def starting_mode(st):
+    """The settings for this start: a mode whose last start never drew its window (closed by hand, or it crashed) gives way to the next one,
+    and this start is marked as not drawn yet (App.windowShown clears it). Saved; returned. Every card starts in automatic; a PC whose window
+    stays white has "3Dii U Builder (safe mode).exe" (app.py)."""
+    mode = st.get('graphics') if st.get('graphics') in GRAPHICS else 'auto'
+    st['graphics'] = mode
+    if st.get('graphics_pending') == mode and mode != GRAPHICS[-1]:
+        later = GRAPHICS[GRAPHICS.index(mode) + 1]
+        log(f'the last start in {mode} drew nothing: now {later}')
+        mode = st['graphics'] = later
+    st['graphics_pending'] = mode
+    save_settings(st)
+    return st
+
+
+watchdog = None  # the open log file faulthandler writes into while the first frame is awaited
+first_frame = threading.Event()
+
+
+def watch_start(seconds=15):
+    """If the window hasn't drawn its first frame after seconds, every thread's Python stack goes into window.log, from a thread of
+    faulthandler's own: it shows where a start hangs, even one stuck in a graphics driver. The main thread's native stack follows, sampled a
+    few times (nativestack.py): a start stuck inside Qt, in win.show() say, shows there in which function, and whether it waits or loops.
+    App.windowShown calls it off."""
+    global watchdog
+    import faulthandler
+    import nativestack
+    first_frame.clear()
+    try:
+        watchdog = open(log_path(), 'a', encoding='utf-8')
+        watchdog.write(time.strftime('%Y-%m-%d %H:%M:%S ') + f'watching the start: a stack follows if no frame comes in {seconds} s\n')
+        watchdog.flush()
+        faulthandler.dump_traceback_later(seconds, repeat=False, file=watchdog)
+    except (OSError, ValueError, RuntimeError):
+        watchdog = None
+    main = nativestack.open_current_thread()
+    if main:
+        threading.Thread(target=watch_native, args=(main, seconds + 1), daemon=True).start()
+
+
+def watch_native(main, seconds, samples=4):
+    """the main thread's native stack, after seconds without a first frame: the first sample whole, the later ones where they differ"""
+    import nativestack
+    if first_frame.wait(seconds):
+        return
+    last = None
+    for i in range(samples):
+        if first_frame.is_set():
+            return
+        try:
+            stack = nativestack.describe(main)
+        except Exception as e:  # a diagnosis never takes the app down
+            log(f'native stack could not be read: {e!r}')
+            return
+        if stack == last:
+            log(f'native stack of the main thread, sample {i + 1}: the same')
+        else:
+            log(f'native stack of the main thread, sample {i + 1}:\n' + '\n'.join('    ' + f for f in stack))
+        last = stack
+        time.sleep(1.5)
+    if not first_frame.is_set():
+        recover_from_hang()
+
+
+# A window that never draws its first frame, even with Qt's software painter, was cured on players' PCs by deleting settings.json (one from
+# 1.0.x, issue #124): something in the old settings stops Qt Quick inside win.show(). The watchdog then does that for them, once: the old
+# file is kept beside as a backup, the settings a player can't easily set again stay, and the app starts anew. RESET_ENV keeps it to once.
+RESET_ENV = '3DIIU_SETTINGS_RESET'
+SAFE_SETTINGS = ('keys', 'otp', 'system', 'folder', 'card', 'target', 'sgdb_key', 'language', 'theme', 'wiiu_address', 'build_folder')
+
+
+def reset_settings():
+    """the settings set aside: settings.json copied to settings.before-reset-<time>.json, and only SAFE_SETTINGS kept. (backup, the names of
+    the settings left out); (None, []) when there's nothing to set aside"""
+    path = settings_file()
+    if not os.path.isfile(path):
+        return None, []
+    old = load_settings()
+    backup = os.path.join(os.path.dirname(path), time.strftime('settings.before-reset-%Y%m%d-%H%M%S.json'))
+    shutil.copyfile(path, backup)
+    keep = {k: old[k] for k in SAFE_SETTINGS if k in old}
+    save_settings(keep)
+    return backup, sorted(set(old) - set(keep))
+
+
+def recover_from_hang():
+    """the window still drew nothing: once, the settings set aside and the app started again (with RESET_ENV, so it tells what happened
+    and never does it twice); this process, stuck in Qt, then ends"""
+    if os.environ.get(RESET_ENV) or not FROZEN:
+        log('the window drew nothing: the settings were already set aside once, or this is a run from the source; left as it is')
+        return
+    try:
+        backup, dropped = reset_settings()
+        if not backup:
+            log('the window drew nothing, with no settings to set aside')
+            return
+        log(f'the window drew nothing: settings set aside in {os.path.basename(backup)}; left out: {", ".join(dropped) or "nothing"}; starting again')
+        env = restart_env()
+        env[RESET_ENV] = backup
+        subprocess.Popen([sys.executable] + sys.argv[1:], env=env, creationflags=0x00000008 if WIN else 0)
+    except Exception as e:  # whatever goes wrong here, the stuck window is no worse off
+        log(f'setting the settings aside failed: {e!r}')
+        return
+    os._exit(0)
+
+
+def watch_end():
+    global watchdog
+    import faulthandler
+    first_frame.set()
+    try:
+        faulthandler.cancel_dump_traceback_later()
+    except Exception:
+        pass
+    if watchdog:
+        try:
+            watchdog.close()
+        except OSError:
+            pass
+        watchdog = None
+
+
+def start_logging(qt, mode):
+    """window.log from here on: what PC and which Qt, the mode, then every message of Qt's and an uncaught exception's traceback"""
+    import platform
+    from PySide6 import __version__ as pyside
+    from PySide6.QtCore import qInstallMessageHandler, QtMsgType
+    log(f'---- {APP} {VERSION} ({updater.own_tag() or "test build"}) on {platform.platform()}, Python {platform.python_version()}, '
+        f'PySide6 {pyside}')
+    log(f'graphics: {drawn_mode({"graphics": mode})}; ' + ', '.join(f'{k}={os.environ[k]}' for k in GRAPHICS_ENV if k in os.environ))
+    for screen in qt.screens():
+        log(f'screen {screen.name()}: {screen.size().width()}x{screen.size().height()} at {screen.devicePixelRatio():g}x')
+    kinds = {QtMsgType.QtDebugMsg: 'debug', QtMsgType.QtInfoMsg: 'info', QtMsgType.QtWarningMsg: 'warning', QtMsgType.QtCriticalMsg: 'error',
+             QtMsgType.QtFatalMsg: 'fatal'}
+    previous = None
+
+    def handler(kind, context, message):
+        if kind != QtMsgType.QtDebugMsg or 'scenegraph' in (context.category or '') or message.startswith(('Using ', 'Graphics API', 'Adapter')):
+            log(f'qt {kinds.get(kind, kind)}: {message}')
+        if previous:
+            previous(kind, context, message)
+    previous = qInstallMessageHandler(handler)
+    hook = sys.excepthook
+
+    def crashed(kind, value, tb):
+        import traceback
+        log('crash:\n' + ''.join(traceback.format_exception(kind, value, tb)))
+        hook(kind, value, tb)
+    sys.excepthook = crashed
+
+
+def restart_env():
+    """the environment for starting this app again: without the bootloader's state, nor the drawing variables it set itself"""
+    env = updater.fresh_env()
+    for k in set_by_us:
+        env.pop(k, None)
+    return env
+
+
+def start_again():
+    """this app, started anew with the same arguments (it reads the settings again); whether it started"""
+    argv = [sys.executable] + (sys.argv[1:] if FROZEN else sys.argv)
+    try:
+        subprocess.Popen(argv, env=restart_env(), creationflags=0x00000008 if WIN else 0)  # DETACHED_PROCESS: it outlives this one
+        return True
+    except OSError as e:
+        log(f'starting again failed: {e}')
+        return False
+
+
 def build_compat_list(compat):
     """Unified cross-platform compatibility records for Wii U and Cemu."""
     wiiu = {program_id: g for program_id, g in compat.items() if not program_id.startswith('_')}
@@ -429,7 +870,8 @@ def build_compat_list(compat):
     for program_id in wiiu.keys() | cemu.keys():
         console = wiiu.get(program_id, {})
         emulator = cemu.get(program_id, {})
-        name = (console or emulator)['name']
+        # a line without a name (a report's, 2026-12-06) must not cost people the whole list
+        name = console.get('name') or emulator.get('name') or compat.get(program_id, {}).get('name') or program_id
         if console.get('edition'):
             name += f' ({console["edition"]})'
         rows.append(dict(name=name, program_id=program_id,
@@ -469,6 +911,7 @@ class App(QObject):
     updateEvent = Signal(str, object)  # what, value: from the updater's worker threads, the value passed as it is
     logChanged = Signal()
     destWanted = Signal()  # build() has nowhere to put the game: the window brings its choice into view
+    buildEnded = Signal(bool, str)  # a build ended (built, the game's name): the Qt window's card with what to do next
 
     # Each property has a signal of its own (<name>Changed), sent only when its value changes: the window then redoes what shows that one,
     # not everything at every set() (one signal for all made opening a game take seconds, the compatibility list rebuilt twenty times).
@@ -482,7 +925,7 @@ class App(QObject):
     hasGame, gameName, maker, badge, known = _p(bool, 'hasGame'), _p(str, 'gameName'), _p(str, 'maker'), _p(str, 'badge'), _p(bool, 'known')
     note, meta, icon = _p(str, 'note'), _p(str, 'meta'), _p(str, 'icon')
     updateText, hasUpdate, dlcText, hasDlc = _p(str, 'updateText'), _p(bool, 'hasUpdate'), _p(str, 'dlcText'), _p(bool, 'hasDlc')
-    modText, hasMod = _p(str, 'modText'), _p(bool, 'hasMod')
+    modText, hasMod, mods = _p(str, 'modText'), _p(bool, 'hasMod'), _p('QVariantList', 'mods')
     artText, hasArt, artUrl, artOwn = _p(str, 'artText'), _p(bool, 'hasArt'), _p(str, 'artUrl'), _p(bool, 'artOwn')
     iconText, hasIconArt, iconArtUrl, tileUrl = _p(str, 'iconText'), _p(bool, 'hasIconArt'), _p(str, 'iconArtUrl'), _p(str, 'tileUrl')
     bezelText, hasBezel = _p(str, 'bezelText'), _p(bool, 'hasBezel')
@@ -495,6 +938,7 @@ class App(QObject):
     menuShortcut = _p(str, 'menuShortcut')
     menuButtons = Property('QVariantList', lambda self: list(pipeline.MENU_BUTTONS), constant=True)
     gameLanguage = _p(str, 'gameLanguage')
+    circlePadPro, separateMod, vanillaSave, ownName = _p(bool, 'circlePadPro'), _p(bool, 'separateMod'), _p(bool, 'vanillaSave'), _p(str, 'ownName')
     gameLanguages = Property('QVariantList', lambda self: ['Console default', *pipeline.LANGUAGES], constant=True)
     language, languages = _p(str, 'language'), _p('QVariantList', 'languages')
     library = _p('QVariantList', 'library')
@@ -526,21 +970,39 @@ class App(QObject):
     saveEditing, saveFiles, saveFile, saveHex = _p(bool, 'saveEditing'), _p('QVariantList', 'saveFiles'), _p(str, 'saveFile'), _p(str, 'saveHex')
     savePage, savePages, saveBackups, saveValue = _p(int, 'savePage'), _p(int, 'savePages'), _p('QVariantList', 'saveBackups'), _p(str, 'saveValue')
     saveFound, saveSize = _p(str, 'saveFound'), _p(int, 'saveSize')
+    # GameBanana's mods for the open game: storeState is '' (closed), looking, games (which one is it?), done or failed
+    storeState, storeText, storeGame, storeSearch = _p(str, 'storeState'), _p(str, 'storeText'), _p(str, 'storeGame'), _p(str, 'storeSearch')
+    storeGames, storeMods, storeFiles = _p('QVariantList', 'storeGames'), _p('QVariantList', 'storeMods'), _p('QVariantList', 'storeFiles')
+    storeMod, storePage, storeMore, storeBusy = _p(int, 'storeMod'), _p(int, 'storePage'), _p(bool, 'storeMore'), _p(bool, 'storeBusy')
     coverChoices, coverState = _p('QVariantList', 'coverChoices'), _p(str, 'coverState')
+    iconChoices, iconState = _p('QVariantList', 'iconChoices'), _p(str, 'iconState')
     wiiuAddress, wiiuState = _p(str, 'wiiuAddress'), _p(str, 'wiiuState')
     soundFx, soundMusic, fxVolume, musicVolume = _p(bool, 'soundFx'), _p(bool, 'soundMusic'), _p(int, 'fxVolume'), _p(int, 'musicVolume')
     libraryList = _p(bool, 'libraryList')
+    scanning = _p(bool, 'scanning')  # a folder is being read for games
+    # Your games' order and filter, the starred games and the colour theme, as the C# window has them (its window-cs.json); kept in settings.json
+    librarySort, libraryFilter, favorites = _p(str, 'librarySort'), _p(str, 'libraryFilter'), _p('QVariantList', 'favorites')
+    colorTheme, setupDone = _p(str, 'colorTheme'), _p(bool, 'setupDone')
+    news = _p('QVariantList', 'news')  # What's new since the version this player had (NEWS), in English; [] once seen
+    autoBezel, bezelUrl = _p(bool, 'autoBezel'), _p(str, 'bezelUrl')
+    graphicsMode, liteGraphics, graphicsPending = _p(str, 'graphicsMode'), _p(bool, 'liteGraphics'), _p(str, 'graphicsPending')
     for _name, _signal in _signals.items():
         locals()[_name + 'Changed'] = _signal  # a class body's namespace: each signal a member, as Qt needs
     del _p, _name, _signal
 
     def __init__(self):
         super().__init__()
+        updated = os.path.isfile(settings_file())  # an earlier version's settings: this player updated (else a first start)
         self.st = load_settings()
+        if not updated and self.st.get('news_seen') != NEWS_VERSION:
+            self.st['news_seen'] = NEWS_VERSION  # a new player gets the setup wizard, and this news never
+            save_settings(self.st)
         if not self.st.get('keys'):
             self.st['keys'] = decrypt.KEYS_DEFAULT
         decrypt.use_keys(self.st['keys'])
-        self.game = self.update = self.dlc = self.mod = self.art = self.icon_art = None  # the mod, the banner art and the icon art are paths
+        self.game = self.update = self.dlc = self.art = self.icon_art = None  # the banner art and the icon art are paths
+        self.store_turn, self.store_id = 0, None  # GameBanana: what's asked for now (an older answer is dropped), and the game's number there
+        self.mod_list = []  # the game's mods, in the order they go on: dict(path, on, what)
         self.bezel = None  # the GamePad's picture beside the screens, a path
         self.pad_art = self.game_sound = None  # the GamePad's start-up picture and the game's start-up sound (a .btsnd), paths
         self.save_in = None  # the folder of a 3DS save to pack into the build (saves.py)
@@ -553,7 +1015,7 @@ class App(QObject):
             compat = json.load(open(os.path.join(HERE, 'compat.json'), encoding='utf-8'))
         compat_list = build_compat_list(compat)
         self.compat_by_id = {row['program_id']: row for row in compat_list}
-        self.tray, self.compat_job, self.restoring = None, None, False
+        self.tray, self.compat_job, self.restoring, self.look_shown, self.files_of = None, None, False, None, {}
         self.vc_cache, self.vc_drawing = {}, set()  # vc_icon's
         language = self.st.get('language', 'system')
         language = language if language == 'system' or language in ui_languages() else 'system'
@@ -565,12 +1027,12 @@ class App(QObject):
         saved_version = self.st.get('wup_update_version')
         if type(saved_version) is not int or not 1 <= saved_version <= pipeline.wup_update.MAX_UPDATE_VERSION:
             saved_version = pipeline.wup_update.UPDATE_VERSION
-        self._s = dict(wupBaseVersion=pipeline.wup_update.BASE_VERSION, wupUpdateVersion=saved_version, hasGame=False, gameName='', gameLanguage='', language='', languages=self.gameLanguages, maker='', badge='', known=False, icon='', meta='',
+        self._s = dict(wupBaseVersion=pipeline.wup_update.BASE_VERSION, wupUpdateVersion=saved_version, hasGame=False, gameName='', gameLanguage='', circlePadPro=True, separateMod=False, vanillaSave=False, ownName='', language='', languages=self.gameLanguages, maker='', badge='', known=False, icon='', meta='',
                        menuStyle=self.st.get('menu_style') if self.st.get('menu_style') in ('classic', 'vc') else 'new',
                        vcMenuText='', vcMenuReady=False, vcMenuPreview='',
                        menuShortcut=shortcut if pipeline.valid_menu_shortcut(shortcut) else '',
                        note='Pick one of your 3DS games to start. The builder reads its name and icon, and asks about its update and DLC.',
-                       updateText='None', hasUpdate=False, dlcText='None', hasDlc=False, modText='None', hasMod=False, artText=NO_ART, hasArt=False, artUrl='', artOwn=False, iconText=NO_ART, hasIconArt=False, iconArtUrl='', tileUrl='', bezelText=NO_BEZEL, hasBezel=False, padArtText=NO_PAD_ART, hasPadArt=False, gameSoundText=NO_GAME_SOUND, hasGameSound=False, saveText=NO_SAVE, hasSave=False, artKeySet=bool(self.st.get('sgdb_key')), soundSet=os.path.isfile(BOOT_SOUND), artStyle=self.st.get('art_style', 'console'), gameMenu=self.st.get('game_menu', True) is not False, library=[], keysOk=False, keysNeeded=False, keysText='', otpOk=False,
+                       updateText='None', hasUpdate=False, dlcText='None', hasDlc=False, modText='None', hasMod=False, mods=[], artText=NO_ART, hasArt=False, artUrl='', artOwn=False, iconText=NO_ART, hasIconArt=False, iconArtUrl='', tileUrl='', scanning=False, bezelText=NO_BEZEL, hasBezel=False, padArtText=NO_PAD_ART, hasPadArt=False, gameSoundText=NO_GAME_SOUND, hasGameSound=False, saveText=NO_SAVE, hasSave=False, artKeySet=bool(self.st.get('sgdb_key')), soundSet=os.path.isfile(BOOT_SOUND), artStyle=self.st.get('art_style', 'console'), gameMenu=self.st.get('game_menu', True) is not False, library=[], keysOk=False, keysNeeded=False, keysText='', otpOk=False,
                        otpText='', sysOk=False, sysText='', outputFormat=self.st.get('output_format', 'wup') if self.st.get('output_format') in ('wup','wup-update','homebrew') else 'wup', homebrewParts=self.st.get('homebrew_parts', 'full') if self.st.get('homebrew_parts') in ('full','binary','shaders','both') else 'full', wupBaseText=self.st.get('wup_base_manifest') or 'Choose the .base.json from the installed full WUP', hasWupBase=bool(self.st.get('wup_base_manifest')), wupUpdateParts=self.st.get('wup_update_parts','both') if self.st.get('wup_update_parts') in ('binary','both') else 'both', target=self.st.get('target', 'card'), destText='', cards=[], building=False, view='form', stages=[],
                        stage=-1, failed=False, progress=0.0, detail='', log='', resultText='', where='', dialog=None, version=VERSION,
                        buildName='', queueItems=[], queuePending=0, queueRunning=False,
@@ -582,9 +1044,17 @@ class App(QObject):
                        uiLanguage=language, systemLanguage=system_language(), strings=ui_strings(shown_language),
                        history=[], notify=self.st.get('notify', True) is not False, compatState='', compatFetched=fetched,
                        saveEditing=False, saveFiles=[], saveFile='', saveHex='', savePage=0, savePages=0, saveBackups=[], saveValue='',
-                       saveFound='', saveFoundAt=-1, saveSize=0, coverChoices=[], coverState='', wiiuAddress=self.st.get('wiiu_address', ''), wiiuState='',
+                       saveFound='', saveFoundAt=-1, saveSize=0, coverChoices=[], coverState='', iconChoices=[], iconState='', **STORE, wiiuAddress=self.st.get('wiiu_address', ''), wiiuState='',
                        soundFx=self.st.get('sound_fx', True) is not False, soundMusic=self.st.get('sound_music', True) is not False,
-                       fxVolume=int(self.st.get('fx_volume', 70)), musicVolume=int(self.st.get('music_volume', 35)), libraryList=self.st.get('library_list', True) is not False)
+                       fxVolume=int(self.st.get('fx_volume', 70)), musicVolume=int(self.st.get('music_volume', 35)), libraryList=self.st.get('library_list', True) is not False,
+                       librarySort=self.st.get('library_sort') if self.st.get('library_sort') in LIBRARY_SORTS else 'added',
+                       libraryFilter=self.st.get('library_filter') if self.st.get('library_filter') in LIBRARY_FILTERS else 'all',
+                       favorites=[f for f in self.st.get('favorites', []) if isinstance(f, str)] if isinstance(self.st.get('favorites'), list) else [],
+                       colorTheme=self.st.get('color_theme') if self.st.get('color_theme') in COLOR_THEMES else 'default',
+                       setupDone=self.st.get('setup_done', False) is True, news=self.news_items(),
+                       autoBezel=self.st.get('auto_bezel', False) is True, bezelUrl='',
+                       graphicsMode=drawn_mode(self.st),
+                       liteGraphics=self.st.get('lite', False) is True or drawn_mode(self.st) == 'software', graphicsPending='')
         self.player = sounds.Player(os.path.join(os.path.dirname(settings_file()), 'sounds'))
         self.apply_sound()
         self.release, self.update_job, self.check_job, self.update_stop, self.shown, self.ask_again = None, None, None, threading.Event(), False, False
@@ -606,6 +1076,13 @@ class App(QObject):
         self.refresh_cards()
         self.refresh_files()
         self.refresh_build()
+        reset = os.environ.pop(RESET_ENV, '')
+        if reset:  # recover_from_hang: the last start drew no window, and the settings were set aside
+            log('started again with the settings set aside')
+            self.tell('Your old settings were set aside', "The window didn't open with them, so the Builder started again without "
+                      'them. Your keys, otp.bin, system files and folders are kept; your games list and the other options start fresh.\n\n'
+                      f'The old settings are kept in {reset}. Sending that file (without its SteamGridDB key) with a problem report helps '
+                      'find what stopped the window.', 'warn')
         if self._s['menuStyle'] == 'vc':
             self.vc_menu_status()
 
@@ -641,7 +1118,7 @@ class App(QObject):
         head = self.dialogs[0] if self.dialogs else None
         if head and head.get('tone') in ('warn', 'error'):
             self.player.play('error')
-        self.set(dialog={k: self.translate(v) if k in ('title', 'message', 'yes', 'no') else v for k, v in head.items() if k != 'flow'}
+        self.set(dialog={k: self.translate(v) if k in ('title', 'message', 'yes', 'no') else v for k, v in head.items() if k not in ('flow', 'then')}
                  if head else None)
 
     def translate(self, text):
@@ -677,7 +1154,9 @@ class App(QObject):
             return
         head = self.dialogs.pop(0)
         self.show_dialog()
-        if head['flow'] and self.flow:
+        if head.get('then'):
+            head['then'](yes)
+        elif head['flow'] and self.flow:
             self.step(yes)
 
     @Slot()
@@ -787,6 +1266,56 @@ class App(QObject):
         save_settings(self.st)
         self.set(gameLanguage=language, language=language)
 
+    @Slot(bool)
+    def setSeparateMod(self, on):
+        """Whether this game, built with mods, is installed beside the normal one (a title ID, name and save of its own)"""
+        if self.game:
+            self.st.setdefault('separate_mods', {})[f'{self.game.title_id:016x}'] = bool(on)
+            save_settings(self.st)
+            self.set(separateMod=bool(on))
+            self.refresh_look()
+
+    @Slot(bool)
+    def setVanillaSave(self, on):
+        """Whether the separate modded game starts with a copy of the normal game's save"""
+        if self.game:
+            self.st.setdefault('vanilla_saves', {})[f'{self.game.title_id:016x}'] = bool(on)
+            save_settings(self.st)
+            self.set(vanillaSave=bool(on))
+
+    @Slot(str)
+    def setOwnName(self, name):
+        """what the Wii U calls the game (the normal one and the separate modded one each have theirs), '' for its own name"""
+        if self.game:
+            name = pipeline.clean_name(name)
+            self.keep_for_game('own_names', name)
+            self.set(ownName=name)
+
+    def offer_separate(self):
+        """asked once for a game, when its first mod is added or switched on: the switch under the mods changes it later"""
+        tid = f'{self.game.title_id:016x}'
+        if tid in self.st.get('separate_mods', {}) or any(d.get('then') for d in self.dialogs):
+            return
+        self.dialogs.append(dict(title='Install it as a separate game?', message='As a separate game the modded version is installed next to the '
+                                 'normal one, with an ID and a save of its own. Otherwise it replaces the normal game and uses its save.',
+                                 yes='Separate game', no='Replace', tone='ask', flow=False,
+                                 then=lambda yes: self.game and f'{self.game.title_id:016x}' == tid and self.setSeparateMod(yes)))
+        self.show_dialog()
+
+    @Slot(bool)
+    def setCirclePadPro(self, on):
+        """Whether the right stick and ZL/ZR act as a Circle Pad Pro (or New 3DS C-stick) in this game: on unless turned off"""
+        if not self.game:
+            return
+        games = self.st.setdefault('no_circle_pad_pro', {})
+        tid = f'{self.game.title_id:016x}'
+        if on:
+            games.pop(tid, None)
+        else:
+            games[tid] = True
+        save_settings(self.st)
+        self.set(circlePadPro=bool(on))
+
     @Slot(str)
     def setLanguage(self, language):
         self.setGameLanguage(language)
@@ -816,6 +1345,44 @@ class App(QObject):
         with p.lock:
             p.fx_on, p.fx_volume = self._s['soundFx'], self._s['fxVolume'] / 100
             p.music_on, p.music_volume = self._s['soundMusic'], (self._s['musicVolume'] / 100) ** 1.5
+
+    @Slot(str)
+    def setGraphics(self, mode):
+        """how the window is drawn from the next start on: auto (Direct3D), opengl, or software (no effects)"""
+        if mode not in GRAPHICS:
+            return
+        self.st['graphics'] = mode
+        self.st.pop('graphics_pending', None)
+        save_settings(self.st)
+        log(f'graphics set to {mode} for the next start')
+        self.set(graphicsPending=mode if mode != self._s['graphicsMode'] else '')
+
+    @Slot(bool)
+    def setLite(self, on):
+        """light effects: no blur, no shadows, no drifting colour; for a slow or troublesome card"""
+        self.st['lite'] = bool(on)
+        save_settings(self.st)
+        self.set(liteGraphics=bool(on) or drawn_mode(self.st) == 'software')
+
+    @Slot()
+    def restartApp(self):
+        if self.busy():
+            self.tell('A build is running', 'Restart once the build has finished, or cancel it first.', 'warn')
+            return
+        if start_again():
+            self.stop_for_close()
+            QApplication.quit()
+
+    @Slot()
+    def openLog(self):
+        """the folder with window.log, the log selected, to send along with a report"""
+        path = log_path()
+        log('the log was opened from the window')
+        if WIN:
+            subprocess.Popen(['explorer', '/select,', path])
+        else:
+            from PySide6.QtGui import QDesktopServices
+            QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.dirname(path)))
 
     @Slot(bool)
     def setLibraryList(self, on):
@@ -857,6 +1424,59 @@ class App(QObject):
         save_settings(self.st)
         self.set(musicVolume=self.st['music_volume'])
         self.apply_sound()
+
+    @Slot(str)
+    def setLibrarySort(self, sort):
+        if sort in LIBRARY_SORTS:
+            self.st['library_sort'] = sort
+            save_settings(self.st)
+            self.set(librarySort=sort)
+
+    @Slot(str)
+    def setLibraryFilter(self, which):
+        if which in LIBRARY_FILTERS:
+            self.st['library_filter'] = which
+            save_settings(self.st)
+            self.set(libraryFilter=which)
+
+    @Slot(str)
+    def toggleFavorite(self, path):
+        """a game starred in Your games, or no longer: starred ones come first in every order"""
+        favorites = [f for f in self._s['favorites'] if f != path]
+        if len(favorites) == len(self._s['favorites']):
+            favorites.append(path)
+        self.st['favorites'] = favorites
+        save_settings(self.st)
+        self.set(favorites=favorites)
+        self.player.play('select')
+
+    @Slot(str)
+    def setColorTheme(self, theme):
+        if theme in COLOR_THEMES:
+            self.st['color_theme'] = theme
+            save_settings(self.st)
+            self.set(colorTheme=theme)
+
+    def news_items(self):
+        """What's new (NEWS) as [{title, text}], or [] for a player who saw it"""
+        if self.st.get('news_seen') == NEWS_VERSION:
+            return []
+        service = '--service' in sys.argv  # the C# window (service.py)
+        return [{'title': title, 'text': text} for where, title, text in NEWS if where != 'cs' or service]
+
+    @Slot()
+    def newsSeen(self):
+        """What's new was closed: it doesn't come again"""
+        self.st['news_seen'] = NEWS_VERSION
+        save_settings(self.st)
+        self.set(news=[])
+
+    @Slot(bool)
+    def setSetupDone(self, done):
+        """the setup wizard was gone through or skipped: it opens by itself only on a first start with files missing"""
+        self.st['setup_done'] = bool(done)
+        save_settings(self.st)
+        self.set(setupDone=bool(done))
 
     @Slot(bool)
     def setNotify(self, on):
@@ -958,13 +1578,16 @@ class App(QObject):
         except dumps.DumpError as e:
             self.tell('Couldn\'t read this game', str(e), 'error')
             return
-        self.game, self.update, self.dlc, self.mod = d, None, None, None
+        self.closeStore()
+        self.game, self.update, self.dlc, self.mod_list = d, None, None, []
         remembered = dict(self.st.get('extras', {}).get(f'{d.title_id:016x}', {}))
         language = self.st.get('game_languages', {}).get(f'{d.title_id:016x}')
         info = pipeline.profile_for(d) or pipeline.derived(d)
         known = info['status'] in ('Plays', 'Complete')  # compat.json: tested on a real Wii U, or finished there
+        self.set(circlePadPro=f'{d.title_id:016x}' not in self.st.get('no_circle_pad_pro', {}), separateMod=self.st.get('separate_mods', {}).get(f'{d.title_id:016x}') is True,
+                 vanillaSave=self.st.get('vanilla_saves', {}).get(f'{d.title_id:016x}') is True)
         self.set(hasGame=True, known=known, badge=f'{info["status"]} on Wii U' if known else 'Untested', language=language if language in pipeline.LANGUAGES else '', gameName=info['name'], gameLanguage=language if language in pipeline.LANGUAGES else '', maker=d.publisher or '',
-                 icon=icon_url(d.icon) if d.icon else '', meta=f'{d.product}  ·  {d.title_id:016X}  ·  {describe(d)}', view='form', coverChoices=[], coverState='')
+                 icon=icon_url(d.icon) if d.icon else '', meta=f'{d.product}  ·  {d.title_id:016X}  ·  {describe(d)}', view='form', coverChoices=[], coverState='', iconChoices=[], iconState='')
         self.restoring = True  # cleared and filled again from what's remembered, which stays as it is
         try:
             self.set_extra('update', None)
@@ -973,23 +1596,38 @@ class App(QObject):
             restored = self.restore_extras(d, remembered)
         finally:
             self.restoring = False
-        saved = self.st.get('art', {}).get(f'{d.title_id:016x}')  # a game keeps the banner art chosen for it; '' is "none, on purpose"
-        icon = self.stored_icon(d)
-        self.set_art(saved if saved and os.path.isfile(saved) else None, icon if icon and os.path.isfile(icon) else None, remember=False)
-        bezel = self.st.get('pad_bezel', {}).get(f'{d.title_id:016x}')
-        self.set_bezel(bezel if bezel and os.path.isfile(bezel) else None, remember=False)
-        pad_art = self.st.get('pad_art', {}).get(f'{d.title_id:016x}')
-        self.set_pad_art(pad_art if pad_art and os.path.isfile(pad_art) else None, remember=False)
-        sound = self.st.get('boot_sound', {}).get(f'{d.title_id:016x}')
-        self.set_game_sound(sound if sound and os.path.isfile(sound) else None, remember=False)
+        self.load_look()
         save = self.st.get('save_in', {}).get(f'{d.title_id:016x}')
         self.set_save(save if save and os.path.isdir(save) else None, remember=False)
-        if saved is None:  # nothing chosen yet: its cover art, fetched off the window's thread
-            threading.Thread(target=self.fetch_cover, args=(d, info['name']), daemon=True).start()
         self.refresh_files()
         self.remember_game(d, info['name'])
         if ask and not restored:  # a game picked again from the library, or with its extras remembered, keeps quiet
             self.run_flow(self.extras())
+
+    # A separate modded game has a look of its own (name, art, icon, bezel, sound), kept under <title id>-mod: what isn't chosen for it is the
+    # normal game's, and '' is "none, on purpose"
+    def look_key(self):
+        return f'{self.game.title_id:016x}' + ('-mod' if self._s['separateMod'] and self._s['hasMod'] else '')
+
+    def look(self, key):
+        chosen, own = self.st.get(key, {}), self.look_key()
+        return chosen[own] if own in chosen else chosen.get(own.removesuffix('-mod'))
+
+    def load_look(self):
+        """what's chosen for the open game, or for its modded copy"""
+        there = lambda path: path if path and os.path.isfile(path) else None  # noqa: E731
+        self.look_shown, saved = self.look_key(), self.look('art')
+        self.set_art(there(saved), there(self.stored_icon(self.game)), remember=False)
+        self.set_bezel(there(self.look('pad_bezel')), remember=False)
+        self.set_pad_art(there(self.look('pad_art')), remember=False)
+        self.set_game_sound(there(self.look('boot_sound')), remember=False)
+        self.set(ownName=self.st.get('own_names', {}).get(self.look_shown, ''))
+        if saved is None:  # nothing chosen yet: its cover art, fetched off the window's thread
+            threading.Thread(target=self.fetch_cover, args=(self.game, self._s['gameName']), daemon=True).start()
+
+    def refresh_look(self):
+        if self.game and not self.restoring and self.look_shown not in (None, self.look_key()):
+            self.load_look()
 
     def restore_extras(self, d, remembered):
         """the update, DLC and mod remembered for a game, where their files still are; whether any came back"""
@@ -1004,32 +1642,48 @@ class App(QObject):
                 if extra.kind == kind and extra.unique == d.unique:
                     self.set_extra(kind, extra)
                     back = True
-        path = remembered.get('mod')
-        if path and os.path.exists(path):
-            back = self.add_mod(path, quiet=True) or back
+        kept = remembered.get('mods')
+        if kept is None and remembered.get('mod'):  # one mod, as Builders before the list kept it
+            kept = [dict(path=remembered['mod'], on=True)]
+        for m in kept if isinstance(kept, list) else []:
+            if isinstance(m, dict) and isinstance(m.get('path'), str) and os.path.exists(m['path']):
+                back = self.add_mod(m['path'], quiet=True, on=m.get('on') is not False) or back
         return back
 
     # ---- the library: the games picked before, as the tiles on the Games page
     def remember_game(self, d, name):
-        games = [g for g in self.st.get('library', []) if g['path'] != d.path]
-        games.append(dict(path=d.path, name=name, id=f'{d.title_id:016x}', product=d.product or '', icon=icon_url(d.icon) if d.icon else ''))
-        self.st['library'] = games[-LIBRARY_MAX:]
+        self.remember_games([library_entry(d, name)])
+
+    def remember_games(self, entries):
+        """library entries added as its newest. The library has no limit: at 40, each game a scan added pushed another one out (issue #172)"""
+        if not entries:
+            return
+        paths = {g['path'] for g in entries}
+        self.st['library'] = [g for g in self.st.get('library', []) if g['path'] not in paths] + entries
         save_settings(self.st)
         self.refresh_library()
+
+    @Slot(result='QVariantList')
+    def libraryNow(self):
+        """the library as a list of the window's own (ui/Main.qml, win.library)"""
+        return self._s['library']
 
     def refresh_library(self):
         """what the window shows of each remembered game: its name, its picture (the cover if this PC has it, else its own icon), and
         which one is open"""
         covers_dir = covers_folder()
-        shown = []
+        shown, lasts, builts = [], {}, {}
+        for h in self.st.get('history', []):  # newest first
+            lasts.setdefault(h.get('path'), h)
+            if h.get('ok'):
+                builts.setdefault(h.get('path'), h)
         for g in self.st.get('library', []):
             art = (self.st.get('icon_art', {}).get(g['id']) or self.st.get('art', {}).get(g['id'])  # a square icon fills a tile best
                    or os.path.join(covers_dir, (covers.game_code(g['product']) or '-') + '.jpg'))
             cover = QUrl.fromLocalFile(art).toString() if os.path.isfile(art) else ''
             result = self.compat_by_id.get(g['id'].upper(), {})
             status = result.get('wiiu_status', 'Untested')
-            last = next((h for h in self.st.get('history', []) if h.get('path') == g['path']), None)
-            built = next((h for h in self.st.get('history', []) if h.get('path') == g['path'] and h.get('ok')), None)
+            last, built = lasts.get(g['path']), builts.get(g['path'])
             shown.append(dict(path=g['path'], name=g['name'], icon=g['icon'], cover=cover, current=bool(self.game and self.game.path == g['path']),
                               status=status, cemu=result.get('cemu_status', 'Untested'), built=built is not None,
                               lastOk=bool(last and last.get('ok')), lastWhen=last.get('when', '') if last else '',
@@ -1044,6 +1698,7 @@ class App(QObject):
             secs = int(h.get('seconds', 0))
             rows.append(dict(name=h.get('name', ''), path=h.get('path', ''), ok=bool(h.get('ok')), when=h.get('when', ''),
                              where=h.get('where', ''), dest=h.get('dest', ''), detail=h.get('detail', ''), version=h.get('version', ''),
+                             seconds=secs,  # the C# window's statistics
                              duration=f'{secs // 60} min {secs % 60:02d} s' if secs >= 60 else f'{secs} s' if secs else ''))
         self.set(history=rows)
 
@@ -1053,7 +1708,7 @@ class App(QObject):
         entry = dict(name=job.name, path=job.game_path, title=job.title, ok=ok, when=time.strftime('%Y-%m-%d %H:%M'),
                      where=detail if ok else '', dest=f'Wii U {job.ftp}' if job.ftp else ('SD card ' if job.card else '') + job.destination, detail='' if ok else detail[:400],
                      version=VERSION, seconds=int(time.time() - job.started) if job.started else 0)
-        self.st['history'] = ([entry] + self.st.get('history', []))[:HISTORY_MAX]
+        self.st['history'] = trim_history([entry] + self.st.get('history', []))
         save_settings(self.st)
         self.refresh_history()
         self.refresh_library()
@@ -1070,7 +1725,40 @@ class App(QObject):
         rows = self._s['history']
         where = rows[index]['where'] if 0 <= index < len(rows) else ''
         if os.path.isdir(where):
-            os.startfile(where) if WIN else subprocess.Popen(['xdg-open', where])
+            os.startfile(where) if WIN else subprocess.Popen([OPENER, where])
+
+    @Slot(int, str, str, str)
+    def reportPlay(self, index, result, notes, on):
+        """how a game built here played, as a new issue on GitHub with what's known filled in: the compatibility list grows from these, once
+        the team approves one (playtest_body). result is 'great', 'issues' or 'broken', on 'wiiu', 'cemu' or 'both'; the user reads the issue and
+        sends it, or not."""
+        rows = self.st.get('history', [])
+        if not 0 <= index < len(rows) or result not in PLAY_RESULTS or on not in PLAY_ON:
+            return
+        h = rows[index]
+        from urllib.parse import urlencode
+        said = PLAY_RESULTS[result]
+        body = playtest_body(h, result, notes, on)
+        from PySide6.QtGui import QDesktopServices
+        QDesktopServices.openUrl(QUrl('https://github.com/J-Glitch2502/3dii-u/issues/new?' +
+                                      urlencode(dict(title=f'Playtest: {h.get("name", "")} - {said} on {PLAY_ON[on]}', body=body))))
+
+    @Slot(result=int)
+    def queueOutdated(self):
+        """every game of the library built by an older Builder, into the queue with what's remembered for it, and the queue started: the
+        new Builder's fixes for all of them in one go. Returns how many went in."""
+        if self.busy():
+            return 0
+        added = 0
+        for g in [g for g in self._s['library'] if g.get('stale')]:
+            before = len(self.jobs)
+            self.openRecent(g['path'])
+            if self.game and self.game.path == g['path']:
+                self.enqueueBuild()
+            added += len(self.jobs) - before
+        if added:
+            self.startQueue()
+        return added
 
     @Slot(int)
     def reportProblem(self, index):
@@ -1083,7 +1771,7 @@ class App(QObject):
         from urllib.parse import urlencode
         body = (f'**Game:** {h.get("name", "")} (`{h.get("title", "").upper()}`)\n**Builder:** {h.get("version", VERSION)} on '
                 f'{"Windows" if WIN else sys.platform}\n**When:** {h.get("when", "")}\n\n**What the build said:**\n```\n{private(h.get("detail", ""))}\n```\n\n'
-                '**What happened:**\n\n(Attach the build log from the Builds page if you can.)\n')
+                '**What happened:**\n\n(Attach the build log from the Builds page, and window.log from Settings > Graphics > Open the log, if you can.)\n')
         from PySide6.QtGui import QDesktopServices
         QDesktopServices.openUrl(QUrl('https://github.com/J-Glitch2502/3dii-u/issues/new?' + urlencode(dict(title=f'Build failed: {h.get("name", "")}', body=body))))
 
@@ -1099,33 +1787,50 @@ class App(QObject):
 
     @Slot()
     def scanFolder(self):
-        """every 3DS game in a folder (and the folders in it) added to the library, without opening them"""
-        if self._s['building']:
+        """every 3DS game in a folder (and the folders in it) added to the library, without opening them. Read on a worker: a folder can hold
+        hundreds, and the window stays usable meanwhile."""
+        if self._s['building'] or self._s['scanning']:
             return
         folder = QFileDialog.getExistingDirectory(None, 'Choose a folder with your 3DS games', self.st.get('last_dir', ''))
         if not folder:
             return
-        found, locked = 0, 0
-        decrypt.use_keys(self.st['keys'])
-        for top, dirs, files in os.walk(folder):
-            if top[len(folder):].count(os.sep) >= 2:
-                dirs[:] = []
-            for n in sorted(files):
-                if not n.lower().endswith(DUMP_EXTS) or found >= LIBRARY_MAX:
-                    continue
-                try:
-                    d = dumps.Dump(os.path.join(top, n))
-                    if d.kind not in ('game', 'demo'):
-                        continue
-                    if d.encrypted() and not decrypt.have_keys(self.st['keys']):
-                        locked += 1
-                        continue
-                    d.read_names()
-                    info = pipeline.profile_for(d) or pipeline.derived(d)
-                except Exception:  # anything else in the folder
-                    continue
-                self.remember_game(d, info['name'])
-                found += 1
+        keys = self.st['keys']
+        decrypt.use_keys(keys)
+        self.set(scanning=True)
+
+        def work():
+            found, locked, games, sent = set(), 0, [], time.monotonic()
+            try:
+                for top, dirs, files in os.walk(folder):
+                    if top[len(folder):].count(os.sep) >= 2:
+                        dirs[:] = []
+                    dirs.sort()
+                    for n in sorted(files):
+                        if not n.lower().endswith(DUMP_EXTS):
+                            continue
+                        try:
+                            d = dumps.Dump(os.path.join(top, n))
+                            if d.kind not in ('game', 'demo'):
+                                continue
+                            if d.encrypted() and not decrypt.have_keys(keys):
+                                locked += 1
+                                continue
+                            d.read_names()
+                            info = pipeline.profile_for(d) or pipeline.derived(d)
+                            games.append(library_entry(d, info['name']))
+                        except Exception:  # anything else in the folder
+                            continue
+                        found.add(d.path)
+                        if time.monotonic() - sent > 1:  # the list grows while a big folder is read
+                            self.updateEvent.emit('scanned', games)
+                            games, sent = [], time.monotonic()
+            finally:
+                self.updateEvent.emit('scanned', games)
+                self.updateEvent.emit('scan done', (len(found), locked))
+        threading.Thread(target=work, daemon=True).start()
+
+    def scan_done(self, found, locked):
+        self.set(scanning=False)
         self.tell('Folder scanned', f'{found} game{"s" if found != 1 else ""} added to Your games.' +
                   (f' {locked} encrypted one{"s" if locked != 1 else ""} need your 3DS keys first (Settings).' if locked else ''))
 
@@ -1138,9 +1843,9 @@ class App(QObject):
             path = QUrl(url).toLocalFile() if isinstance(url, str) and '://' in url else url if isinstance(url, str) else ''
             if not path:
                 continue
-            if os.path.isdir(path) or path.lower().endswith('.zip'):
+            if os.path.isdir(path) or path.lower().endswith(('.zip', '.7z', '.rar', *mods.PATCHES)):
                 if self.game:
-                    self.add_mod(path)
+                    self.bring_mod(path)
                 continue
             if not path.lower().endswith(DUMP_EXTS):
                 continue
@@ -1163,10 +1868,14 @@ class App(QObject):
         tid = f'{self.game.title_id:016x}'
         self.st.get('extras', {}).pop(tid, None)
         self.st.get('game_languages', {}).pop(tid, None)
+        self.st.get('no_circle_pad_pro', {}).pop(tid, None)
+        self.st.get('separate_mods', {}).pop(tid, None)
+        self.st.get('vanilla_saves', {}).pop(tid, None)
         for kind in ('update', 'dlc', 'mod'):
             self.set_extra(kind, None)
         save_settings(self.st)
-        self.set(gameLanguage='')
+        self.set(gameLanguage='', circlePadPro=True, separateMod=False, vanillaSave=False)
+        self.refresh_look()
 
     @Slot(str)
     def openRecent(self, path):
@@ -1193,7 +1902,7 @@ class App(QObject):
         else:
             badge = 'Untested'
             note = result.get('wiiu_note') or result.get('cemu_note') or 'Wii U play is unverified. The game may fail to start or stop during play.'
-        if self.mod:
+        if any(m['on'] for m in self.mod_list):
             badge = 'Untested with mod'
             note += ' The playtest status applies to the game without this mod.'
         self.set(badge=badge, note=note, known=badge.startswith(('Plays', 'Complete')))
@@ -1227,10 +1936,9 @@ class App(QObject):
             elif (yield dict(title=f'Do you have {what} for {name}?', message=f'Using it adds {why}. Choose "I have it" to pick the file.',
                              yes='I have it', no='No', tone='ask')):
                 self.chooseExtra(kind)
-        if (yield dict(title=f'Do you have a mod for {name}?', message='A mod made for Luma on a 3DS: a .zip or a folder with luma/titles/<title id>/ '
-                       'in it (new files, code.ips, code.bps or code.bin). The builder puts it in before recompiling. Plugins (.3gx, like CTGP-7) '
-                       'can\'t be built in.', yes='I have one', no='No', tone='ask')):
-            self.chooseMod('zip' if (yield dict(title='A .zip or a folder?', message='How did the mod come?', yes='A .zip', no='A folder', tone='ask'))
+        if (yield dict(title=f'Do you have a mod for {name}?', message='A .zip, .7z, .rar or folder made for Luma3DS, Azahar or Citra, a texture pack, loose files of the game, '
+                       'or an .xdelta patch. The Builder puts it in before recompiling. Plugins (.3gx, like CTGP-7) can\'t be built in.', yes='I have one', no='No', tone='ask')):
+            self.chooseMod('zip' if (yield dict(title='A file or a folder?', message='How did the mod come?', yes='A file', no='A folder', tone='ask'))
                            else 'folder')
 
     @Slot(str)
@@ -1251,23 +1959,264 @@ class App(QObject):
     def chooseMod(self, how):
         start = os.path.dirname(self.game.path)
         if how == 'zip':
-            path = QFileDialog.getOpenFileName(None, f'Choose the mod for {self._s["gameName"]}', start, 'Mods (*.zip);;All files (*.*)')[0]
+            path = QFileDialog.getOpenFileName(None, f'Choose the mod for {self._s["gameName"]}', start,
+                                               'Mods (*.zip *.7z *.rar *.xdelta *.xdelta3 *.vcdiff *.delta);;All files (*.*)')[0]
         else:
             path = QFileDialog.getExistingDirectory(None, f'Choose the mod folder for {self._s["gameName"]}', start)
         if path:
+            self.bring_mod(path)
+
+    def bring_mod(self, path):
+        """a mod the player picked or dropped; a .7z or .rar is unpacked first, off the window's thread"""
+        if os.path.isdir(path) or not path.lower().endswith(('.7z', '.rar')):
+            self.add_mod(path)
+            return
+        about = os.stat(path)
+        own = hashlib.sha256(f'{os.path.abspath(path)}|{about.st_size}|{about.st_mtime_ns}'.encode()).hexdigest()[:12]
+        to, title = os.path.join(mods_folder(), 'own_' + own, os.path.splitext(os.path.basename(path))[0]), self.game.title_id
+        self.set(modText='Unpacking...')
+
+        def work():
+            try:
+                if not os.path.isdir(to):
+                    shutil.rmtree(to + '.part', ignore_errors=True)
+                    modsite.unpack(path, to + '.part')
+                    os.replace(to + '.part', to)
+                said = None
+            except (modsite.SiteError, OSError) as e:
+                shutil.rmtree(to + '.part', ignore_errors=True)
+                said = str(e)
+            self.updateEvent.emit('unpacked', (title, to, said))
+        threading.Thread(target=work, daemon=True).start()
+
+    def mod_unpacked(self, title, path, problem):
+        if not self.game or self.game.title_id != title:
+            return
+        self.mods_changed()  # the list's own text again
+        if problem:
+            self.tell('That mod can\'t be used', problem, 'error')
+        elif not self._s['building']:
             self.add_mod(path)
 
-    def add_mod(self, path, quiet=False):
+    def game_files(self):
+        """the paths of the game's and its update's own files, read once for the open game"""
+        files = []
+        for d in (self.game, self.update):
+            if d:
+                if d.path not in self.files_of:
+                    self.files_of = {**self.files_of, d.path: mods.game_files(d)}
+                files += self.files_of[d.path]
+        return sorted(set(files))
+
+    def add_mod(self, path, quiet=False, on=True):
+        """a mod at the end of the game's list (one there already is switched on instead); whether it could be used"""
         try:
-            m = mods.Mod(path, self.game.title_id)
-        except (mods.ModError, OSError) as e:
+            m = mods.Mod(path, self.game.title_id, mods.code_version(self.game, self.update))
+            if m.loose and not quiet:  # whether the game has files like these; the build does it again
+                m.place(self.game_files())
+        except (mods.ModError, dumps.DumpError, decrypt.DecryptError, OSError) as e:
             if not quiet:
                 self.tell('That mod can\'t be used', str(e), 'error')
             return False
-        parts = ([f'{len(m.romfs)} files'] if m.romfs else []) + ([m.code.rsplit('/', 1)[-1]] if m.code else []) + (['exheader'] if m.exheader else [])
+        parts = ([f'{m.pictures} textures'] if m.textures else []) + ([f'{len(m.romfs or m.loose)} files'] if m.romfs or m.loose else []) + [os.path.basename(p) for p in m.patches[:1]] + [c.rsplit('/', 1)[-1] for c in m.codes] + (['exheader'] if m.exheader else [])
         m.close()
-        self.set_extra('mod', path, ', '.join(parts))
+        if m.version_note and not quiet:
+            self.tell('Made for another version?', m.version_note, 'warn')
+        same = [x for x in self.mod_list if os.path.normcase(os.path.abspath(x['path'])) == os.path.normcase(os.path.abspath(path))]
+        if same:
+            same[0]['on'] = True
+        else:
+            self.mod_list.append(dict(path=path, on=on, what=', '.join(parts)))
+        self.mods_changed()
+        if not quiet:
+            self.offer_separate()
         return True
+
+    def mods_changed(self):
+        """the window's list and summary, and what's remembered for the game, after the list changed"""
+        on = [m for m in self.mod_list if m['on']]
+        if not self.mod_list:
+            text = 'None'
+        elif len(self.mod_list) == 1:
+            m = self.mod_list[0]
+            text = f'{m["what"]}  ·  {os.path.basename(m["path"])}' + ('' if m['on'] else '  ·  off')
+        else:
+            text = f'{len(on)} of {len(self.mod_list)} on: ' + ', '.join(os.path.basename(m['path']) for m in on) if on else f'{len(self.mod_list)} mods, all off'
+        self.set(modText=text, hasMod=bool(on),
+                 mods=[dict(name=os.path.basename(m['path'].rstrip('/\\')) or m['path'], what=m['what'], on=m['on']) for m in self.mod_list])
+        if self.game and not self.restoring:  # remembered for the game: it opens with them next time
+            tid = f'{self.game.title_id:016x}'
+            kept = self.st.setdefault('extras', {}).setdefault(tid, {})
+            kept.pop('mod', None)
+            if self.mod_list:
+                kept['mods'] = [dict(path=m['path'], on=m['on']) for m in self.mod_list]
+            else:
+                kept.pop('mods', None)
+                if not kept:
+                    del self.st['extras'][tid]
+            save_settings(self.st)
+        if self.game:
+            self.refresh_note()
+            self.refresh_look()
+
+    @Slot(int)
+    def toggleMod(self, index):
+        if 0 <= index < len(self.mod_list) and not self._s['building']:
+            self.mod_list[index]['on'] = not self.mod_list[index]['on']
+            self.mods_changed()
+            if self.mod_list[index]['on']:
+                self.offer_separate()
+
+    @Slot(int, int)
+    def moveMod(self, index, step):
+        """a mod one place up (-1) or down (1): the lower one goes on over the higher"""
+        to = index + step
+        if 0 <= index < len(self.mod_list) and 0 <= to < len(self.mod_list) and not self._s['building']:
+            self.mod_list[index], self.mod_list[to] = self.mod_list[to], self.mod_list[index]
+            self.mods_changed()
+
+    @Slot(int)
+    def removeMod(self, index):
+        if 0 <= index < len(self.mod_list) and not self._s['building']:
+            del self.mod_list[index]
+            self.mods_changed()
+
+    # Mods from GameBanana (modsite.py), looked up and downloaded off the window's thread
+    def store_job(self, work, **state):
+        """work() on a thread of its own, its answer to store_event unless something newer was asked meanwhile"""
+        self.store_turn += 1
+        turn = self.store_turn
+        self.set(**state)
+
+        def job():
+            try:
+                said = work(turn)
+            except modsite.Stopped:
+                return
+            except modsite.SiteError as e:
+                said = ('failed', str(e))
+            except Exception as e:  # an answer in a shape the site never gave before
+                said = ('failed', f"GameBanana's answer couldn't be read: {e}")
+            self.updateEvent.emit('store', (turn, *said))
+        threading.Thread(target=job, daemon=True).start()
+
+    def store_event(self, turn, what, value):
+        if turn != self.store_turn or not self.game:
+            return
+        if what == 'games':
+            found, sure = value
+            if sure is None:
+                self.set(storeState='games', storeGames=found, storeText='')
+            else:
+                self.store_show(next(x for x in found if x['id'] == sure))
+        elif what == 'page':
+            found, more = value
+            self.set(storeState='done', storeText='', storeMore=more,
+                     storeMods=[dict(m, picture=QUrl.fromLocalFile(m['picture']).toString() if m['picture'] else '') for m in found])
+        elif what == 'files':
+            if len(value) == 1:
+                self.store_download(value[0])
+            else:
+                self.set(storeBusy=False, storeText='' if value else "This mod has no download the Builder can open.",
+                         storeFiles=[dict(f, text=f'{f["size"] / 1048576:.1f} MB' + (f'  ·  {f["about"]}' if f['about'] else '')) for f in value])
+        elif what == 'percent':
+            self.set(storeText=self.translate('Downloading') + f' {value} %')
+        elif what == 'mod':
+            self.set(storeBusy=False, storeText='', storeFiles=[], storeMod=0)
+            if self.add_mod(value):
+                self.set(storeText='Added to the mods above.')
+        elif self._s['storeBusy']:  # a download: the list stays
+            self.set(storeBusy=False, storeText=value)
+        else:
+            self.set(storeState='failed', storeText=value)
+
+    def store_show(self, game, page=1, search=''):
+        self.store_id = game['id']
+        folder = os.path.join(mods_folder(), 'pictures')
+        self.store_job(lambda turn: ('page', modsite.page(game['id'], page, search, folder)), storeState='looking', storeText='', storeGame=game['name'],
+                       storePage=page, storeSearch=search, storeMods=[], storeFiles=[], storeMod=0, storeMore=False, storeBusy=False)
+
+    @Slot()
+    def openStore(self):
+        """GameBanana's mods for the open game, under its own list of mods"""
+        if not self.game:
+            return
+        known = self.st.get('mod_games', {}).get(f'{self.game.title_id:016x}')
+        if known:
+            self.store_show(known)
+            return
+        self.findStoreGame()
+
+    @Slot()
+    def findStoreGame(self):
+        """which of the site's games this one is: by its name, or its names in other regions, or the player says"""
+        if not self.game:
+            return
+        game, name = self.game, self._s['gameName']
+        again = self._s['storeState'] in ('done', 'failed')
+
+        def work(turn):
+            found, sure = modsite.games([name])
+            if sure is None:
+                try:
+                    other = covers.other_names(game.product, covers_folder())
+                except Exception:  # GameTDB's list is a help, not needed
+                    other = []
+                if other:
+                    more, sure = modsite.games(other[:2])
+                    found = more if sure is not None else (found + [x for x in more if x not in found])[:8]
+            return 'games', (found, None if again else sure)
+        self.store_job(work, storeState='looking', storeText='', storeGame='', storeMods=[], storeFiles=[], storeGames=[], storeMod=0, storeBusy=False)
+
+    @Slot(int)
+    def pickStoreGame(self, number):
+        found = next((x for x in self._s['storeGames'] if x['id'] == number), None)
+        if found and self.game:
+            self.st.setdefault('mod_games', {})[f'{self.game.title_id:016x}'] = dict(id=found['id'], name=found['name'])
+            save_settings(self.st)
+            self.store_show(found)
+
+    @Slot(str)
+    def searchStore(self, text):
+        if self.game and self.store_id and self._s['storeState'] in ('done', 'failed'):
+            self.store_show(dict(id=self.store_id, name=self._s['storeGame']), search=text.strip())
+
+    @Slot(int)
+    def turnStorePage(self, step):
+        if self.game and self.store_id and self._s['storeState'] == 'done' and self._s['storePage'] + step >= 1:
+            self.store_show(dict(id=self.store_id, name=self._s['storeGame']), self._s['storePage'] + step, self._s['storeSearch'])
+
+    @Slot(int)
+    def addStoreMod(self, number):
+        """a mod's download straight into the game's list; with several to choose from, they're shown first"""
+        if self.game and self._s['storeState'] == 'done' and not self._s['storeBusy']:
+            self.store_job(lambda turn: ('files', modsite.files(number)), storeBusy=True, storeMod=number, storeFiles=[], storeText='Looking...')
+
+    @Slot(int)
+    def addStoreFile(self, number):
+        found = next((f for f in self._s['storeFiles'] if f['id'] == number), None)
+        if found and self.game and not self._s['storeBusy']:
+            self.store_download(found)
+
+    def store_download(self, f):
+        self.store_job(lambda turn: ('mod', modsite.download(f, mods_folder(), lambda n: self.updateEvent.emit('store', (turn, 'percent', n)),
+                                                             lambda: turn != self.store_turn)), storeBusy=True, storeText='Downloading')
+
+    @Slot()
+    def stopStore(self):
+        self.store_turn += 1
+        self.set(storeBusy=False, storeText='', storeFiles=[], storeMod=0)
+
+    @Slot(int)
+    def openStorePage(self, number):
+        from PySide6.QtGui import QDesktopServices
+        QDesktopServices.openUrl(QUrl(f'https://gamebanana.com/mods/{number}'))
+
+    @Slot()
+    def closeStore(self):
+        self.store_turn += 1
+        self.store_id = None
+        self.set(**STORE)
 
     def ask_picture(self, title):
         """a picture the player picks, or None"""
@@ -1291,7 +2240,7 @@ class App(QObject):
         path = self.ask_picture(f'Choose a Wii U Menu icon for {self._s["gameName"]}')
         if path:
             if self.game:
-                self.st.setdefault('icon_picked', {})[f'{self.game.title_id:016x}'] = path
+                self.st.setdefault('icon_picked', {})[self.look_key()] = path
             self.set_art(self.art, path)
 
     @Slot()
@@ -1323,15 +2272,55 @@ class App(QObject):
         self.bezel = path
         if self.game and remember:
             self.keep_for_game('pad_bezel', path)
-        self.set(bezelText=CUSTOM if path else NO_BEZEL, hasBezel=bool(path))
+        made = bool(path) and os.path.basename(path).startswith('bezel_')
+        self.set(bezelText=ART_BEZEL if made else CUSTOM if path else ART_BEZEL if self._s.get('autoBezel') else NO_BEZEL, hasBezel=bool(path),
+                 bezelUrl=QUrl.fromLocalFile(path).toString() if path else '')
+
+    def bezel_source(self):
+        """the picture a bezel of the game's art is made from: its start-up art, else its GameTDB cover, else none (its icon then)"""
+        if self.art and os.path.isfile(self.art):
+            return self.art
+        code = covers.game_code(getattr(self.game, 'product', '') or '')
+        cover = os.path.join(covers_folder(), code + '.jpg') if code else ''
+        return cover if cover and os.path.isfile(cover) else None
+
+    def make_art_bezel(self):
+        """the open game's bezel of its art, in the covers folder; its path, or None"""
+        out = os.path.join(covers_folder(), f'bezel_{self.look_key()}.png')
+        source = self.bezel_source()
+        scan = bool(source) and covers.is_case_scan(source, covers_folder())
+        return out if art_bezel(source, out, getattr(self.game, 'icon', None), scan) else None
+
+    @Slot()
+    def artBezel(self):
+        """a GamePad bezel made from the game's art, kept for it"""
+        if not self.game:
+            return
+        path = self.make_art_bezel()
+        if not path:
+            self.tell("The game's art can't be used", 'There is no picture of it yet. Choose start-up art first, or a picture for the bezel.', 'warn')
+            return
+        self.set_bezel(path)
+
+    @Slot(bool)
+    def setAutoBezel(self, on):
+        """every game without a bezel of its own gets one made from its art when it's built"""
+        self.st['auto_bezel'] = bool(on)
+        save_settings(self.st)
+        self.set(autoBezel=bool(on))
+        if not self.bezel:
+            self.set(bezelText=ART_BEZEL if on else NO_BEZEL)
 
     def keep_for_game(self, key, path):
-        """a path chosen for the open game (settings[key][title id]), or forgotten with None"""
-        chosen = self.st.setdefault(key, {})
+        """a path (or name) chosen for the open game or its modded copy (settings[key][look_key]), or forgotten with None"""
+        chosen, title = self.st.setdefault(key, {}), f'{self.game.title_id:016x}'
+        own = title if key == 'save_in' else self.look_key()
         if path:
-            chosen[f'{self.game.title_id:016x}'] = path
+            chosen[own] = path
+        elif own != title and chosen.get(title):
+            chosen[own] = ''  # the normal game's isn't wanted here
         else:
-            chosen.pop(f'{self.game.title_id:016x}', None)
+            chosen.pop(own, None)
         save_settings(self.st)
 
     @Slot()
@@ -1353,13 +2342,13 @@ class App(QObject):
 
     @Slot()
     def chooseGameSound(self):
-        sound = os.path.join(GAME_SOUNDS, f'{self.game.title_id:016x}.btsnd')
+        sound = os.path.join(GAME_SOUNDS, f'{self.look_key()}.btsnd')
         if self.ask_sound(f'Choose a start-up sound for {self._s["gameName"]}', sound):
             self.set_game_sound(sound)
 
     @Slot()
     def removeGameSound(self):
-        if self.game_sound:
+        if self.game_sound and os.path.basename(self.game_sound) == f'{self.look_key()}.btsnd':  # the normal game's stays when its modded copy goes without
             try:
                 os.remove(self.game_sound)
             except OSError:
@@ -1567,10 +2556,9 @@ class App(QObject):
         self.refresh_library()
 
     def stored_icon(self, game):
-        key = f'{game.title_id:016x}'
-        icon = self.st.get('icon_art', {}).get(key)
+        icon = self.look('icon_art')
         # Keep explicit choices, including ones inside the cache. Old cache files remain on disk and in settings.
-        if icon and self.st.get('icon_picked', {}).get(key) != icon and fetched_icon(icon, game):
+        if icon and self.look('icon_picked') != icon and fetched_icon(icon, game):
             return None
         return icon
 
@@ -1583,23 +2571,28 @@ class App(QObject):
         removed: the player took the art away, remembered as '' so none is fetched again"""
         self.art, self.icon_art = path, icon
         if self.game and remember:
-            title, arts, icons = f'{self.game.title_id:016x}', self.st.setdefault('art', {}), self.st.setdefault('icon_art', {})
+            picked_icon = self.look('icon_picked')
+            title, normal, arts, icons = self.look_key(), f'{self.game.title_id:016x}', self.st.setdefault('art', {}), self.st.setdefault('icon_art', {})
             if path or removed:
                 arts[title] = path or ''
             else:
                 arts.pop(title, None)  # none chosen yet: the next time the game opens, its art is looked for again
             if icon:
                 icons[title] = icon
+            elif title != normal and icons.get(normal):
+                icons[title] = ''
             else:
                 icons.pop(title, None)
-            if self.st.get('icon_picked', {}).get(title) != icon:
+            if icon and picked_icon == icon:
+                self.st.setdefault('icon_picked', {})[title] = icon
+            else:
                 self.st.get('icon_picked', {}).pop(title, None)
             save_settings(self.st)
         url = lambda p: QUrl.fromLocalFile(p).toString() if p else ''  # noqa: E731
         default_icon = self.vc_icon(self.game) if self.game and self.game.icon and not icon else ''
-        own = bool(self.game) and (picked(path) or bool(icon) or self.st.get('art', {}).get(f'{self.game.title_id:016x}') == '')  # findArt undoes it
+        own = bool(self.game) and (picked(path) or bool(icon) or self.look('art') == '')  # findArt undoes it
         self.set(artText=source(path) if path else NO_ART, hasArt=bool(path or icon), artUrl=url(path), artOwn=own,
-                 iconText=CUSTOM if icon else NO_ICON_ART, hasIconArt=bool(icon), iconArtUrl=url(icon) or default_icon,
+                 iconText=source(icon) if icon else NO_ICON_ART, hasIconArt=bool(icon), iconArtUrl=url(icon) or default_icon,
                  tileUrl=url(icon) or default_icon or url(path))
         if remember:
             self.refresh_library()
@@ -1652,7 +2645,7 @@ class App(QObject):
         self.st['sgdb_key'] = key.strip()
         save_settings(self.st)
         self.set(artKeySet=bool(self.st['sgdb_key']))
-        removed = self.game and self.st.get('art', {}).get(f'{self.game.title_id:016x}') == ''  # on purpose: it stays removed
+        removed = self.game and self.look('art') == ''  # on purpose: it stays removed
         if self.game and self.st['sgdb_key'] and not self._s['building'] and not removed and (not self.art or source(self.art) == FROM_TDB):
             # the open game's fetched art, again from the new place; a picture the player chose stays
             self.set_art(None, self.icon_art, remember=False)
@@ -1741,11 +2734,35 @@ class App(QObject):
             self.set_art(path, self.icon_art)
 
     @Slot()
+    def findIconChoices(self):
+        """Wii U Menu icons to choose from (covers.icon_choices), looked for off the window's thread"""
+        if not self.game:
+            return
+        game, name, key, folder = self.game, self._s['gameName'], self.st.get('sgdb_key'), covers_folder()
+        title = f'{game.title_id:016x}'
+        self.set(iconState='looking', iconChoices=[])
+
+        def work():
+            try:
+                found = covers.icon_choices(name, key, folder, title, game.product or '', also=lambda: covers.other_names(game.product, folder))
+            except Exception as e:  # BadKey, or no connection: said in the window
+                found = e
+            self.updateEvent.emit('icons', (title, found))
+        threading.Thread(target=work, daemon=True).start()
+
+    @Slot(str)
+    def pickIcon(self, path):
+        """one of the choices as the game's Wii U Menu icon, kept for it; its start-up art stays as it is"""
+        if self.game and os.path.isfile(path):
+            self.st.setdefault('icon_picked', {})[self.look_key()] = path
+            self.set_art(self.art, path)
+
+    @Slot()
     def useGameJingle(self):
         """the game's own HOME Menu jingle, out of its banner (jingle.py), as this game's start-up sound"""
         if not self.game:
             return
-        sound = os.path.join(GAME_SOUNDS, f'{self.game.title_id:016x}.btsnd')
+        sound = os.path.join(GAME_SOUNDS, f'{self.look_key()}.btsnd')
         try:
             data = jingle.boot_sound(self.game.path, self.st['keys'], pipeline.tool('make_boot_sound').btsnd)
             os.makedirs(os.path.dirname(sound), exist_ok=True)
@@ -1775,7 +2792,7 @@ class App(QObject):
         if WIN:
             import winsound
             winsound.PlaySound(out, winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
-        else:
+        elif not self.player.play_wav(wav):  # on Linux and a Mac through the window's own mixer; a sound program only where it's silent
             from PySide6.QtGui import QDesktopServices
             QDesktopServices.openUrl(QUrl.fromLocalFile(out))
 
@@ -1784,10 +2801,14 @@ class App(QObject):
         self.set_extra(kind, None)
 
     def set_extra(self, kind, d, what=''):
+        if kind == 'mod':  # every mod off the list, or (a path) just this one on it
+            self.mod_list = [dict(path=d, on=True, what=what)] if d else []
+            self.mods_changed()
+            return
         setattr(self, kind, d)
         if self.game and not self.restoring:  # remembered for the game: it opens with them next time
             kept = self.st.setdefault('extras', {}).setdefault(f'{self.game.title_id:016x}', {})
-            path = d if kind == 'mod' else d.path if d else None
+            path = d.path if d else None
             if path:
                 kept[kind] = path
             else:
@@ -1795,11 +2816,6 @@ class App(QObject):
                 if not kept:
                     del self.st['extras'][f'{self.game.title_id:016x}']
             save_settings(self.st)
-        if kind == 'mod':
-            self.set(modText=f'{what}  ·  {os.path.basename(d)}' if d else 'None', hasMod=d is not None)
-            if self.game:
-                self.refresh_note()
-            return
         text = f'{describe(d)}  ·  {os.path.basename(d.path)}' if d else 'None'  # the window cuts it to fit
         if kind == 'update':
             self.set(updateText=text, hasUpdate=d is not None)
@@ -1953,7 +2969,7 @@ class App(QObject):
     def homebrewGuide(self):
         path = os.path.join(HERE, 'HOMEBREW_GUIDE.txt')
         if WIN: os.startfile(path)
-        else: subprocess.Popen(['xdg-open', path])
+        else: subprocess.Popen([OPENER, path])
 
     @Slot(str)
     def setTarget(self, t):
@@ -2008,9 +3024,14 @@ class App(QObject):
             return
         self.st['build_folder'] = chosen
         save_settings(self.st)
-        os.environ['THREEDII_BUILD'] = new
+        from app import plain_path
+        os.environ['THREEDII_BUILD'] = plain_path(new) or new  # the folder as the compiler can open it (app.plain_path)
         self.refresh_build()
-        if os.path.normcase(os.path.abspath(old)) != os.path.normcase(os.path.abspath(new)):
+        try:
+            same_folder = os.path.samefile(old, new)
+        except OSError:
+            same_folder = os.path.normcase(os.path.abspath(old)) == os.path.normcase(os.path.abspath(new))
+        if not same_folder:
             stale = [os.path.join(old, n) for n in pipeline.BUILD_FILES if os.path.isdir(os.path.join(old, n))]
             size = sum(os.path.getsize(os.path.join(d, f)) for s in stale for d, _, fs in os.walk(s) for f in fs)
             if size >> 20:
@@ -2094,6 +3115,10 @@ class App(QObject):
         if self.shown:
             return
         self.shown = True
+        if self.st.pop('graphics_pending', None) is not None:  # the mode it was started in draws: kept
+            save_settings(self.st)
+        log('the window drew its first frame')
+        watch_end()
         try:  # create()'s connection to every frame: the first was the one wanted
             QObject.disconnect(self.frames)
         except Exception:  # started() must run whatever happens to the connection
@@ -2104,6 +3129,10 @@ class App(QObject):
         if FROZEN and updater.tag_key(self._s['releaseTag']):  # a development build checks only when asked
             self.auto_check.start()
             QTimer.singleShot(6000, self.refreshCompat)  # new playtests, without a new app
+            # and again every hour the window stays open: a report approved meanwhile reaches Your games' badges as it does the list
+            self.compat_timer = QTimer(self, interval=3600 * 1000)
+            self.compat_timer.timeout.connect(self.refreshCompat)
+            self.compat_timer.start()
 
     def set_aside(self, failed):
         """whether a release newer than this app failed to start here: older failures it has moved past aren't worth a note"""
@@ -2197,19 +3226,30 @@ class App(QObject):
         if what == 'compat':
             self.compat_fetched(value)
             return
+        if what == 'scanned':
+            self.remember_games(value)
+            return
+        if what == 'scan done':
+            self.scan_done(*value)
+            return
         if what == 'vcicon':
             self.vc_icon_ready(value)
             return
         if what == 'wiiu':
             self.set(wiiuState=self.translate(value))
             return
-        if what == 'covers':
+        if what == 'unpacked':
+            self.mod_unpacked(*value)
+            return
+        if what == 'store':
+            self.store_event(*value)
+            return
+        if what in ('covers', 'icons'):
             title, found = value
             if self.game and f'{self.game.title_id:016x}' == title:
-                if isinstance(found, Exception):
-                    self.set(coverState='badkey' if isinstance(found, covers.BadKey) else 'failed', coverChoices=[])
-                else:
-                    self.set(coverState='done', coverChoices=[dict(path=p, url=QUrl.fromLocalFile(p).toString(), source=source(p)) for p in found])
+                state = 'done' if not isinstance(found, Exception) else 'badkey' if isinstance(found, covers.BadKey) else 'failed'
+                shown = [dict(path=p, url=QUrl.fromLocalFile(p).toString(), source=source(p)) for p in found] if state == 'done' else []
+                self.set(**(dict(coverState=state, coverChoices=shown) if what == 'covers' else dict(iconState=state, iconChoices=shown)))
             return
         if what == 'checked':
             self.check_job = None  # its last act was to send this: a check asked for meanwhile can start, though the thread may not have ended
@@ -2306,15 +3346,17 @@ class App(QObject):
         for kind in ('update', 'dlc'):
             if getattr(self, kind):
                 argv += [f'--{kind}', getattr(self, kind).path]
-        if self.mod:
-            argv += ['--mod', self.mod]
+        for m in self.mod_list:  # in the list's order: each goes on over the ones before it
+            if m['on']:
+                argv += ['--mod', m['path']]
         argv += ['--art-style', self._s['artStyle']]
         if self.art:
             argv += ['--art', self.art, '--tdb', covers_folder()]
         if self.icon_art:
             argv += ['--icon-art', self.icon_art]
-        if self.bezel:
-            argv += ['--pad-bezel', self.bezel]
+        bezel = self.bezel or (self.make_art_bezel() if self._s['autoBezel'] and getattr(self.game, 'title_id', None) is not None else None)
+        if bezel:
+            argv += ['--pad-bezel', bezel]
         if self.pad_art:
             argv += ['--pad-art', self.pad_art]
         if self.game_sound:
@@ -2332,6 +3374,12 @@ class App(QObject):
             argv += ['--no-menu']
         elif self._s['menuShortcut']:
             argv += ['--menu-shortcut', self._s['menuShortcut']]
+        if self._s['separateMod'] and self._s['hasMod']:
+            argv += ['--separate-mod'] + (['--vanilla-save'] if self._s['vanillaSave'] else [])
+        if self._s['ownName']:
+            argv += ['--name=' + self._s['ownName']]
+        if not self._s['circlePadPro']:
+            argv += ['--no-circle-pad-pro']
         if self._s['gameLanguage']:
             argv += ['--language', self._s['gameLanguage']]
         env = dict(os.environ, PYTHONIOENCODING='utf-8', THREEDII_BUILD=self.build_folder())
@@ -2358,6 +3406,8 @@ class App(QObject):
                 return
             if native_id != original:
                 info['folder'] += '_NativeWUP'
+        if '--separate-mod' in job.argv:
+            info['folder'] += '_Modded'
         dest = os.path.join(job.destination, 'install') if job.card else job.destination
         if job.output_format == 'homebrew':
             dest = os.path.join(job.destination, 'wiiu', 'apps') if job.card else job.destination
@@ -2412,7 +3462,9 @@ class App(QObject):
         try:
             if not os.path.isdir(job.destination):
                 raise OSError(f'The destination is unavailable: {job.destination}')
-            self.proc = subprocess.Popen(job.argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding='utf-8', errors='replace',
+            # no stdin: under the C# window this process's own is the window's pipe (service.py), which a build must never share
+            self.proc = subprocess.Popen(job.argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                         encoding='utf-8', errors='replace',
                                          creationflags=NO_WINDOW, start_new_session=not WIN, env=job.env)
         except OSError as e:
             self.lines.put('@error ' + ' '.join(str(e).splitlines()))
@@ -2497,6 +3549,7 @@ class App(QObject):
             self.record(job, True, where)
             self.player.play('done')
             self.notify_done(f'{job.name} is built', 'Ready to install on your Wii U.')
+            self.buildEnded.emit(True, job.name)
         elif self.cancelled:
             job.status = 'Cancelled'
             self.set(building=False, view='form')
@@ -2507,6 +3560,7 @@ class App(QObject):
             self.record(job, False, job.detail)
             self.player.play('error')
             self.notify_done(f'{job.name} didn\'t build', job.detail[:200])
+            self.buildEnded.emit(False, job.name)
         if job in self.jobs:
             self.refresh_queue()
             self.start_next_build()
@@ -2538,7 +3592,7 @@ class App(QObject):
         where = self._s['where']
         if os.path.isfile(where): where = os.path.dirname(where)
         if os.path.isdir(where):
-            os.startfile(where) if WIN else subprocess.Popen(['xdg-open', where])
+            os.startfile(where) if WIN else subprocess.Popen([OPENER, where])
 
     @Slot(result=bool)
     def busy(self):
@@ -2571,8 +3625,17 @@ def place(win):
 
 def create(argv=None):
     """the application, its window and the App behind it, not yet running"""
+    log(f'---- starting {APP} {VERSION} ({updater.own_tag() or "test build"})')  # before Qt: a start that hangs in it still shows here
+    card = main_graphics_card()
+    log(f'main graphics card: {card[0] or "unknown"} (vendor {card[1] or "?"})')
+    watch_start()
+    mode = graphics(starting_mode(load_settings()))
+    quieted = quiet_wine_color_profiles()  # before QApplication: its screens are read as it starts
     QApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
     qt = QApplication(argv or sys.argv)
+    start_logging(qt, mode)
+    if quieted:
+        log('under Wine: colour profiles answered as none (' + ', '.join(quieted) + ')')
     qt.setApplicationName(APP)
     qt.setWindowIcon(QIcon(QPixmap.fromImage(draw_icon(256))))
     if WIN:
@@ -2589,8 +3652,13 @@ def create(argv=None):
         state.st['layout'] = 'modern'
         save_settings(state.st)
         engine.load(window_qml('modern'))
+    if not engine.rootObjects():
+        log('the window could not be loaded')
     for win in engine.rootObjects():  # its first frame on screen is when it has really been shown (App.windowShown)
         quick = shiboken6.wrapInstance(shiboken6.getCppPointer(win)[0], QQuickWindow)
+        quick.sceneGraphInitialized.connect(lambda q=quick: log(f'drawn with {q.rendererInterface().graphicsApi().name}'),
+                                            Qt.ConnectionType.DirectConnection)
+        quick.sceneGraphError.connect(lambda error, message: log(f'scene graph error {error}: {message}'))
         # it comes at every frame, from the render thread: windowShown ends the connection at the first
         state.frames = quick.frameSwapped.connect(state.windowShown, Qt.ConnectionType.QueuedConnection)
     return qt, engine, state
@@ -2618,7 +3686,25 @@ def run():
     # The first frame is the sign the window came up. A window started minimised draws none, so a timer says it for one that isn't showing.
     # One that is showing and has still drawn nothing is broken, and is left unconfirmed: updater sets that version aside.
     qt.aboutToQuit.connect(state.stop_for_close)  # not a swap: the new window is shown before the old one closes
-    QTimer.singleShot(10000, lambda: None if not engine.rootObjects() or engine.rootObjects()[-1].isExposed() else state.windowShown())
+    def check():
+        if state.shown or not engine.rootObjects():
+            return
+        if not engine.rootObjects()[-1].isExposed():  # minimised: no frame was owed
+            state.windowShown()
+            return
+        mode = state.st.get('graphics', 'auto')
+        if mode in GRAPHICS and mode != GRAPHICS[-1]:
+            later = GRAPHICS[GRAPHICS.index(mode) + 1]
+            log(f'the window drew nothing in 10 s with {mode}: starting again with {later}')
+            state.st['graphics'] = later
+            state.st.pop('graphics_pending', None)
+            save_settings(state.st)
+            if start_again():
+                state.stop_for_close()
+                qt.quit()
+        else:
+            log('the window drew nothing in 10 s, in every mode')
+    QTimer.singleShot(10000, check)
     code = qt.exec()
     del engine  # before the App it shows, or its bindings read a gone app on the way out
     return code

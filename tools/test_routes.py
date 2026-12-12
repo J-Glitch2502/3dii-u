@@ -80,12 +80,25 @@ ACNL_FIELD_MENU_LAST_TAP = 'T@78/11 18'
 ACNL_FIELD_MENUS = (['WAIT 420'] + A(75, 30) + ['WAIT 300', 'CLEFT 70', 'WAIT 180',
     'X 16', 'WAIT 480', 'B 10', 'WAIT 300', 'T@26/10 18', 'WAIT 480', 'B 10', 'WAIT 240',
     ACNL_FIELD_MENU_LAST_TAP, 'WAIT 420'])
+
+# From a blank slot through the landing on SR388, then run, jump and fire in the opening area.
+SAMUS_RETURNS_LANDING = (
+    ['WAIT 600'] + ['A 10', 'WAIT 40'] * 35 + ['WAIT 200'] + ['A 14', 'WAIT 40'] * 30
+    + ['CRIGHT 102', 'CRIGHT+A 42', 'WAIT 45', 'CRIGHT 120', 'A 12', 'WAIT 90',
+       'CRIGHT 95', 'CRIGHT+A 45', 'CRIGHT 70', 'WAIT 430']
+    + ['B 12', 'WAIT 210', 'CRIGHT+Y 90', 'CRIGHT+B+Y 45', 'WAIT 170',
+       'CRIGHT 130', 'CRIGHT+B+Y 72', 'WAIT 170', 'CRIGHT+Y 170',
+       'WAIT 90', 'CLEFT+Y 45', 'CRIGHT+B 65', 'CRIGHT+Y 160',
+       'WAIT 380', 'CRIGHT+B 100', 'CRIGHT+Y 160', 'WAIT 540']
+)
+
 ROUTE_CHECKPOINTS = {
     'acnl_field_menus': (ACNL_FIELD_MENU_LAST_TAP, 320),
     'acnl_arrival': (ACNL_ARRIVAL_HOLD, 320),
     'acnl_design': (ACNL_LAST_STROKE, 320),
     'island_tour_board': ('A 8', 290),
     'star_rush_minigame': ('CUP+A 35', 280),
+    'metroid_samus_returns': ('CRIGHT+Y 160', 200),
 }
 
 ROUTE_GAMEPLAY_MODULES = {
@@ -97,6 +110,7 @@ ROUTES = {
     'island_tour_board': ISLAND_TOUR_BOARD,
     'star_rush_minigame': STAR_RUSH_MINIGAME,
     'kirby_stage_1': KIRBY_STAGE_1,
+    'metroid_samus_returns': SAMUS_RETURNS_LANDING,
     # The generic center touch selects Rename; file 1's Begin button is lower down.
     'zelda_albw': ['WAIT 600', 'A 6', 'WAIT 600', 'A 6', 'WAIT 300', 'T@160/60 10', 'WAIT 300', 'T@160/174 10', 'WAIT 600']
                   + A(60, 60) + ['CDOWN 240', 'WAIT 1800', 'CLEFT 240', 'WAIT 3000'],

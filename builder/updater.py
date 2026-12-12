@@ -105,7 +105,10 @@ def newest(releases, skip=()):
 def check(own_tag, opener=None, skip_failed=True):
     """The release to offer, if one is newer than own_tag (an app with no tag is a development build: any release is newer). None when up to
     date, offline, or GitHub answers anything unexpected. A release that failed to start here before is passed over for the next newer one,
-    unless skip_failed is False (the person asked to try it again)."""
+    unless skip_failed is False (the person asked to try it again). Only on Windows: a release's zip is the Windows app, which a Linux app
+    must never download and hand over to; on Linux the new .tar.gz is downloaded by hand."""
+    if os.name != 'nt':
+        return None
     try:
         import urllib.request  # here, not above: app.py imports this module at every start, and ssl is slow to load
         with (opener or urllib.request.urlopen)(urllib.request.Request(API, headers=HEADERS), timeout=TIMEOUT) as r:
@@ -303,7 +306,10 @@ def home():
 
 def running_from():
     """the folder of the exe this process is"""
-    return os.path.dirname(os.path.abspath(sys.executable))
+    folder = os.path.dirname(os.path.abspath(sys.executable))
+    if sys.platform == 'darwin' and os.path.basename(folder) == 'MacOS':  # an .app keeps what isn't a program in Contents/Resources
+        return os.path.join(os.path.dirname(folder), 'Resources')
+    return folder
 
 
 def same_path(a, b):
@@ -538,7 +544,8 @@ def may_hand_over(args, environ):
     """Whether a start with these arguments (python's own flags already taken off) may hand over: only a window may. A build or a script
     the window starts must run on that window's own engine, with its output reaching the window. And one hop only: a version started by
     a hand-over never hands over again, however its paths are spelled."""
-    return HANDED_OVER not in environ and not (args and (args[0] == '--pipeline' or args[0].endswith('.py')))
+    # --service is the engine of the C# window (service.py): the window hands over, as the window it is, so its engine never does
+    return HANDED_OVER not in environ and not (args and (args[0] in ('--pipeline', '--service') or args[0].endswith('.py')))
 
 
 def tidy():

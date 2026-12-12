@@ -4,9 +4,51 @@
 3Dii U Builder turns your own 3DS game dumps into games you install on your Wii U. There's nothing else to install: this folder is the whole program.
 
 
+NEW IN 2.2
+
+- Now on Mac. The Builder runs on Macs with an Apple chip (M1 or newer), macOS 13 or newer: the same window and builds. Its
+  download is the .dmg on the releases page.
+- Mods. Give a game mods in its Mods section: for Luma3DS, Azahar or Citra, loose game files, .xdelta patches and texture packs
+  made for Citra or Azahar. A mod's code is recompiled with the game, so it plays at full speed on the Wii U. Several mods go on in
+  the order you choose, and a modded game can be installed as a separate game, with its own save, next to the normal one.
+- Mods from GameBanana. Under "More mods", find a game's mods on GameBanana and download them straight into its list.
+- Mods for your version. A mod with a folder for each version of the game (v1.0, v1.1, ...) gets the one for your build, and the
+  Builder warns when a mod was made for another version.
+- The Wii U keyboard. When a game asks for text it opens the Wii U's own keyboard. The GamePad overlay can still be chosen under
+  Keyboard in the game's menu.
+- A game's start-up sound now plays as it starts, on the Wii U and in Cemu.
+- The game menu opens with a click of the left stick, so ZL+ZR stays with the game (drifting in Mario Kart 7). ZL+ZR can still be
+  chosen in Settings.
+- Builds work for user names with accents or other alphabets (José, Łukasz, 山田).
+- Mario Kart 7 hitches less during races when the next course's music loads (rebuild it to get this), and in Cemu games
+  can make their first save again.
+
+
+NEW IN 2.1
+
+- A new window on Windows. "3Dii U Builder.exe" now opens a window made with Windows' own tools: it starts faster and works on PCs
+  where the old window stayed white. Everything is where it was. If it doesn't work well on your PC, open
+  "3Dii U Builder (safe mode).exe" instead: that one has the old window.
+- Linux. The Builder runs on Linux too, with the same window, sounds and builds. Its download is the .tar.gz on the releases page.
+- Seven colour themes, under Settings, Appearance.
+- 12 languages: English, Dutch, French, Spanish, German, Italian, Portuguese, Russian, Polish, Japanese, Chinese and Korean.
+  Choose yours under Settings.
+- Virtual Console as a third menu style, beside New and Classic: the Wii U's DS Virtual Console menu, made from your own copy of a
+  DS Virtual Console game.
+- Your games: sort and filter them, star your favourites, and rebuild every outdated game with "Rebuild outdated".
+- Several mods per game, each on or off, in the order you choose.
+- "How did it play?" on the Builds page: tell the team how a game played on your Wii U or in Cemu. Approved reports update the
+  compatibility list in every Builder.
+- A Keyboard line in each game's menu: the GamePad overlay, the Wii U's own keyboard, or none.
+- A setup wizard for the files a build needs (Settings, Your files, Setup wizard), and build statistics on the Builds page.
+- Builds of games whose shaders crashed the shader compiler now finish without those shaders, and a PC switched off during a build
+  no longer leaves broken files behind for the next one.
+
+
 WHAT YOU NEED
 
-- A Windows 10 or 11 PC (64-bit). While a game builds, drive C: needs about three times the game's size free.
+- A Windows 10 or 11 PC (64-bit), a 64-bit Linux PC, or a Mac with an Apple chip (M1 or newer) and macOS 13 or newer. While a game builds, the drive the Builder works on needs about three times
+  the game's size free.
 - Your 3DS game dump: a .3ds, .cci, .cia, .cxi or .app file, encrypted or decrypted. Its update and DLC too, if you want them in.
 - For encrypted dumps: boot9.bin from your own 3DS, from GodMode9. Some encrypted titles also need their title seed in seeddb.bin. Use C:\Users\<you>\.3ds or choose your key folder in the Builder.
   - boot9.bin: open [M:] MEMORY VIRTUAL, highlight boot9.bin and press Y, then open [0:] SDCARD, press Y again and choose Copy.
@@ -32,6 +74,8 @@ GETTING STARTED
 1. Unzip the whole "3Dii U Builder" folder to a short path such as C:\Games. Keep the engine folder next to the exe, and don't run it from inside the zip.
    If Windows says a path is too long while unzipping, or the builder says files are missing, unzip it again into a shorter folder.
 2. Open "3Dii U Builder.exe". This build isn't signed, so Windows may say it "protected your PC": click "More info", then "Run anyway".
+   If the window stays white, flickers or looks wrong, open "3Dii U Builder (safe mode).exe" instead.
+   On Linux: unpack the .tar.gz, open "3Dii U Builder" in the folder, and run "Add to menu.sh" once to find it in your apps menu.
 3. Click the big "+" tile (or press Ctrl+O) and choose your dump. The builder then asks about the game's update, DLC and mods.
 4. Under "Your Files", each light turns cyan once the builder has that file.
 5. Under "Put it on", choose your SD card or a folder, then press "Build It!".
@@ -75,6 +119,8 @@ UPDATES
 - If an update goes wrong: hold Shift while starting the builder to open the copy you unzipped, or delete the folder
   %LOCALAPPDATA%\3Dii U Builder\app and the copy you unzipped runs again. A version that fails to start is set aside by itself, and
   Help > Check for updates offers it again.
+- On Linux the builder doesn't update itself: download the new .tar.gz from the releases page and unpack it in place of the old folder.
+  Your games and settings are kept elsewhere and stay.
 
 
 REPORTING A PROBLEM
@@ -86,7 +132,7 @@ REPORTING A PROBLEM
 
 WHAT STAYS ON YOUR PC
 
-- The builder works in %LOCALAPPDATA%\3Dii U Builder.
+- The builder works in %LOCALAPPDATA%\3Dii U Builder (on Linux: ~/.local/share/3Dii U Builder).
   It keeps its compiled runtime there for the next game, plus up to 2 GB of each game's compiled code, so building a game again
   (with its update, or after a Builder update) only compiles what changed. It deletes each game's other work files when the build ends.
   Deleting that folder frees the space; the builder makes it again.

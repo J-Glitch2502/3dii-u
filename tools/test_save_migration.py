@@ -73,7 +73,7 @@ def main():
         source = harness(work)
         exe = work / 'test_save_migration.exe'
         subprocess.run([*build3ds.HOST_CXX, '-std=c++20', '-O1', '-w', '-D_FILE_OFFSET_BITS=64', '-static',
-                        f'-I{Path(__file__).resolve().parent}', f'-I{fake.parent}', f'-I{PORT}', f'-I{build3ds.PORT}/pc/win',
+                        f'-I{Path(__file__).resolve().parent}', f'-I{ROOT}/tools/fake_wut', f'-I{fake.parent}', f'-I{PORT}', f'-I{build3ds.PORT}/pc/win',
                         f'-I{build3ds.PORT}/pc', f'-I{build3ds.RT}', '-include', f'{build3ds.PORT}/pc/shim.h', str(source),
                         f'{build3ds.PORT}/pc/win/win_compat.cpp', '-lpthread', '-lwinmm', '-o', str(exe)], check=True, timeout=90)
         for case in CASES:

@@ -39,8 +39,12 @@ struct DrawState {};
 struct RTConfig {};
 enum { GX2_SQ_SEL_A = 3, GX2_SQ_SEL_1 = 5, GX2_TILE_MODE_DEFAULT = 0, GX2_CLEAR_FLAGS_BOTH = 3 };
 enum GX2InvalidateMode { GX2_INVALIDATE_MODE_DEPTH_BUFFER = 1, GX2_INVALIDATE_MODE_COLOR_BUFFER = 2, GX2_INVALIDATE_MODE_TEXTURE = 4 };
-static u32 invalidated_size;
-static void GX2Invalidate(GX2InvalidateMode, void *, u32 size) { invalidated_size = size; }
+static u32 invalidated_size, invalidations, invalidated_mode;
+static void GX2Invalidate(GX2InvalidateMode mode, void *, u32 size) {
+    invalidated_size = size;
+    invalidated_mode = mode;
+    ++invalidations;
+}
 struct GX2Surface { u32 width, height, imageSize, alignment, tileMode; void *image; };
 struct DepthBuffer { GX2Surface surface; float depthClear; u8 stencilClear; };
 struct ColorBuffer { GX2Surface surface; };
@@ -119,6 +123,7 @@ static void mem1_free(void *p) {
     if (p == depth_storage.data()) ++shared_frees;
 }
 void (*GfxHeapFreeMEM1)(void *) = mem1_free;
+namespace wiiu { bool menu_open() { return false; } }  // the menu keeps the targets of its pictures (menu_shot)
 static u64 st_draws, g_frame, gpu_writes;
 static constexpr bool kMeasure = false;
 static bool left_done, right_follows_left, skip_seen;
@@ -175,7 +180,7 @@ static void reset() {
     state_sent_valid = true;
     state_lost = false;
     heap_frees = mem1_frees = shared_frees = allocations = 0;
-    invalidated_size = 0;
+    invalidated_size = invalidations = invalidated_mode = 0;
 }
 static Surface *append(u32 key, bool depth = true, bool shared = true, bool mem1 = true) {
     auto p = std::make_unique<Surface>();
@@ -392,6 +397,7 @@ static void whole_tiled_copy() {
     src->h = 320;
     src->length = src->w * src->h * 4;
     src->drawn = 1;
+    src->written_since_flush = true;
     constexpr u32 target = mem::VRAM_PADDR + 0x300000;
     constexpr u32 limit = mem::VRAM_PADDR + mem::VRAM_SIZE;
     copy_target.linear = copy_target.lcd_bottom = true;
@@ -399,8 +405,13 @@ static void whole_tiled_copy() {
           copy_size == std::array<u32, 2>{240, 320}, "a complete tiled LCD copy preserves 240x320");
     check(copy_target.copy && copy_target.gpu_chain && !copy_target.linear && !copy_target.lcd_bottom,
           "a full tile copy replaces a reused destination's linear LCD layout");
+    check(invalidations == 1 && !src->written_since_flush &&
+          invalidated_mode == (GX2_INVALIDATE_MODE_COLOR_BUFFER | GX2_INVALIDATE_MODE_TEXTURE),
+          "a newly rendered copy source needs one combined color and texture synchronization");
     check(gx2_texture_copy(src->addr, limit - src->bytes(), src->bytes(), 60, 60),
           "the complete output may end exactly at the VRAM boundary");
+    check(invalidations == 2 && invalidated_mode == GX2_INVALIDATE_MODE_TEXTURE,
+          "a copy from an already synchronized source keeps its texture invalidation");
     check(!gx2_texture_copy(src->addr, limit - src->bytes() + 16, src->bytes(), 60, 60),
           "a whole tiled copy must stay inside VRAM");
     check(!gx2_texture_copy(src->addr, target, src->bytes() - 16, 60, 60),
@@ -421,6 +432,19 @@ static void whole_tiled_copy() {
     constexpr u32 row_units = 256 * 8 * 4 / 16;
     check(gx2_texture_copy(src->addr, target, src->bytes(), row_units, (row_units << 16) | row_units) &&
           copy_size == std::array<u32, 2>{512, 256}, "gapped tile rows keep their power-of-two allocation");
+}
+
+static void display_transfer_synchronizes_dirty_and_clean_sources() {
+    reset();
+    auto *src = append(1, false, false);
+    src->written_since_flush = true;
+    display_transfer_sync(src);
+    check(invalidations == 1 && !src->written_since_flush &&
+          invalidated_mode == (GX2_INVALIDATE_MODE_COLOR_BUFFER | GX2_INVALIDATE_MODE_TEXTURE),
+          "a display transfer needs one combined invalidation after a color write");
+    display_transfer_sync(src);
+    check(invalidations == 2 && invalidated_mode == GX2_INVALIDATE_MODE_TEXTURE,
+          "a display transfer from an already synchronized color source still invalidates the texture");
 }
 
 static void keep_verified_texture_hash() {
@@ -571,6 +595,14 @@ static void cover_fractional_copy_edges() {
         }
         check(end == (u32)(416 * scale), "the sum of adjacent copies reaches the last texel");
     }
+    check(gx2_copy::texel_aligned(720, 1200, 720, 1200, 0, 400, 400),
+          "a high-resolution screen copy samples texel centers");
+    check(gx2_copy::texel_aligned(768, 1248, 768, 1536, 288, 416, 512),
+          "integer-scaled source padding does not need interpolation");
+    check(!gx2_copy::texel_aligned(720, 600, 720, 1200, 0, 400, 400),
+          "a downsample keeps linear filtering");
+    check(!gx2_copy::texel_aligned(400, 940, 400, 1157, 217, 416, 512),
+          "fractional padding is not a texel-aligned crop");
 }
 
 static void depth_fill_with_texture_alias() {
@@ -598,6 +630,7 @@ int main() {
     reuse_latest_color();
     display_transfer_reuses_latest_color();
     whole_tiled_copy();
+    display_transfer_synchronizes_dirty_and_clean_sources();
     keep_verified_texture_hash();
     locate_complete_lcd();
     show_scaled_crop_and_keep_offscreen();

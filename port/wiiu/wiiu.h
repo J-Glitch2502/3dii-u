@@ -17,6 +17,7 @@ struct MenuSound {
 };
 void play_menu_sound(const MenuSound &s, float volume);
 void stop_menu_sounds();
+void play_boot_sound(const char *path);  // the game's start-up sound, as the game starts
 void menu_click();
 void report_output_timing();  // audio thread only; bounded queue/recovery summary
 }
@@ -29,6 +30,9 @@ bool av_timing_enabled();
 const std::string &data_dir();
 // save_storage.cpp. Mount before anything goes near data_dir. A change to a save makes it dirty, and the card thread flushes it.
 void save_mount();
+// a shared save's or a system title's shared data path ("/vol/..."), through the nn_save save_mount loaded; false before it or on an error
+bool shared_save_path(u64 title, const char *name, char *path, u32 size);
+bool shared_title_path(u64 title, const char *name, char *path, u32 size);
 void save_dirty();
 void save_flush(bool now);
 long save_write(int fd, const void *data, u32 len, u64 at);
@@ -45,6 +49,7 @@ extern volatile u32 files_copied;  // by save_copy_tree: the watchdog counts the
 inline constexpr char save_import_pending[] = "savedata.secure_import";
 bool recover_content_import(const std::string &save, const std::string &done);
 void save_from_content(const std::string &packed, const std::string &save, const std::string &done);
+void save_from_vanilla(const std::string &option, const std::string &root);  // a modded copy without a save starts with the normal game's (quota_growth.cpp)
 extern volatile bool settings_due;  // the options menu changed settings.ini's values: the card thread writes the file
 // (input thread) the right stick is held in: the microphone hears blowing
 void mic_blow(bool on);
@@ -119,6 +124,8 @@ bool menu_wants_reset();  // the DS Virtual Console menu's reset, or a restore p
 void menu_pad(u32 held, float lx, float ly, float rx, float ry, bool touch, u16 x, u16 y);
 void menu_quit_now();  // as choosing Quit there: a test route's "KEY quit", so a run in Cemu ends the way a player ends one
 // the game's software keyboard and Mii selector (GamePad pixels)
+// the log to storage at the card thread's next pass, not only when the game ends: for what happens once and is worth knowing (which keyboard opened)
+extern volatile bool log_soon;
 void keyboard_input(u32 pressed, bool touch_began, u16 x, u16 y);
 bool keyboard_open();
 void mii_selector_input(u32 pressed, bool touch_began, u16 x, u16 y);

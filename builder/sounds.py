@@ -1,6 +1,8 @@
 """The window's sounds: a soft click for what's pressed, a few chimes, and a calm ambient loop behind it, all made here from sine waves (no
-recorded sound comes with the app), and played through Windows' waveOut with a small mixer of its own, so the music and the clicks sound
-together without Qt Multimedia. Made once and kept as WAV files beside the settings. Elsewhere than Windows the window stays silent.
+recorded sound comes with the app), and played with a small mixer of its own, so the music and the clicks sound together without Qt
+Multimedia: through Windows' waveOut, on Linux through PulseAudio's simple API (libpulse-simple, which PipeWire answers too), or else
+by handing the stream to pw-play, paplay or aplay, and on a Mac through Core Audio's AudioQueue. Made once and kept as WAV files beside the
+settings. Without any of these it stays silent.
 
 The loop: four chords of eight seconds (Fmaj9, Em7, Dm9, G6sus), a pad that swells from one into the next, and a bell that plays a few notes
 of a pentatonic scale over it, the same each time round so it loops without a seam."""
@@ -129,17 +131,24 @@ def read_wav(path):
 VERSION = 1  # made again when the sounds change
 
 
-def load(folder):
-    """{name: pcm} of every sound, made into folder the first time"""
+NAMES = ('move', 'select', 'back', 'page', 'done', 'error', 'ambient')
+BUNDLED = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'sounds')  # the app's own, made when it was packed (make_app.py)
+
+
+def load(folder, make_ambient=False):
+    """{name: pcm} of every sound: the app's own where it carries them, else kept in folder, else made into folder. The clicks take a moment
+    to make; the ambient loop takes seconds of Python, which slowed the window to "Not Responding" on a slower PC's first start (2026-11-30),
+    so it's made here only when asked (make_app.py, a source run's own process) and is left out (None) otherwise."""
     sounds = {}
-    made = effects
-    for name in list(made().keys()) + ['ambient']:
-        path = os.path.join(folder, f'{name}.v{VERSION}.wav')
-        try:
-            sounds[name] = read_wav(path)
-        except (OSError, ValueError, EOFError, wave.Error):
-            sounds[name] = None
-    missing = [k for k, v in sounds.items() if v is None]
+    for name in NAMES:
+        sounds[name] = None
+        for path in (os.path.join(BUNDLED, f'{name}.v{VERSION}.wav'), os.path.join(folder, f'{name}.v{VERSION}.wav')):
+            try:
+                sounds[name] = read_wav(path)
+                break
+            except (OSError, ValueError, EOFError, wave.Error):
+                continue
+    missing = [k for k, v in sounds.items() if v is None and (k != 'ambient' or make_ambient)]
     if missing:
         fresh = effects()
         for name in missing:
@@ -150,6 +159,17 @@ def load(folder):
                 pass
             sounds[name] = pcm
     return sounds
+
+
+def make_in_other_process(folder):
+    """the ambient loop made by another Python, so this one's window never waits on it (a run from the source, without the app's own)"""
+    import subprocess
+    import sys
+    try:
+        subprocess.run([sys.executable, os.path.abspath(__file__), '--make', folder], timeout=300, capture_output=True,
+                       creationflags=0x08000000 if os.name == 'nt' else 0)  # CREATE_NO_WINDOW
+    except (OSError, subprocess.SubprocessError):
+        pass
 
 
 class Player:
@@ -168,7 +188,7 @@ class Player:
         self.thread = None
 
     def start(self):
-        if os.name != 'nt' or self.thread:
+        if self.thread or not (os.name == 'nt' or __import__('sys').platform.startswith(('linux', 'darwin'))):
             return
         self.thread = threading.Thread(target=self.run, daemon=True)
         self.thread.start()
@@ -183,6 +203,27 @@ class Player:
         if pcm is not None:
             with self.lock:
                 self.playing = [p for p in self.playing if p[0] is not pcm][-6:] + [[pcm, 0, self.fx_volume]]
+
+    def play_wav(self, data):
+        """a whole WAV file's sound (a game's start-up sound, previewed), mixed in as the clicks are, whatever the effects' setting; False
+        where the mixer isn't running"""
+        if not self.thread or not self.thread.is_alive():
+            return False
+        import io
+        with wave.open(io.BytesIO(data), 'rb') as w:
+            channels, width, rate = w.getnchannels(), w.getsampwidth(), w.getframerate()
+            raw = w.readframes(min(w.getnframes(), rate * 20))
+        if width != 2 or not channels or not rate:
+            return False
+        flat = array.array('h', raw[:len(raw) // 2 * 2])
+        if __import__('sys').byteorder == 'big':
+            flat.byteswap()
+        frames = len(flat) // channels
+        pcm = array.array('h', (sum(flat[int(i * rate / RATE) * channels + c] for c in range(channels)) // channels
+                                for i in range(frames * RATE // rate)))  # one channel at the mixer's rate, as the clicks are
+        with self.lock:
+            self.playing = self.playing[-6:] + [[pcm, 0, 1.0]]
+        return True
 
     def mix_chunk(self):
         n = self.CHUNK
@@ -210,7 +251,16 @@ class Player:
     def run(self):
         try:
             self.sounds = load(self.folder)
+            if self.sounds.get('ambient') is None and not getattr(__import__('sys'), 'frozen', False):
+                make_in_other_process(self.folder)  # a run from the source: the app carries its loop ready-made
+                self.sounds = load(self.folder)
         except Exception:  # no sound is no reason for the window to stop
+            return
+        if os.name != 'nt':
+            try:
+                self.run_mac() if __import__('sys').platform == 'darwin' else self.run_linux()
+            except Exception:
+                pass
             return
         import ctypes
         from ctypes import wintypes
@@ -256,7 +306,136 @@ class Player:
             winmm.waveOutClose(handle)
 
 
-if __name__ == '__main__':  # listen: python builder/sounds.py <folder>
+    # ---- Linux: each mixed chunk written to a sound server that blocks until it has room, which paces the mixer as waveOut's buffers do
+    LATENCY_MS = 60  # what the server keeps queued: a click sounds within about this long of its press
+
+    def run_linux(self):
+        if not self.run_pulse():
+            self.run_pipe()
+
+    def run_pulse(self):
+        """PulseAudio's simple API, which PipeWire's pulse server answers too (most desktops). False when there's no such library or server."""
+        import ctypes
+        import ctypes.util
+        name = ctypes.util.find_library('pulse-simple') or 'libpulse-simple.so.0'
+        try:
+            pulse = ctypes.CDLL(name)
+        except OSError:
+            return False
+
+        class SampleSpec(ctypes.Structure):
+            _fields_ = [('format', ctypes.c_int), ('rate', ctypes.c_uint32), ('channels', ctypes.c_uint8)]
+
+        class BufferAttr(ctypes.Structure):
+            _fields_ = [('maxlength', ctypes.c_uint32), ('tlength', ctypes.c_uint32), ('prebuf', ctypes.c_uint32),
+                        ('minreq', ctypes.c_uint32), ('fragsize', ctypes.c_uint32)]
+        pulse.pa_simple_new.restype = ctypes.c_void_p
+        pulse.pa_simple_new.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_char_p,
+                                        ctypes.POINTER(SampleSpec), ctypes.c_void_p, ctypes.POINTER(BufferAttr), ctypes.POINTER(ctypes.c_int)]
+        pulse.pa_simple_write.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.POINTER(ctypes.c_int)]
+        pulse.pa_simple_free.argtypes = [ctypes.c_void_p]
+        unset = 0xFFFFFFFF
+        queued = RATE * 2 * self.LATENCY_MS // 1000
+        spec = SampleSpec(3, RATE, 1)  # PA_SAMPLE_S16LE, mono
+        attr = BufferAttr(unset, queued, unset, unset, unset)
+        error = ctypes.c_int()
+        stream = pulse.pa_simple_new(None, b'3Dii U Builder', 1, None, b'Window sounds', ctypes.byref(spec), None, ctypes.byref(attr),
+                                     ctypes.byref(error))  # 1: PA_STREAM_PLAYBACK
+        if not stream:
+            return False
+        try:
+            while not self.stop_event.is_set():
+                chunk = self.mix_chunk()
+                if pulse.pa_simple_write(stream, chunk, len(chunk), ctypes.byref(error)) < 0:
+                    break
+        finally:
+            pulse.pa_simple_free(stream)
+        return True
+
+    # ---- macOS: Core Audio's AudioQueue, which asks for each buffer again on a thread of its own once it has played it
+    def run_mac(self):
+        import ctypes
+        audio = ctypes.CDLL('/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox')
+
+        class Format(ctypes.Structure):  # AudioStreamBasicDescription
+            _fields_ = [('rate', ctypes.c_double), ('format', ctypes.c_uint32), ('flags', ctypes.c_uint32), ('packet_bytes', ctypes.c_uint32),
+                        ('packet_frames', ctypes.c_uint32), ('frame_bytes', ctypes.c_uint32), ('channels', ctypes.c_uint32),
+                        ('bits', ctypes.c_uint32), ('reserved', ctypes.c_uint32)]
+
+        class Buffer(ctypes.Structure):  # AudioQueueBuffer
+            _fields_ = [('capacity', ctypes.c_uint32), ('data', ctypes.c_void_p), ('size', ctypes.c_uint32), ('user', ctypes.c_void_p),
+                        ('descriptions_capacity', ctypes.c_uint32), ('descriptions', ctypes.c_void_p), ('descriptions_count', ctypes.c_uint32)]
+        Played = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(Buffer))
+        audio.AudioQueueNewOutput.argtypes = [ctypes.POINTER(Format), Played, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32,
+                                              ctypes.POINTER(ctypes.c_void_p)]
+        audio.AudioQueueAllocateBuffer.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.POINTER(ctypes.POINTER(Buffer))]
+        audio.AudioQueueEnqueueBuffer.argtypes = [ctypes.c_void_p, ctypes.POINTER(Buffer), ctypes.c_uint32, ctypes.c_void_p]
+        audio.AudioQueueStart.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        audio.AudioQueueStop.argtypes = audio.AudioQueueDispose.argtypes = [ctypes.c_void_p, ctypes.c_bool]
+        for f in ('AudioQueueNewOutput', 'AudioQueueAllocateBuffer', 'AudioQueueEnqueueBuffer', 'AudioQueueStart', 'AudioQueueStop', 'AudioQueueDispose'):
+            getattr(audio, f).restype = ctypes.c_int32  # OSStatus
+        size = self.CHUNK * 2
+
+        def played(_, queue, buffer):
+            if self.stop_event.is_set():
+                return
+            chunk = self.mix_chunk()
+            ctypes.memmove(buffer.contents.data, chunk, size)
+            buffer.contents.size = size
+            audio.AudioQueueEnqueueBuffer(queue, buffer, 0, None)
+        callback = Played(played)  # kept while the queue plays
+        fmt = Format(RATE, 0x6C70636D, 0xC, 2, 1, 2, 1, 16, 0)  # 'lpcm', signed integer and packed, mono 16-bit
+        queue = ctypes.c_void_p()
+        if audio.AudioQueueNewOutput(ctypes.byref(fmt), callback, None, None, None, 0, ctypes.byref(queue)):
+            return  # no sound device
+        try:
+            for _ in range(self.BUFFERS):
+                buffer = ctypes.POINTER(Buffer)()
+                if audio.AudioQueueAllocateBuffer(queue, size, ctypes.byref(buffer)):
+                    return
+                played(None, queue, buffer)
+            if audio.AudioQueueStart(queue, None):
+                return
+            self.stop_event.wait()
+        finally:
+            audio.AudioQueueStop(queue, True)
+            audio.AudioQueueDispose(queue, True)
+            del callback
+
+    def run_pipe(self):
+        """the stream as raw samples to the first sound player there is: PipeWire's, PulseAudio's or ALSA's"""
+        import shutil
+        import subprocess
+        fmt = ['--rate', str(RATE), '--channels', '1']
+        for argv in (['pw-play', '--format', 's16', *fmt, f'--latency={self.LATENCY_MS}ms', '-'],
+                     ['paplay', '--raw', '--format=s16le', f'--rate={RATE}', '--channels=1', f'--latency-msec={self.LATENCY_MS}'],
+                     ['aplay', '-q', '-t', 'raw', '-f', 'S16_LE', '-r', str(RATE), '-c', '1', f'--buffer-time={self.LATENCY_MS * 1000}']):
+            if not shutil.which(argv[0]):
+                continue
+            proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            try:
+                import fcntl
+                fcntl.fcntl(proc.stdin, 1031, 4096)  # F_SETPIPE_SZ: a small pipe, so what's pressed isn't heard a second late
+            except (ImportError, OSError):
+                pass
+            try:
+                while not self.stop_event.is_set():
+                    proc.stdin.write(self.mix_chunk())
+                    proc.stdin.flush()
+            except (BrokenPipeError, OSError):
+                pass
+            finally:
+                try:
+                    proc.stdin.close()
+                except OSError:
+                    pass
+                proc.terminate()
+            return
+
+
+if __name__ == '__main__' and len(__import__('sys').argv) > 2 and __import__('sys').argv[1] == '--make':  # python sounds.py --make <folder>
+    load(__import__('sys').argv[2], make_ambient=True)
+elif __name__ == '__main__':  # listen: python builder/sounds.py <folder>
     import sys
     import time
     p = Player(sys.argv[1] if len(sys.argv) > 1 else 'sounds_preview')

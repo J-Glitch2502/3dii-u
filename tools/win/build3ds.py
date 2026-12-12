@@ -32,6 +32,7 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # loaded by path (pipeline.py), so its own folder isn't on the path
 import objcache  # noqa: E402
@@ -61,17 +62,22 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 WORK = ROOT + '/build_win'
 RT = ROOT + '/third_party/3dsrecomp/runtime'
 PORT = ROOT + '/port'
-DKP = short_sdk_root(os.environ.get('THREEDII_DEVKITPRO') or 'C:/devkitPro/opt/devkitpro')  # the standalone builder brings its own copy
+WINDOWS = os.name == 'nt'
+EXE = '.exe' if WINDOWS else ''  # the tools' names: Windows' builds of them, or the Linux ones (tools/linux/setup_linux.sh)
+DKP = short_sdk_root(os.environ.get('THREEDII_DEVKITPRO') or ('C:/devkitPro/opt/devkitpro' if WINDOWS else os.environ.get('DEVKITPRO') or '/opt/devkitpro'))  # the standalone builder brings its own copy
 BIN = DKP + '/devkitPPC/bin/powerpc-eabi-'
 WUT = DKP + '/wut'
 FFL_TRIAL = os.environ.get('THREEDII_FFL_TEST', '').replace('\\', '/')
 LLVM = 'C:/Program Files/LLVM/bin/'
 MINGW = 'C:/msys64/mingw64'
-GLSLC = ROOT + '/third_party/cafeglsl/glslcompiler.exe'  # v0.2.0: every shader a build ships comes from it, so its programs are the ones consoles have drawn with (tools/win/build_cafeglsl.ps1)
+GLSLC = os.environ.get('THREEDII_GLSLC') or ROOT + '/third_party/cafeglsl/glslcompiler' + EXE  # v0.2.0: every shader a build ships comes from it, so its programs are the ones consoles have drawn with (tools/win/build_cafeglsl.ps1)
 # v1.0.0-rc1 as a library for the console (port/wiiu/shader_compile.cpp): a later version with another code generator, whose programs differ from
 # 0.2's (port/wiiu/latte_program.h puts right what a real GPU may not take). Once installed, run tools/win/patch_cafeglsl_traps.py: Cemu stops at its traps
 CAFEGLSL_PPC = ROOT + '/third_party/cafeglsl_ppc/cafeglsl-1.0.0-rc1-wiiu-ppc'
-HOST_CXX = [LLVM + 'clang++.exe', '--target=x86_64-w64-mingw32', '--sysroot=' + MINGW, '-fuse-ld=lld']
+HOST_CXX = ([LLVM + 'clang++.exe', '--target=x86_64-w64-mingw32', '--sysroot=' + MINGW, '-fuse-ld=lld'] if WINDOWS
+            else shlex.split(os.environ.get('CXX') or 'g++'))  # tools this PC runs itself while building (the shader generator)
+if not WINDOWS:
+    HOST_CXX[0] = shutil.which(HOST_CXX[0]) or HOST_CXX[0]  # by its path: the object cache (objcache.py) fingerprints the compiler's file
 CRO_BASE = '0x1C000000'  # the slots CRO modules' code gets (tools/recomp/cro.py), in the part of the address space the Wii U port leaves free
 FRAGMENT_VARIANTS = 2000  # how many lit-state combinations a game may get compiled ahead (prepare_logs): more and the build and the shader file grow too big
 BELOW_NORMAL = 0x4000
@@ -79,7 +85,7 @@ MIN_FREE_MB = 2500
 
 os.environ['DEVKITPRO'] = DKP
 os.environ['DEVKITPPC'] = DKP + '/devkitPPC'
-os.environ['PATH'] = DKP + '/devkitPPC/bin;' + DKP + '/tools/bin;' + os.environ['PATH']
+os.environ['PATH'] = os.pathsep.join([DKP + '/devkitPPC/bin', DKP + '/tools/bin', os.environ['PATH']])
 # The tools a build runs pick the fragment states to compile ahead in the order Python's sets hand them over (tools/tev_to_log.py), and a
 # new hash seed on every run made every build from the source pick others: 4511, 4517 and 4480 states for NSMB2 from the same logs. The
 # standalone app's Python has its seed fixed at 0, so with the same here a build from the source makes the list the app makes.
@@ -102,14 +108,31 @@ class MemoryStatus(ctypes.Structure):
 
 
 def free_mb():
+    if sys.platform == 'darwin':
+        # what macOS can hand out at once: free pages, and the file cache it drops when asked
+        said = subprocess.run(['/usr/bin/vm_stat'], capture_output=True, text=True).stdout
+        page = int((re.search(r'page size of (\d+)', said) or [0, 4096])[1])
+        pages = [int(n) for n in re.findall(r'^Pages (?:free|inactive|speculative|purgeable):\s+(\d+)', said, re.M)]
+        return sum(pages) * page >> 20 if pages else MIN_FREE_MB + 1
+    if not WINDOWS:
+        with open('/proc/meminfo') as f:
+            return next(int(l.split()[1]) >> 10 for l in f if l.startswith('MemAvailable:'))
     m = MemoryStatus()
     m.length = ctypes.sizeof(m)
     ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m))
     return m.avail >> 20
 
 
+def lower_priority():
+    os.nice(10)  # Linux's below normal: the PC stays usable while it builds
+
+
 def run(argv, **kw):
-    return subprocess.run(argv, creationflags=BELOW_NORMAL, **kw)
+    if WINDOWS:
+        return subprocess.run(argv, creationflags=BELOW_NORMAL, **kw)
+    if sys.platform == 'darwin':  # macOS's frameworks (Qt's, here) can stop a process that runs code between fork and exec
+        return subprocess.run(['/usr/bin/nice', '-n', '10', *argv], **kw)
+    return subprocess.run(argv, preexec_fn=lower_priority, **kw)
 
 
 context = threading.local()  # what a thread's output belongs to (pipeline.py makes shaders alongside the code); run_jobs' workers take their caller's
@@ -136,14 +159,21 @@ def run_jobs(jobs, n, what, timeout=None, fallback=None):
                     state['running'] += 1
                     break
             time.sleep(2)
-        if callable(step):
-            r = step()
-        else:
-            try:
-                r = run(step, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace', timeout=timeout)
-            except subprocess.TimeoutExpired:
-                print(f'  {label}: over {timeout} s, trying {" ".join(fallback)}', flush=True)
-                r = run(step + fallback, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace')
+        try:
+            if callable(step):
+                r = step()
+            else:
+                try:
+                    r = run(step, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace', timeout=timeout)
+                except subprocess.TimeoutExpired:
+                    print(f'  {label}: over {timeout} s, trying {" ".join(fallback)}', flush=True)
+                    r = run(step + fallback, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace')
+        except BaseException:
+            # a step that raised frees its place: otherwise, with less free memory than MIN_FREE_MB, the jobs still waiting never start
+            # and the error never shows (a Linux PC with 2 GB free stood still for good)
+            with lock:
+                state['running'] -= 1
+            raise
         with lock:
             state['running'] -= 1
             state['done'] += 1
@@ -174,6 +204,8 @@ def read_deps(path):
 def stale(obj, src, argv, force):
     """Whether to compile: asked to, or no object, or its command changed, or the source or any header it read is newer."""
     if force or not os.path.exists(obj):
+        return True
+    if not objcache.whole(obj):  # left empty by a computer switched off mid-build: newer than its source, but no object
         return True
     cmd = obj + '.cmd'
     if not os.path.exists(cmd) or open(cmd).read() != ' '.join(argv):
@@ -518,9 +550,9 @@ def build_runtime(g, args):
         obj = f'{obj_dir}/{obj_name(s)}'
         if only and base not in only and os.path.exists(obj):
             continue
-        compiler = BIN + 'g++.exe'
+        compiler = BIN + 'g++' + EXE
         if s.endswith('.c'):
-            compiler = BIN + 'gcc.exe'
+            compiler = BIN + 'gcc' + EXE
             flags = [f for f in flags if f != '-std=c++20'] + ['-std=gnu11', '-DHAS_FCNTL=1', '-DHAS_SOCKLEN_T=1']
         items.append((name, real, obj, [compiler] + flags))
     compile_all(items, args.jobs, 'runtime', args.force)
@@ -537,7 +569,7 @@ GAME_OPT_OS = ['-Os', '-fomit-frame-pointer', '-fno-pic']
 
 
 def game_flags(g, opt=None):
-    return [BIN + 'gcc.exe'] + (shlex.split(opt) if opt else g.opt or GAME_OPT) + ['-mcpu=750', '-meabi', '-mhard-float', '-ffp-contract=off', '-fno-math-errno',
+    return [BIN + 'gcc' + EXE] + (shlex.split(opt) if opt else g.opt or GAME_OPT) + ['-mcpu=750', '-meabi', '-mhard-float', '-ffp-contract=off', '-fno-math-errno',
                                                                                     '-fno-strict-aliasing', '-std=gnu11', '-w', f'-I{PORT}', f'-I{RT}', f'-I{g.gen_dir}']
 
 
@@ -643,7 +675,7 @@ def link_game(g, rt, code, link_flags=None):
     # the decoder behind the DSP's AAC pipe, in every game: a game that streams AAC is silent without it, and one that doesn't only pays its size
     a = ROOT + '/toolchain/aac_ppc'
     o = f'{WORK}/link/aac_ffmpeg.o'
-    r = run([BIN + 'g++.exe', '-mcpu=750', '-meabi', '-mhard-float', '-O2', '-std=c++20', '-D__WIIU__', f'-I{a}/include', '-c', PORT + '/aac/aac_ffmpeg.cpp', '-o', o])
+    r = run([BIN + 'g++' + EXE, '-mcpu=750', '-meabi', '-mhard-float', '-O2', '-std=c++20', '-D__WIIU__', f'-I{a}/include', '-c', PORT + '/aac/aac_ffmpeg.cpp', '-o', o])
     if r.returncode:
         sys.exit('aac_ffmpeg did not compile')
     aac = [rel(o), rel(a + '/lib/libavcodec.a'), rel(a + '/lib/libavutil.a')]
@@ -663,14 +695,14 @@ def link_game(g, rt, code, link_flags=None):
     # a stamp the game logs at its start ([loader] build ...), so a console run says which build it is: an update title's or the base's
     stamp_c = f'{WORK}/link/stamp.c'
     open(stamp_c, 'w', newline='\n').write(f'const char g_build_stamp[] = "{time.strftime("%Y-%m-%d %H:%M")} {g.name}";\n')
-    if run([BIN + 'gcc.exe', '-mcpu=750', '-meabi', '-mhard-float', '-c', stamp_c, '-o', f'{WORK}/link/stamp.o']).returncode:
+    if run([BIN + 'gcc' + EXE, '-mcpu=750', '-meabi', '-mhard-float', '-c', stamp_c, '-o', f'{WORK}/link/stamp.o']).returncode:
         sys.exit('the build stamp did not compile')
     extra = [rel(f'{WORK}/link/stamp.o')] + shlex.split(link_flags or '')
     # relative paths: a space in the project's path would break the specs file's -T
     # every file call goes to port/wiiu/fsa_direct.cpp first, the C library's too
     wraps = ['-Wl,--wrap=' + f for f in ('FSAOpenFileEx', 'FSACloseFile', 'FSAReadFile', 'FSAWriteFile', 'FSASetPosFile', 'FSAGetStatFile', 'FSAGetStat', 'FSAFlushFile', 'FSATruncateFile',
                                          'FSARemove', 'FSAMakeDir', 'FSARename', 'FSAOpenDir', 'FSAReadDir', 'FSARewindDir', 'FSACloseDir')]
-    argv = [BIN + 'g++.exe', '-mcpu=750', '-meabi', '-mhard-float', '-specs=rpx/rpx.specs', '-Wl,--relax', '-Wl,--no-warn-rwx-segments', f'@link/{g.name}.rsp'] + wraps + aac + extra
+    argv = [BIN + 'g++' + EXE, '-mcpu=750', '-meabi', '-mhard-float', '-specs=rpx/rpx.specs', '-Wl,--relax', '-Wl,--no-warn-rwx-segments', f'@link/{g.name}.rsp'] + wraps + aac + extra
     argv += ['-Wl,--start-group']
     if FFL_TRIAL:
         argv += [rel(f'{FFL_TRIAL}/lib3dii_ffl_narrow.a'), rel(f'{DKP}/portlibs/ppc/lib/libz.a')]
@@ -684,14 +716,14 @@ def link_game(g, rt, code, link_flags=None):
     print(f'linked in {time.time() - t0:.0f} s')
     out = g.rpx
     with open(g.nm, 'wb') as f:
-        run([BIN + 'nm.exe', '-n', elf], cwd=WORK, stdout=f)
+        run([BIN + 'nm' + EXE, '-n', elf], cwd=WORK, stdout=f)
     with open(g.nm, encoding='utf-8', errors='replace') as f:
         validate_native_gs_symbols(f.read(), os.path.isfile(code + '/gs_native.o'))
-    r = run(['elf2rpl.exe', elf, os.path.relpath(out, WORK).replace('\\', '/')], cwd=WORK, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace')
+    r = run(['elf2rpl' + EXE, elf, os.path.relpath(out, WORK).replace('\\', '/')], cwd=WORK, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace')
     if r.returncode:
         sys.exit('elf2rpl failed:\n' + r.stdout[-1000:])
-    size = run([BIN + 'size.exe', elf], cwd=WORK, capture_output=True, text=True).stdout.splitlines()[-1][:70]
-    heads = run([BIN + 'objdump.exe', '-h', elf], cwd=WORK, capture_output=True, text=True).stdout
+    size = run([BIN + 'size' + EXE, elf], cwd=WORK, capture_output=True, text=True).stdout.splitlines()[-1][:70]
+    heads = run([BIN + 'objdump' + EXE, '-h', elf], cwd=WORK, capture_output=True, text=True).stdout
     print(size)
     # the last build known to boot on the console imported coreinit gx2 proc_ui sndcore2 sysapp vpad: anything else here is a suspect if a build hangs at its splash
     print('imports:', ' '.join(sorted(set(re.findall(r'\.fimport_([A-Za-z0-9_]+)', heads)))))
@@ -712,10 +744,10 @@ def build_shadergen(args):
     sources = [ROOT + '/tools/fallbackgen.cpp', ROOT + '/tools/shadergen_main.cpp', ROOT + '/tools/shadergen_lists.cpp', PORT + '/wiiu/shadergen.cpp', PORT + '/wiiu/shaderkeys.cpp', RT + '/gpu/shader.cpp', ROOT + '/tools/win/shadergen_stubs.cpp']
     items = [(os.path.basename(s), s, f'{d}/{os.path.basename(s)}.o', flags) for s in sources]
     compile_all(items, args.jobs, 'shader generator')
-    exe = d + '/shadergen.exe'
+    exe = d + '/shadergen' + EXE
     objs = [i[2] for i in items]
     if not os.path.exists(exe) or any(os.path.getmtime(o) > os.path.getmtime(exe) for o in objs):
-        r = run(HOST_CXX + ['-static', *objs, '-lpthread', '-o', exe], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace')
+        r = run(HOST_CXX + (['-static'] if WINDOWS else []) + [*objs, '-lpthread', '-o', exe], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace')
         if r.returncode:
             sys.exit('shadergen did not link:\n' + r.stdout[-1500:])
     return exe
@@ -726,25 +758,29 @@ VS_HEAD, VS_PROG, PS_HEAD, PS_PROG, GFD_END = 3, 5, 6, 7, 1
 
 
 def gfd_blocks(data):
-    if data[:4] != b'Gfx2':
+    if len(data) < GFD_HEADER or data[:4] != b'Gfx2':
         raise ValueError('not a GFD file')
     p = struct.unpack('>I', data[4:8])[0]
+    if not GFD_HEADER <= p <= len(data):
+        raise ValueError('invalid GFD header size')
     while p + BLOCK_HEADER <= len(data) and data[p:p + 4] == b'BLK{':
         head, _, _, kind, size = struct.unpack('>5I', data[p + 4:p + 24])
+        if head < BLOCK_HEADER or p + head + size > len(data):
+            raise ValueError('invalid GFD block size')
         yield kind, data[p:p + head], data[p + head:p + head + size]
         p += head + size
 
 
 def merge_gfd(paths, out):
     """Many small .gsh files into one, shader order kept. Windows can't take thousands of file names on one command line. Each block has a running id and a per-shader index."""
-    first = open(paths[0], 'rb').read()
+    first = Path(paths[0]).read_bytes()
     res = [first[:GFD_HEADER]]
     block_id = 0
     counts = {VS_HEAD: 0, PS_HEAD: 0}
     end = None
     index = {VS_HEAD: 0, VS_PROG: 0, PS_HEAD: 0, PS_PROG: 0}
     for path in paths:
-        for kind, head, body in gfd_blocks(open(path, 'rb').read()):
+        for kind, head, body in gfd_blocks(Path(path).read_bytes()):
             if kind == GFD_END:
                 end = (head, body)
                 continue
@@ -758,7 +794,7 @@ def merge_gfd(paths, out):
     if end is None:
         raise ValueError('no end block')
     res.append(end[0][:24] + struct.pack('>II', block_id, 0) + end[0][32:] + end[1])
-    open(out, 'wb').write(b''.join(res))
+    Path(out).write_bytes(b''.join(res))
     return counts
 
 
@@ -769,12 +805,12 @@ def check_registers(path, droppable=frozenset()):
     rules = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(rules)
     listed = os.path.join(os.path.dirname(path), 'glsl', 'list.txt')
-    names = open(listed).read().split() if os.path.isfile(listed) else []
+    names = Path(listed).read_text().split() if os.path.isfile(listed) else []
     source = {'vertex': [n for n in names if n.endswith('.vert')], 'pixel': [n for n in names if n.endswith('.frag')]}
     counts, maxima = {'vertex': 0, 'pixel': 0}, {'vertex': 0, 'pixel': 0}
     broken, dropped = [], set()
     try:
-        programs = list(rules.programs(open(path, 'rb').read()))
+        programs = list(rules.programs(Path(path).read_bytes()))
     except ValueError as error:
         sys.exit(f'{path}: {error}')
     for kind, registers, words in programs:
@@ -809,28 +845,134 @@ def check_registers(path, droppable=frozenset()):
         print(f'{len(dropped)} geometry shader draws left to the CPU: their programs failed GPU validation')
 
 
-def compile_shaders(out, jobs):
+def skip_crashing_shaders(out, batches, vs, ps, jobs):
+    """CafeGLSL 0.2 itself crashes on a few generated shaders (SSF4 3D, 2026-12: an exception in r600's scheduler, on Windows and Linux alike),
+    and one such shader failed its whole batch of 100. Each shader of a failed batch is tried alone; one the compiler can't take keeps its place
+    in shaders.gsh with a program that compiled (so every other index stays right) and loses its keys in shaders.idx: the console then draws
+    those states as it draws any the shipped set lacks (shader_compile.cpp). Shaders the index header names (blit, passthrough, fallbacks)
+    can't be left out."""
+    glsl, tmp = out + '/glsl', out + '/batches'
+    tries = []
+    for label, argv, cwd, _ in batches:
+        for flag, name in zip(argv[1:-2:2], argv[2:-2:2]):
+            tries.append((name, [GLSLC, flag, name, '-o', f'{tmp}/alone_{name}.gsh'], cwd, None))
+    print(f'shaders: trying the {len(tries)} shaders of {len(batches)} failed batches one by one', flush=True)
+    crashed = set(run_jobs(tries, jobs, 'shaders alone'))
+    if not crashed:
+        sys.exit('shader compiler failed on ' + ', '.join(b[0] for b in batches) + ', though each shader compiles alone')
+    idx_path = out + '/shaders.idx'
+    d = bytearray(Path(idx_path).read_bytes())
+    num_ps, num_vs, passthrough_vs, blit_vs, blit_ps, fallback_ps = struct.unpack_from('>IIIIII', d, 8)
+    drop_ps = {ps.index(n) for n in crashed if n in ps}
+    drop_vs = {vs.index(n) for n in crashed if n in vs}
+    needed = drop_ps & {blit_ps, fallback_ps, fallback_ps + 1} or drop_vs & {passthrough_vs, blit_vs}
+    if needed:
+        sys.exit('shader compiler failed on shaders the renderer cannot do without: ' + ', '.join(sorted(crashed)))
+    rerun = []
+    for label, argv, cwd, after in batches:
+        names = argv[2:-2:2]
+        ok = [n for n in names if n not in crashed]
+        if not ok:  # the whole batch crashed: borrow a shader of the same kind that compiled elsewhere
+            ok = [n for n in (vs if names[0] in vs else ps) if n not in crashed][:1]
+            if not ok:
+                sys.exit('shader compiler failed on every shader of ' + label)
+        argv = argv[:1] + [x for flag, n in zip(argv[1:-2:2], names) for x in (flag, ok[0] if n in crashed else n)] + argv[-2:]
+        rerun.append((label, argv, cwd, after))
+    still = run_jobs(rerun, jobs, 'shaders again')
+    if still:
+        sys.exit('shader compiler failed on ' + ', '.join(still))
+    entries = [d[p:p + 16] for p in range(32, 32 + 16 * (num_ps + num_vs), 16)]
+    keep_ps = [e for e in entries[:num_ps] if struct.unpack_from('>I', e, 8)[0] not in drop_ps]
+    keep_vs = [e for e in entries[num_ps:] if struct.unpack_from('>I', e, 8)[0] not in drop_vs]
+    struct.pack_into('>II', d, 8, len(keep_ps), len(keep_vs))
+    Path(idx_path).write_bytes(bytes(d[:32]) + b''.join(keep_ps + keep_vs) + bytes(d[32 + 16 * (num_ps + num_vs):]))
+    with open(out + '/shader-compiler-crashes.txt', 'w', encoding='utf-8', newline='\n') as f:
+        f.write(''.join(n + '\n' for n in sorted(crashed)))
+    print(f'shaders: the compiler crashed on {len(crashed)} ({", ".join(sorted(crashed))}); the console compiles their '
+          f'{num_ps - len(keep_ps) + num_vs - len(keep_vs)} states itself', flush=True)
+
+
+def shader_compiler_id():
+    """Fingerprint the Windows CafeGLSL package and its local libraries."""
+    compiler = Path(GLSLC)
+    # shortcut: native Linux and external Windows dependencies need resolved library fingerprints before caching.
+    if not WINDOWS or not compiler.is_absolute() or compiler.name.lower() != 'glslcompiler.exe':
+        return None
+    try:
+        dlls = sorted(p for p in compiler.parent.iterdir() if p.suffix.lower() == '.dll')
+        if not {'libwinpthread-1.dll', 'zlib1.dll'} <= {p.name.lower() for p in dlls}:
+            return None
+        digest = hashlib.sha256(b'3diiu-cafeglsl-windows-batch-v1\0')
+        for path in [compiler, *dlls]:
+            digest.update(path.name.encode() + b'\0' + hashlib.sha256(path.read_bytes()).digest())
+        return digest.digest()
+    except OSError:
+        return None
+
+
+def shader_batch_key(tool_id, flag, glsl, names):
+    digest = hashlib.sha256(tool_id + flag.encode() + b'\0')
+    try:
+        for name in names:
+            source_id = hashlib.sha256((Path(glsl) / name).read_bytes()).digest()
+            digest.update(name.encode() + b'\0' + source_id)
+        return digest.hexdigest()
+    except OSError:
+        return None
+
+
+def whole_shader_batch(path, flag, count):
+    try:
+        data = path.read_bytes()
+        if data[4:8] != struct.pack('>I', GFD_HEADER):
+            return False
+        stages = (VS_HEAD, VS_PROG) if flag == '-vs' else (PS_HEAD, PS_PROG)
+        blocks = list(gfd_blocks(data))
+        return (tuple(kind for kind, _, _ in blocks) == stages * count + (GFD_END,)
+                and sum(len(head) + len(body) for _, head, body in blocks) + GFD_HEADER == len(data)
+                and not blocks[-1][2]
+                and all(len(body) >= (8 if kind == stages[1] else 4)
+                        and (kind != stages[1] or len(body) % 8 == 0)
+                        for kind, _, body in blocks[:-1]))
+    except (OSError, ValueError):
+        return False
+
+
+def compile_shaders(out, jobs, force=False):
     """out/glsl/list.txt, from shadergen, names every shader in order. All GLSL here declares its uniforms in blocks, and the renderer keeps the GPU in block mode."""
     glsl = out + '/glsl'
-    names = open(glsl + '/list.txt').read().split()
+    names = Path(glsl + '/list.txt').read_text().split()
     vs = [n for n in names if n.endswith('.vert')]
     ps = [n for n in names if n.endswith('.frag')]
     tmp = out + '/batches'
     shutil.rmtree(tmp, ignore_errors=True)
     os.makedirs(tmp)
-    order, batches = [], []
+    cache, tool_id = obj_cache(), shader_compiler_id()
+    order, batches, cacheable = [], [], []
     for flag, files in (('-vs', vs), ('-ps', ps)):
         for i in range(0, len(files), 100):
-            o = f'{tmp}/{len(batches):05}.gsh'
-            argv = [GLSLC]
-            for n in files[i:i + 100]:
-                argv += [flag, n]
-            argv += ['-o', o]
+            o = f'{tmp}/{len(order):05}.gsh'
             order.append(o)
+            batch_names = files[i:i + 100]
+            key = shader_batch_key(tool_id, flag, glsl, batch_names) if tool_id else None
+            validate = functools.partial(whole_shader_batch, flag=flag, count=len(batch_names))
+            if key and not force and objcache.fetch(cache, key, o, suffix='.gsh', validate=validate):
+                continue
+            argv = [GLSLC, *(arg for n in batch_names for arg in (flag, n)), '-o', o]
             batches.append((os.path.basename(o), argv, glsl, None))
+            if key:
+                cacheable.append((o, key, validate, flag, batch_names))
+    if tool_id:
+        print(f'shader cache: {len(order) - len(batches)} reused, {len(batches)} to compile', flush=True)
     failed = run_jobs(batches, jobs, 'shaders')
     if failed:
-        sys.exit('shader compiler failed on ' + ', '.join(failed))
+        skip_crashing_shaders(out, [b for b in batches if b[0] in failed], vs, ps, jobs)
+    # The retry can replace a crashed shader with a placeholder. Only original successful batches are reusable.
+    if cacheable and shader_compiler_id() == tool_id:
+        for o, key, validate, flag, batch_names in cacheable:
+            if os.path.basename(o) not in failed and shader_batch_key(tool_id, flag, glsl, batch_names) == key:
+                objcache.store(cache, key, o, suffix='.gsh', validate=validate)
+        objcache.trim(cache)
     counts = merge_gfd(order, out + '/shaders.gsh')
     if counts != {VS_HEAD: len(vs), PS_HEAD: len(ps)}:
         sys.exit(f'expected {len(vs)} vertex and {len(ps)} pixel shaders, the compiler made {counts}')
@@ -955,8 +1097,7 @@ def build_shaders(g, args):
     observed_fragments.inject(ROOT, g.dir + '/shader_logs', g.shaders)
     import shader_coverage
     shader_coverage.check(g.dir + '/shader_logs', g.shaders, g.pipelines)
-    compile_shaders(g.shaders, args.jobs)
-    from pathlib import Path
+    compile_shaders(g.shaders, args.jobs, force=getattr(args, 'force', False))
     import production_fallbacks
     production_fallbacks.integrate(Path(g.shaders), Path(exe), Path(WORK), args.jobs)
     shutil.rmtree(g.shaders + '/glsl', ignore_errors=True)  # compiled into shaders.gsh; nothing reads the GLSL after
@@ -1103,7 +1244,7 @@ def trial(g, args):
     print(f'running {frames} frames, autoplay {args.autoplay}', flush=True)
     code = 'timed out'
     with open(run_dir + '/run.log', 'wb') as log:
-        p = subprocess.Popen([exe, g.dir], cwd=run_dir, env=env, stdout=log, stderr=subprocess.STDOUT, creationflags=BELOW_NORMAL)
+        p = subprocess.Popen([exe, g.dir], cwd=run_dir, env=env, stdout=log, stderr=subprocess.STDOUT, **({'creationflags': BELOW_NORMAL} if WINDOWS else {'preexec_fn': lower_priority}))
         try:
             code = p.wait(timeout=args.seconds or frames * 100 // (args.speed or 100) // 60 + 40)
         except subprocess.TimeoutExpired:
@@ -1216,7 +1357,7 @@ def main():
 def dispatch(args, prepared=None):
     if not prepared and not os.path.isdir(f'{ROOT}/games/{args.game}'):
         sys.exit(f'no games/{args.game}')
-    if not os.path.exists(BIN + 'gcc.exe'):
+    if not os.path.exists(BIN + 'gcc' + EXE):
         sys.exit('no toolchain: run tools/win/install_toolchain.sh once')
     g = Game(args.game, prepared)
     if prepared and re.search(r'_v\d+$', g.name):

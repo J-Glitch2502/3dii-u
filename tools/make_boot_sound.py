@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Turns a sound file into the sound the Wii U plays while a game starts (meta/bootSound.btsnd): make_boot_sound.py <sound> [out.btsnd]
+"""Turns a sound file into the sound a game plays as it starts (content/boot_sound.btsnd, the Wii U's .btsnd): make_boot_sound.py <sound> [out.btsnd]
 Without an output it goes where every build picks it up: boot_sound.btsnd beside the system archives folder (make_game_title.py). The
 builder's window does the same from its Help page, into its own work folder.
 

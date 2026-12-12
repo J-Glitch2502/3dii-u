@@ -4,6 +4,7 @@
 - An encrypted .3ds: pyctr in place, on a copy (decrypt_in_place), so the dump itself is never changed.
 - A lone NCCH (.cxi, .app) and each content of a DLC CIA: pyctr's FullDecrypted.
 What comes out is a plain dump, which dumps.py then checks against its own hashes. pyctr is loaded only when something needs decrypting."""
+import contextlib
 import os
 import sys
 
@@ -25,7 +26,10 @@ def use_keys(folder):
         os.environ['BOOT9_PATH'] = boot9
         if 'pyctr.crypto.engine' in sys.modules:
             sys.modules['pyctr.crypto.engine'].b9_paths.insert(0, boot9)
-    if os.path.isfile(seeddb) and check_seeddb(seeddb) is None:
+    problem = check_seeddb(seeddb) if os.path.isfile(seeddb) else 'none'
+    if problem not in (None, 'none'):  # left out, but said: a game that needs a seed then names the file that was skipped
+        print(f'[!] {seeddb} was not used: {problem}', flush=True)
+    if problem is None:
         if custom:
             os.environ['SEEDDB_PATH'] = seeddb
         # pyctr caches its default search, so retrying after adding a file must reload it.
@@ -85,6 +89,25 @@ def program_icon(path):
         raise _seed_error(path, e) from None
     except Exception as e:
         raise DecryptError(f'pyctr couldn\'t read it: {e}') from None
+
+
+@contextlib.contextmanager
+def romfs_section(path):
+    """an encrypted dump's RomFS, decrypted as it's read; None for a program without one"""
+    conv = converter()
+    from pyctr.type.ncch import NCCHSection
+    try:
+        r, ncch = _reader(path)
+    except conv.SEED_ERRORS as e:
+        raise _seed_error(path, e) from None
+    except Exception as e:
+        raise DecryptError(f'pyctr couldn\'t read it: {e}') from None
+    with r:
+        if NCCHSection.RomFS not in ncch.sections:
+            yield None
+            return
+        with ncch.open_raw_section(NCCHSection.RomFS) as f:
+            yield f
 
 
 def to_plain(path, out_base, kind='game'):

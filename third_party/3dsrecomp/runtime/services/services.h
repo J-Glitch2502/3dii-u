@@ -80,6 +80,8 @@ void hid_motion(const s16 *accel, const s16 *gyro);                        // (t
 // ir (misc.cpp): the Circle Pad Pro a New 3DS answers with, from the host's second stick (-1..1, up positive) and ZL, ZR, R
 void hid_extra_pad(float x, float y, bool zl, bool zr, bool r);  // (host thread)
 void hid_extra_pad_live(u32 buttons);  // keep scripted extra-pad holds separate from physical refreshes
+void extra_pad_allow(bool on);  // off: no Circle Pad Pro answers and the C-stick stays in the middle (the Builder's option)
+void irrst_update();  // (lock held) the same stick and buttons for ir:rst
 bool extra_pad_connected();  // a game is reading it: ZL and ZR are its own then, not L and R as well
 // dsp
 void dsp_tick();  // (host thread, lock not held) one audio frame, played whether or not the game has come for the last one shortly

@@ -72,6 +72,7 @@
 #include "save_backup.h"
 #include "overlay_rows.h"
 #include "shader_compile.h"
+#include "tex_pack.h"
 #include "shadergen.h"
 #include "mii_face.h"
 #include "mii_select.h"
@@ -1365,6 +1366,7 @@ struct VtxEntry {
 std::unordered_map<u64, VtxEntry> vtx_cache;
 std::vector<std::pair<void *, u32>> vtx_retired;  // buffers the GPU may still read, and the flip from which they can go
 u64 vtx_cache_size, st_vtx_hits, st_vtx_misses;
+u64 st_vtx_alloc_failures, st_vtx_failed_bytes;
 u32 vtx_list;
 constexpr u64 kVtxCacheMax = 48u << 20;
 
@@ -1399,7 +1401,7 @@ void vtx_cache_flip() {
     const bool trim_buffers = vtx_cache_size > kVtxCacheMax;
     if (trim_buffers || (now & 7) == 0) {
         for (auto it = vtx_cache.begin(); it != vtx_cache.end();)
-            if (now - it->second.used > 2 && (trim_buffers || !it->second.buf)) {
+            if (now - it->second.used > 2 && (vtx_cache_size > kVtxCacheMax || !it->second.buf)) {
                 vtx_retire(it->second);
                 it = vtx_cache.erase(it);
             } else ++it;
@@ -1439,7 +1441,13 @@ const void *vtx_cached(u32 addr, const u8 *src, u32 src_stride, u32 count, u32 k
     // Bound the ring use per draw, and keep outline attributes on the heap while their generated indices are in the ring.
     if (first_use && allow_stream && size <= RING_SIZE / 3 / 16) return stream();
     void *buf = memalign(64, size + 64);
-    if (!buf) return stream();
+    if (!buf) {
+        if (cpu_timing_enabled()) {
+            ++st_vtx_alloc_failures;
+            st_vtx_failed_bytes += size + 64;
+        }
+        return stream();
+    }
     fill(buf, src);
     // A retired mesh's heap address can still be in the GPU attribute cache.
     GX2Invalidate(GX2_INVALIDATE_MODE_CPU_ATTRIBUTE_BUFFER, buf, size);
@@ -1535,6 +1543,11 @@ void flush_surface(Surface &s) {
     GX2Invalidate((GX2InvalidateMode)((s.depth ? GX2_INVALIDATE_MODE_DEPTH_BUFFER : GX2_INVALIDATE_MODE_COLOR_BUFFER) | GX2_INVALIDATE_MODE_TEXTURE), s.image(), s.image_size());
 }
 
+void sync_color_for_sampling(Surface &s) {
+    if (s.written_since_flush) flush_surface(s);
+    else GX2Invalidate(GX2_INVALIDATE_MODE_TEXTURE, s.tex.surface.image, s.tex.surface.imageSize);
+}
+
 // a fill the game asked for before the surface exists, or while drawing was elsewhere
 std::vector<Fill> pending_fills;
 
@@ -1607,12 +1620,17 @@ struct Tex {
     bool gpu;           // decoded by the GPU into a tiled image it renders (gpu_decode): no CPU writes, no spare image
     GX2ColorBuffer cb;  // that image as a render target
     GX2Texture stage;   // the bytes it decodes from, as they are in the game's memory
+    texpack::Use pack;  // its picture in the texture pack, when the game has one
 };
 std::vector<std::unique_ptr<Tex>> textures;
 std::unordered_map<u64, Tex *> tex_index;
 inline u64 tex_key(u32 addr, u32 w, u32 h, u32 fmt, u32 levels) { return (u64)addr << 32 | w << 20 | h << 8 | fmt << 4 | levels; }
 u64 tex_memory;
 constexpr u64 TEX_MEMORY_LIMIT = 128ull << 20;
+// Keep the normal cache until an allocation actually fails. Thereafter retain
+// less idle storage, leaving headroom for new scenes and larger render targets.
+u64 texture_memory_budget = TEX_MEMORY_LIMIT;
+u32 memory_recovery_calls, memory_texture_retries, memory_budget_drops;
 // A game may write a texture with the CPU and never flush it, as a 3DS's small cache puts the bytes in memory within a frame anyway: Animal
 // Crossing's design canvas, Brain Age's handwriting. So small textures are hashed in turn, up to TURN_BYTES a flip (one up to TURN_LARGEST
 // when it's the flip's first), each at most every TURN_FLIPS; one found changed with no notice is hashed at its first use every flip, until
@@ -1685,6 +1703,8 @@ u32 heap_flushes;  // Most games flush what they changed. Some flush everything,
 // for the frame rate report: what keeps being uploaded, and how often the GPU's work comes back to guest memory
 struct { u32 addr, w, h, fmt, levels; bool dirty; } last_reupload;
 u32 st_readbacks, st_gpu_copies;
+u32 st_transfer_copies, st_transfer_combined_flushes;
+u64 st_transfer_pixels;
 u64 st_attr_verts, st_attr_bytes, st_attr_streams;  // what draws copied of their vertex data: vertices, bytes read, attribute streams
 
 inline u32 pack_rgba(u32 r, u32 g, u32 b, u32 a) { return r << 24 | g << 16 | b << 8 | a; }
@@ -1870,9 +1890,13 @@ static u64 trim_idle_textures(u32 wanted, bool exhaust) {
 void relieve_memory(u32 wanted) {
     const u32 now = (u32)st_flips;
     draw_done();
+    ++memory_recovery_calls;
     for (auto it = vtx_cache.begin(); it != vtx_cache.end();)
         if (it->second.used != now) {
-            vtx_retire(it->second);
+            // Queued reads have finished. Retiring this buffer could grow a
+            // vector while the heap is already full, so release it directly.
+            free(it->second.buf);
+            vtx_cache_size -= it->second.size;
             it = vtx_cache.erase(it);
         } else ++it;
     for (size_t i = 0; i < vtx_retired.size();)
@@ -1882,7 +1906,13 @@ void relieve_memory(u32 wanted) {
             vtx_retired.pop_back();
         } else i++;
     const u64 tex_before = tex_memory;
+    texpack::trim(st_flips);
     trim_idle_textures(wanted, false);
+    const u64 next = std::max<u64>(64ull << 20, tex_memory + (16ull << 20));
+    if (next < texture_memory_budget) {
+        texture_memory_budget = next;
+        ++memory_budget_drops;
+    }
     LOG("[gx2] memory full (%u bytes wanted): textures %u KB -> %u KB, the vertex cache now %u KB\n", wanted, (u32)(tex_before >> 10), (u32)(tex_memory >> 10),
         (u32)(vtx_cache_size >> 10));
 }
@@ -1900,6 +1930,28 @@ void evict_textures(u64 keep = TEX_MEMORY_LIMIT) {
     }
 }
 
+// These retries may discard older textures, but never ones already selected by
+// the current frame, including cubemap faces bound before the draw is issued.
+void *allocate_texture_image(u32 align, u32 size) {
+    if (texture_memory_budget < TEX_MEMORY_LIMIT && tex_memory + size > texture_memory_budget)
+        evict_textures(texture_memory_budget > size ? texture_memory_budget - size : 0);
+    void *p = mem::host_alloc(align, size);
+    if (!p) {
+        ++memory_texture_retries;
+        evict_textures(tex_memory / 2);
+        p = mem::host_alloc(align, size);
+    }
+    if (!p) {
+        relieve_memory(size);
+        p = mem::host_alloc(align, size);
+        if (!p) {
+            trim_idle_textures(size, true);
+            p = mem::host_alloc(align, size);
+        }
+    }
+    return p;
+}
+
 // Before new contents go in, the GPU has to have finished with the old. That's fine for a texture changing once, in a scene loading, but one that keeps changing gets a second
 // image: its old image stays as it is for the draws already queued, and the one written is the one those draws before them last used.
 // True when the images were swapped: the one now current lacks what the last upload wrote (lag), and the other now lacks this upload's bytes.
@@ -1911,6 +1963,8 @@ bool replace_image(Tex &e) {
         return false;
     }
     if (!e.spare) {
+        if (texture_memory_budget < TEX_MEMORY_LIMIT && tex_memory + e.mem > texture_memory_budget)
+            evict_textures(texture_memory_budget > e.mem ? texture_memory_budget - e.mem : 0);
         e.spare = mem::host_alloc(f.alignment, e.mem);
         if (!e.spare) {
             draw_done();
@@ -1982,6 +2036,12 @@ void upload_texture(Tex &e, const u32 *rows = nullptr) {
 }
 
 // from: where to say which surface the texture is, when it's one
+GX2Texture *shown_texture(Tex &e) {
+    if (!texpack::on()) return &e.t;
+    GX2Texture *t = texpack::find(e.pack, pptr(e.addr), e.w, e.h, e.fmt, st_flips);
+    return t ? t : &e.t;
+}
+
 GX2Texture *get_texture(u32 addr, u32 w, u32 h, u32 fmt, u32 levels, Surface **from = nullptr) {
     // render to texture: sample the surface itself. Not if it's another format: that memory has since been given to an ordinary texture.
     const auto read_as_this = [&](const Surface &s) { return s.w == w && (s.h == h || s.tex_h == h) && s.fmt == fmt && !s.guest_newer; };
@@ -2071,13 +2131,14 @@ GX2Texture *get_texture(u32 addr, u32 w, u32 h, u32 fmt, u32 levels, Surface **f
                     else memset(e.lag_rows, 0xff, sizeof rows);
                 }
                 upload_texture(e, part ? rows : nullptr);
+                e.pack.changed(st_flips);
             }
             e.hash = hh;
             e.hash_stale = e.dirty && !e.maybe_dirty && !partial_hash;
             e.dirty = e.maybe_dirty = false;
             memset(e.dirty_rows, 0, sizeof e.dirty_rows);
         }
-        return &e.t;
+        return shown_texture(e);
     }
     const u8 *src = pptr(addr);
     if (!src || w < 8 || h < 8) return nullptr;
@@ -2114,15 +2175,7 @@ GX2Texture *get_texture(u32 addr, u32 w, u32 h, u32 fmt, u32 levels, Surface **f
     GX2CalcSurfaceSizeAndAlignment(&f);
     GX2InitTextureRegs(&e.t);
     e.mem = f.imageSize + f.mipmapSize;
-    f.image = mem::host_alloc(f.alignment, e.mem);
-    if (!f.image) {  // the cache's limit is a budget, not what's left: half of what no queued draw reads goes, and it's asked again
-        evict_textures(tex_memory / 2);
-        f.image = mem::host_alloc(f.alignment, e.mem);
-    }
-    if (!f.image) {  // still none: the vertex cache and the textures no draw of this frame reads go too (relieve_memory)
-        relieve_memory(e.mem);
-        f.image = mem::host_alloc(f.alignment, e.mem);
-    }
+    f.image = allocate_texture_image(f.alignment, e.mem);
     if (!f.image) FATAL("out of memory for a %u byte texture\n", e.mem);
     junk(f.image, e.mem, 2);
     if (e.gpu) for_gpu_writes(f.image, e.mem);  // the CPU decoder's writes are flushed as it goes; the GPU's decode isn't
@@ -2156,8 +2209,8 @@ GX2Texture *get_texture(u32 addr, u32 w, u32 h, u32 fmt, u32 levels, Surface **f
     upload_texture(e);
     tex_index[tkey] = p.get();
     textures.push_back(std::move(p));
-    if (tex_memory > TEX_MEMORY_LIMIT) evict_textures();
-    return &textures.back()->t;
+    if (tex_memory > texture_memory_budget) evict_textures(texture_memory_budget);
+    return shown_texture(*textures.back());
 }
 
 // samplers, by state
@@ -2181,7 +2234,9 @@ GX2TexClampMode clamp_mode(u32 wrap) {
 }
 
 GX2Sampler *get_sampler(const TexUnitState &t, u32 levels) {
-    SamplerKey k{t.wrap_s, t.wrap_t, t.mag_linear, t.min_linear, t.mip_linear, (u8)levels, (s16)(levels > 1 ? t.bias * 16 : 0)};
+    // a pack's picture has smaller levels where the game's texture has none, and then no bias that means anything
+    const float bias = levels > 1 && t.levels > 1 ? t.bias : 0.0f;
+    SamplerKey k{t.wrap_s, t.wrap_t, t.mag_linear, t.min_linear, t.mip_linear, (u8)levels, (s16)(bias * 16)};
     auto it = samplers.find(k);
     if (it != samplers.end()) return it->second.get();
     auto s = std::make_unique<GX2Sampler>();
@@ -2191,7 +2246,7 @@ GX2Sampler *get_sampler(const TexUnitState &t, u32 levels) {
                            t.min_linear ? GX2_TEX_XY_FILTER_MODE_LINEAR : GX2_TEX_XY_FILTER_MODE_POINT, GX2_TEX_ANISO_RATIO_NONE);
     GX2InitSamplerZMFilter(s.get(), GX2_TEX_Z_FILTER_MODE_POINT,
                            levels > 1 ? (t.mip_linear ? GX2_TEX_MIP_FILTER_MODE_LINEAR : GX2_TEX_MIP_FILTER_MODE_POINT) : GX2_TEX_MIP_FILTER_MODE_NONE);
-    GX2InitSamplerLOD(s.get(), 0.0f, (float)(levels - 1), levels > 1 ? t.bias : 0.0f);
+    GX2InitSamplerLOD(s.get(), 0.0f, (float)(levels - 1), bias);
     GX2Sampler *r = s.get();
     samplers.emplace(k, std::move(s));
     return r;
@@ -4165,6 +4220,7 @@ void present() {
     st_flips++;
     if (st_flips == 1) OSReport("[3dii-u startup] first GPU present submitted\n");
     use_counter++;
+    texpack::flip(st_flips, draw_done);
     turn_budget = TURN_BYTES;
     forget_unused();
     ring_next_segment();
@@ -4560,8 +4616,13 @@ static bool gpu_copy_transfer(u32 in_paddr, u32 out_paddr, u32 in_dims, u32 out_
         GX2ClearColor(&dst->cb, 0, 0, 0, 0);
         restore_context();
     }
-    flush_surface(*src);
-    if (!src->depth) GX2Invalidate(GX2_INVALIDATE_MODE_TEXTURE, src->tex.surface.image, src->tex.surface.imageSize);
+    if constexpr (kMeasure) {
+        ++st_transfer_copies;
+        st_transfer_pixels += u64(dst->sw) * (dst->sh - dst->row0);
+        st_transfer_combined_flushes += !src->depth && src->written_since_flush;
+    }
+    if (src->depth) flush_surface(*src);
+    else sync_color_for_sampling(*src);
     GX2SetColorBuffer(&dst->cb, GX2_RENDER_TARGET_0);
     cur_color = nullptr;
     begin_blit();
@@ -4808,8 +4869,7 @@ bool gx2_texture_copy(u32 in_paddr, u32 out_paddr, u32 size, u32 in_width_gap, u
         dst->copy = true;
         dst->linear = dst->lcd_bottom = false;
     }
-    flush_surface(*src);
-    GX2Invalidate(GX2_INVALIDATE_MODE_TEXTURE, src->tex.surface.image, src->tex.surface.imageSize);
+    sync_color_for_sampling(*src);
     GX2SetColorBuffer(&dst->cb, GX2_RENDER_TARGET_0);
     cur_color = nullptr;
     begin_blit();
@@ -4824,7 +4884,8 @@ bool gx2_texture_copy(u32 in_paddr, u32 out_paddr, u32 size, u32 in_width_gap, u
     DCFlushRange(q, sizeof data);
     GX2SetAttribBuffer(0, sizeof data, 16, q);
     GX2SetPixelTexture(&src->tex, 0);
-    GX2SetPixelSampler(&blit_sampler, 0);
+    const bool aligned = gx2_copy::texel_aligned(cols, rows, src->sw, src->sh, src->row0, src->h, src->tex_h);
+    GX2SetPixelSampler(aligned ? &lut_sampler : &blit_sampler, 0);
     GX2DrawEx(GX2_PRIMITIVE_MODE_TRIANGLE_STRIP, 4, 0, 1);
     state_lost = true;
     dst->gpu_newer = true;
@@ -5498,6 +5559,7 @@ void gfx_thread_init() {
     load_shader_tables();
     OSReport("[3dii-u startup] shader tables loaded\n");
     load_pad_bezel();
+    texpack::init();
     vc_load();
     shader_compile_init();  // what the set lacks, the console compiles as it goes
     vs_ubo_loc = vs_passthrough->uniformBlockCount ? vs_passthrough->uniformBlocks[0].offset : 0;
@@ -5789,6 +5851,10 @@ void menu_input(u32 pressed, bool toggle) {
         screen_smooth.store(g_settings.smooth, std::memory_order_relaxed);
         wiiu::settings_due = true;
     }
+    if (menu_item == rows.keyboard && (dir || (pressed & VPAD_BUTTON_A))) {  // the keyboard a game asks for, from its next request
+        g_settings.keyboard = (std::clamp(g_settings.keyboard, 0, 2) + (dir < 0 ? 2 : 1)) % 3;
+        wiiu::settings_due = true;
+    }
 #endif
 #ifdef RECOMP_RESUMABLE
     if (pressed & VPAD_BUTTON_A) {
@@ -5959,8 +6025,8 @@ static void draw_menu_on(GX2ColorBuffer *cb) {
     snprintf(res, sizeof res, "%dp", g_settings.resolution);
     if (cap_fps) snprintf(cap, sizeof cap, "%u fps", (unsigned)cap_fps);
     else snprintf(cap, sizeof cap, "Off");
-    const char *labels[18] = {"Back to Game", "Game Speed", "Volume", "Language", "TV Display", "GamePad Display", "Resolution", "FPS Counter", "Frame Limit"};
-    const char *values[18] = {"", speed, vol, k_languages[menu_language()], k_tv_layouts[tv_layout % screens::kTvLayouts],
+    const char *labels[20] = {"Back to Game", "Game Speed", "Volume", "Language", "TV Display", "GamePad Display", "Resolution", "FPS Counter", "Frame Limit"};
+    const char *values[20] = {"", speed, vol, k_languages[menu_language()], k_tv_layouts[tv_layout % screens::kTvLayouts],
                               k_pad_layouts[pad_layout % screens::kPadLayouts], res, g_settings.show_fps ? "On" : "Off", cap};
     if (cap_game && has_darkmoon_profile()) {
         const char *modes[] = {"Balanced", "Sharp", "Fast"};
@@ -5974,6 +6040,9 @@ static void draw_menu_on(GX2ColorBuffer *cb) {
 #endif
     labels[rows.smooth] = "Screen Filter";
     values[rows.smooth] = screen_smooth.load(std::memory_order_relaxed) ? "Smooth" : "Sharp";
+    static const char *const k_keyboards[3] = {"3Dii U", "Wii U", "Off (Game's Text)"};
+    labels[rows.keyboard] = "Keyboard";
+    values[rows.keyboard] = k_keyboards[std::clamp(g_settings.keyboard, 0, 2)];
     labels[rows.network] = "Network Settings";
     labels[rows.backup] = "Back Up Save to SD Card";
     labels[rows.restore] = confirm == rows.restore ? "Confirm Restore Next Start" : "Restore Newest Backup Next Start";
@@ -6527,6 +6596,8 @@ static constexpr float KB_NUMPAD_OFFSET = 90;
 static std::mutex kb_m;
 static std::atomic<bool> kb_active;
 static bool kb_network;
+// the game's request went to the Wii U's own keyboard (network_keyboard.cpp; the menu's KEYBOARD: WII U), which keeps it until taken
+static std::atomic<bool> kb_native;
 static int kb_row = 1, kb_col = 0;
 static bool kb_shift;
 static std::string kb_text;
@@ -6588,11 +6659,20 @@ static int kb_press(int row, int col) {
     return 0;
 }
 
-bool keyboard_open() { return kb_active; }
+bool keyboard_open() { return kb_active || kb_native; }
 
 void keyboard_input(u32 pressed, bool touch_began, u16 x, u16 y) {
     int choice = 0;
     std::string result;
+    if (kb_native) {  // the Wii U's keyboard (or the overlay standing in for it, below) has the game's text
+        bool ok = false;
+        if (network_keyboard::take(result, ok)) {
+            kb_native = false;
+            swkbd::finish(result, ok);
+            return;
+        }
+    }
+    bool skip = false;  // KEYBOARD: OFF: the game's own text, at once
     {
         std::lock_guard<std::mutex> lock(kb_m);
         if (!kb_active) {
@@ -6600,19 +6680,31 @@ void keyboard_input(u32 pressed, bool touch_began, u16 x, u16 y) {
                 kb_req={};kb_req.hint=network_keyboard::label();kb_req.initial=network_keyboard::initial();
                 kb_req.max_len=network_keyboard::limit();kb_req.password=network_keyboard::secret();kb_req.numpad=network_keyboard::numeric();kb_req.can_cancel=true;
                 kb_text=kb_req.initial;kb_network=true;kb_active=true;kb_row=kb_req.numpad?0:1;kb_col=0;kb_shift=false;
-            } else if (swkbd::pending(&kb_req)) {
+            } else if (!kb_native && swkbd::pending(&kb_req)) {
                 kb_network=false;
-                size_t n = std::min<size_t>(kb_req.initial.size(), 63);
-                while (n && ((unsigned char)kb_req.initial[n] & 0xc0) == 0x80) --n;
-                kb_text.assign(kb_req.initial, 0, n);
-                kb_row = kb_req.numpad ? 0 : 1;
-                kb_col = 0;
-                kb_shift = !kb_req.numpad;
-                kb_active = true;
+                const int mode = g_settings.keyboard;
+                if (mode == 2 && kb_confirmable(kb_req, kb_req.initial)) {
+                    result = kb_req.initial;  // (finished below, out of the lock)
+                    skip = true;
+                } else if (mode == 1) {
+                    network_keyboard::request(kb_req.hint, kb_req.initial, kb_req.max_len > 0 ? kb_req.max_len : 63, kb_req.password,
+                                              kb_req.numpad, true);
+                    kb_native = true;
+                } else {
+                    size_t n = std::min<size_t>(kb_req.initial.size(), 63);
+                    while (n && ((unsigned char)kb_req.initial[n] & 0xc0) == 0x80) --n;
+                    kb_text.assign(kb_req.initial, 0, n);
+                    kb_row = kb_req.numpad ? 0 : 1;
+                    kb_col = 0;
+                    kb_shift = !kb_req.numpad;
+                    kb_active = true;
+                }
             }
-            return;
+            if (!skip) return;
+            choice = 1;  // confirmed as it came
         }
-        if (touch_began) {
+        if (skip) {
+        } else if (touch_began) {
             const float top = KB_Y + (kb_req.numpad ? KB_NUMPAD_OFFSET : 0);
             if (x >= KB_X && x < KB_X + KB_COLS * KB_W && y >= top) {
                 const int c = (int)((x - KB_X) / KB_W), r = (int)((y - top) / KB_H);
@@ -6644,13 +6736,23 @@ void keyboard_input(u32 pressed, bool touch_began, u16 x, u16 y) {
             else if (pressed & VPAD_BUTTON_X) choice = kb_press(4, 2);    // space
             else if (pressed & VPAD_BUTTON_PLUS) choice = kb_press(4, 8); // OK
         }
-        if (choice) {
+        if (choice && !skip) {
             if (choice > 0) result = std::move(kb_text);
             else kb_text.clear();
             kb_active = false;
         }
     }
     if (choice) {if(kb_network){kb_network=false;network_keyboard::fallback_finish(result,choice>0);}else swkbd::finish(result,choice>0);}
+}
+
+// the TV's or the GamePad's buffer, cleared to the keyboard's blue, for the Wii U's keyboard to draw on
+static void native_keyboard_target(bool tv) {
+    GX2ColorBuffer *cb = tv ? tv_cb : drc_cb;
+    GX2ClearColor(cb, 0.11f, 0.17f, 0.35f, 1);
+    restore_context();
+    GX2SetColorBuffer(cb, GX2_RENDER_TARGET_0);
+    GX2SetViewport(0, 0, (float)cb->surface.width, (float)cb->surface.height, 0, 1);
+    GX2SetScissor(0, 0, cb->surface.width, cb->surface.height);
 }
 
 static bool draw_keyboard() {
@@ -7229,7 +7331,7 @@ void gfx_pump(bool quiet) {
     }
     if (!vblank_pending) {
         // the menu, the keyboard and the Mii list are drawn at a VBlank's look only, so while one is up nothing is shown in between
-        if (!menu_is_open && !kb_active && !mii_selector_open() && present_rule.between(quiet)) {
+        if (!menu_is_open && !kb_active && !kb_native && !mii_selector_open() && present_rule.between(quiet)) {
             screen_fresh = false;
             present();
         }
@@ -7258,6 +7360,10 @@ void gfx_pump(bool quiet) {
             if(!network_keyboard::draw()) draw_keyboard();
             restore_context();
         }
+        screen_fresh = true;
+    } else if (kb_native && network_keyboard::active() && network_keyboard::draw(native_keyboard_target)) {
+        restore_context();  // the Wii U's keyboard for the game's text, on both screens
+        tv_layout_shown = -1;  // the game's next picture clears the TV first
         screen_fresh = true;
     } else if (draw_keyboard() || draw_mii_selector(mii_layout)) {
         screen_fresh = true;
@@ -7472,6 +7578,10 @@ static void write_report() {
         for (const auto &x : surfaces) surf += x->mem1 ? 0 : (x->depth ? x->db.surface.imageSize : x->cb.surface.imageSize);
         LOG("[prof] memory the renderer holds: textures %u KB, vertex cache %u KB (%u buffers let go), surfaces outside MEM1 %u KB (%u surfaces)\n", (u32)(tex_memory >> 10),
             (u32)(vtx_cache_size >> 10), (u32)(vtx_retired.size()), (u32)(surf >> 10), (u32)surfaces.size());
+        LOG("[renderer-memory] texture budget %u KB, recovery calls %u, texture retries %u, budget drops %u\n",
+            (u32)(texture_memory_budget >> 10), memory_recovery_calls, memory_texture_retries, memory_budget_drops);
+        LOG("[vertex-memory] failed cache allocations %llu, %llu KB streamed after allocation failure\n",
+            (unsigned long long)st_vtx_alloc_failures, (unsigned long long)(st_vtx_failed_bytes >> 10));
         // vertices the CPU shaded instead of the GPU, by why (vertex.cpp)
         static const char *const why[VCPU_COUNT] = {"no compiled shader", "geometry shader", "continued strip"};
         char line[300] = "";
@@ -7541,6 +7651,11 @@ static void write_report() {
     LOG("[gx2] %u read backs, %u gpu copies, last upload %08x %ux%u fmt %u levels %u dirty %d\n", st_readbacks, st_gpu_copies, last_reupload.addr, last_reupload.w, last_reupload.h, last_reupload.fmt,
         last_reupload.levels, last_reupload.dirty);
     st_readbacks = st_gpu_copies = 0;
+    if (st_transfer_copies)
+        LOG("[gx2 transfer] %u display copies, %llu destination pixels, %u combined color invalidations\n",
+            st_transfer_copies, st_transfer_pixels, st_transfer_combined_flushes);
+    st_transfer_copies = st_transfer_combined_flushes = 0;
+    st_transfer_pixels = 0;
     memset(prof, 0, sizeof prof);
     st_syncs = st_luts = st_flushes = st_rehashes = 0;
     last_t = now;
@@ -7566,7 +7681,7 @@ void input_override(u32 &buttons, bool &touch, u16 &tx, u16 &ty) {
     (void)tx;
     (void)ty;
     static bool held_back;
-    if (menu_is_open || kb_active || mii_selector_open()) held_back = true;
+    if (menu_is_open || kb_active || kb_native || mii_selector_open()) held_back = true;
     else if (!buttons && !touch) held_back = false;
     if (held_back) {
         buttons = 0;
