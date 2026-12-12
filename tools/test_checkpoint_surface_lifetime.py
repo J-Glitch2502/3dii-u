@@ -17,7 +17,6 @@ source = r'''
 #include "surface_readback.h"
 using u32=uint32_t; using u64=uint64_t;
 #define RECOMP_RESUMABLE
-namespace wiiu { bool menu_open() { return false; } }
 struct Surface {
  u32 checkpoint_pins=0,addr=0; u64 last_use=0,drawn=0,written_after=0;
  bool guest_newer=false,first_use=false; surface_readback::Spans written; u32 bytes()const{return 16;}
