@@ -47,6 +47,7 @@ struct Image {
     std::shared_ptr<void> archive_graph;
     Archive *archive = nullptr; // null retains the existing fast session-only path
     std::vector<std::function<void()>> restore;
+    std::function<void()> after_restore;
     std::vector<std::function<bool()>> validate;
     std::vector<std::pair<size_t, const char *>> boundaries;
     size_t bytes = 0, max_bytes = 192u << 20;

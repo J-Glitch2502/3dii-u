@@ -37,11 +37,11 @@ class UpdateTests(unittest.TestCase):
    for _ in range(5):self.assertEqual(u.update_build_info(date)[0],1)
   with self.assertRaises(ValueError):u.update_build_info(dates[0].replace(tzinfo=None))
 
- def fixture(self, root, inputs=None):
+ def fixture(self, root, inputs=None, *, base_id=0x000500001d054500):
   base=root/'base'
   for folder in ('code','meta','content'): (base/folder).mkdir(parents=True)
-  (base/'code/app.xml').write_text('<app><title_id type="hexBinary">000500001D054500</title_id><title_version type="hexBinary">0000</title_version><group_id type="hexBinary">00003344</group_id><os_version type="hexBinary">000500101000400A</os_version><app_type type="hexBinary">80000000</app_type></app>')
-  (base/'meta/meta.xml').write_text('<menu><title_id type="hexBinary">000500001D054500</title_id><title_version>0</title_version></menu>')
+  (base/'code/app.xml').write_text(f'<app><title_id type="hexBinary">{base_id:016X}</title_id><title_version type="hexBinary">0000</title_version><group_id type="hexBinary">00003344</group_id><os_version type="hexBinary">000500101000400A</os_version><app_type type="hexBinary">80000000</app_type></app>')
+  (base/'meta/meta.xml').write_text(f'<menu><title_id type="hexBinary">{base_id:016X}</title_id><title_version>0</title_version></menu>')
   (base/'code/game.rpx').write_bytes(b'updated executable')
   (base/'code/cos.xml').write_text('<app/>')
   for name in ('bootMovie.h264','bootLogoTex.tga','iconTex.tga'): (base/'meta'/name).write_bytes(b'synthetic art')
@@ -50,8 +50,24 @@ class UpdateTests(unittest.TestCase):
   (base/'content/no_menu').touch()
   (base/'content/menu_shortcut.txt').write_text('L+R\n')
   manifest=root/'base.base.json'
-  u.remember_base(manifest,base,0x000500001d054500,inputs=inputs,contract='a'*64)
+  u.remember_base(manifest,base,base_id,inputs=inputs,contract='a'*64)
   return base,manifest
+
+ def test_mk7_hints_come_with_an_update_to_an_older_base(self):
+  # a base built before the Mario Kart 7 streaming hints: its update carries them, and the base check doesn't count them as a changed asset
+  import json
+  with tempfile.TemporaryDirectory() as d:
+   root=Path(d);base,manifest=self.fixture(root)
+   (base/'content/course-music-ranges.txt').write_text('100 20 200 40 300 40\n')
+   (base/'content/per-file-read-ahead').touch()
+   out=root/'update'
+   u.make_update(base,out,'binary',base_manifest=manifest,contract='a'*64)
+   self.assertEqual((out/'content/course-music-ranges.txt').read_text(),'100 20 200 40 300 40\n')
+   self.assertTrue((out/'content/per-file-read-ahead').is_file())
+   self.assertFalse((out/'content/romfs.bin').exists())
+   links=json.loads((out/'.3dii-base-links.json').read_text())['files']
+   self.assertIn('romfs.bin',links)
+   self.assertNotIn('course-music-ranges.txt',links)
 
  def test_update_payload_settings_links_and_roundtrip(self):
   import json,subprocess
@@ -59,6 +75,8 @@ class UpdateTests(unittest.TestCase):
    root=Path(d);base,manifest=self.fixture(root)
    (base/'content/menu_enabled.txt').write_bytes(b'1\n')
    (base/'content/menu_shortcut.txt').write_text('ZR+R\n')
+   (base/'content/circle_pad_pro.txt').write_bytes(b'0\n')
+   (base/'content/vanilla_save.txt').write_bytes(b'000500001D033600\n')
    (base/'content/language.txt').write_text('2\n')
    for parts in u.PARTS:
     out=root/parts
@@ -66,7 +84,7 @@ class UpdateTests(unittest.TestCase):
     self.assertEqual(ET.parse(out/'code/app.xml').findtext('title_id'),'0005000E1D054500')
     self.assertEqual(ET.parse(out/'meta/meta.xml').findtext('title_id'),'000500001D054500')
     self.assertEqual(info['version'],1)
-    for name in ('language.txt','menu_enabled.txt','menu_shortcut.txt'):
+    for name in ('language.txt','menu_enabled.txt','menu_shortcut.txt','circle_pad_pro.txt','vanilla_save.txt'):
      self.assertEqual((out/'content'/name).read_bytes(),(base/'content'/name).read_bytes())
     self.assertFalse((out/'content/romfs.bin').exists())
     self.assertFalse((out/'content/no_menu').exists())
@@ -75,6 +93,8 @@ class UpdateTests(unittest.TestCase):
     self.assertNotIn('language.txt',links)
     self.assertNotIn('menu_shortcut.txt',links)
     self.assertNotIn('no_menu',links)
+    self.assertNotIn('circle_pad_pro.txt',links)
+    self.assertNotIn('vanilla_save.txt',links)
     self.assertEqual('shaders.gsh' in links, parts=='binary')
     self.assertEqual((out/'content'/u.UPDATE_MARKER).read_bytes(),(base/'content'/u.BASE_MARKER).read_bytes())
     self.assertEqual(len((out/'content'/u.UPDATE_MARKER).read_bytes()),65)
@@ -84,18 +104,26 @@ class UpdateTests(unittest.TestCase):
     self.assertIn('round trip verified',result.stdout)
     u.make_update(base,out,parts,base_manifest=manifest,contract='a'*64)
 
+ def test_modded_copy_has_an_id_of_its_own(self):
+  for program,normal,modded in ((0x0004000000033600,0x000500001d033600,0x000500001c033600),(0x000400000f700200-0x200,0x000500001e700000,0x000500001f700000)):
+   self.assertEqual(u.native_base_id(0x000500003d000336,program),normal)
+   self.assertEqual(u.separate_id(normal),modded)
+   self.assertEqual(u.native_base_id(modded),modded)
+  with self.assertRaises(ValueError): u.separate_id(0x000500003d000336)
+
  def test_native_base_reinstall_changes_content_ids(self):
   import subprocess
-  with tempfile.TemporaryDirectory() as d:
-   root=Path(d);base,manifest=self.fixture(root)
-   def pack():
-    result=subprocess.run([sys.executable,str(Path(__file__).resolve().parents[1]/'phase0/tools/pack_wup.py'),str(base),str(root/'wup')],input='00'*16+'\n',capture_output=True,text=True)
-    self.assertEqual(result.returncode,0,result.stderr)
-    return {p.name for p in (root/'wup').glob('*.app')}
-   old=pack()
-   (base/'content/new-data.bin').write_bytes(b'a changed full base')
-   u.remember_base(manifest,base,0x000500001d054500,contract='a'*64)
-   self.assertNotEqual(old,pack())
+  for base_id in (0x000500001d054500, 0x000500001c054500, 0x000500001f054500):
+   with self.subTest(base_id=f'{base_id:016X}'), tempfile.TemporaryDirectory() as d:
+    root=Path(d);base,manifest=self.fixture(root,base_id=base_id)
+    def pack():
+     result=subprocess.run([sys.executable,str(Path(__file__).resolve().parents[1]/'phase0/tools/pack_wup.py'),str(base),str(root/'wup')],input='00'*16+'\n',capture_output=True,text=True)
+     self.assertEqual(result.returncode,0,result.stderr)
+     return {p.name for p in (root/'wup').glob('*.app')}
+    old=pack()
+    (base/'content/code.bin').write_bytes(b'a changed full base')
+    u.remember_base(manifest,base,base_id,contract='a'*64)
+    self.assertNotEqual(old,pack())
 
  def test_settings_clear_old_presence_flags_and_shortcuts(self):
   with tempfile.TemporaryDirectory() as d:

@@ -1,5 +1,6 @@
 #include "network_keyboard.h"
 #include "wiiu.h"
+#include "rt.h"
 #include <nn/swkbd.h>
 #include <coreinit/filesystem.h>
 #include <coreinit/dynload.h>
@@ -72,19 +73,20 @@ bool draw(void (*target)(bool)){
         // WUT dynamically loads swkbd.rpl and restores its temporary allocator.
         // Cemu and consoles without that system module use the existing overlay.
         OSDynLoad_Module module{};void *entry=nullptr;
-        if(wiiu::debug_flag("cemu") || OSDynLoad_Acquire("swkbd.rpl",&module)!=OS_DYNLOAD_OK){fallback=opened=true;return false;}
+        if(wiiu::debug_flag("cemu") || OSDynLoad_Acquire("swkbd.rpl",&module)!=OS_DYNLOAD_OK){wiiu::log_soon=true;LOG("[keyboard] no swkbd.rpl: the overlay\n");fallback=opened=true;return false;}
         const bool available=OSDynLoad_FindExport(module,OS_DYNLOAD_EXPORT_FUNC,"SwkbdCreate__3RplFPUcQ3_2nn5swkbd10RegionTypeUiP8FSClient",&entry)==OS_DYNLOAD_OK&&entry;
         OSDynLoad_Release(module);
-        if(!available){fallback=opened=true;return false;}
+        if(!available){wiiu::log_soon=true;LOG("[keyboard] swkbd.rpl has no SwkbdCreate: the overlay\n");fallback=opened=true;return false;}
         const auto bytes=nn::swkbd::GetWorkMemorySize(0);
-        if(bytes<=16*1024*1024)memory=memalign(64,bytes);
+        // WUT asks a fixed 0x1980000 (26 MB, nn::swkbd::GetWorkMemorySize): a cap at 16 MB had every request fall back to the overlay (2026-12-12)
+        if(bytes<=32*1024*1024)memory=memalign(64,bytes);
         client=static_cast<FSClient*>(memalign(64,sizeof(FSClient)));
-        if(!memory||!client){if(client){free(client);client=nullptr;}free(memory);memory=nullptr;fallback=opened=true;return false;}
+        if(!memory||!client){wiiu::log_soon=true;LOG("[keyboard] no %u bytes for the Wii U keyboard: the overlay\n",(unsigned)bytes);if(client){free(client);client=nullptr;}free(memory);memory=nullptr;fallback=opened=true;return false;}
         std::memset(client,0,sizeof *client);
         if(FSAddClient(client,FS_ERROR_FLAG_NONE)<0){free(client);client=nullptr;free(memory);memory=nullptr;fallback=opened=true;return false;}
         nn::swkbd::CreateArg create;create.workMemory=memory;create.fsClient=client;create.regionType=nn::swkbd::RegionType::USA;
         native_created=nn::swkbd::Create(create);
-        if(!native_created){release_native();fallback=opened=true;return false;}
+        if(!native_created){wiiu::log_soon=true;LOG("[keyboard] the Wii U keyboard couldn't be made (%u bytes of work memory): the overlay\n",(unsigned)bytes);release_native();fallback=opened=true;return false;}
         nn::swkbd::AppearArg appear{};
         appear.keyboardArg.configArg.keyboardMode=numpad?nn::swkbd::KeyboardMode::Numpad:nn::swkbd::KeyboardMode::Utf8;
         appear.keyboardArg.configArg.disableNewLine=true;
@@ -96,7 +98,8 @@ bool draw(void (*target)(bool)){
         if(wide)widen(original,initial_text,maximum);
         else for(size_t i=0;i<std::min<size_t>(original.size(),maximum);i++)initial_text[i]=static_cast<unsigned char>(original[i]);
         appear.inputFormArg.initialText=initial_text;
-        if(!nn::swkbd::AppearInputForm(appear)){release_native();fallback=opened=true;return false;}
+        if(!nn::swkbd::AppearInputForm(appear)){wiiu::log_soon=true;LOG("[keyboard] the Wii U keyboard didn't appear: the overlay\n");release_native();fallback=opened=true;return false;}
+        wiiu::log_soon=true;LOG("[keyboard] the Wii U keyboard\n");
         opened=true;
     }
     nn::swkbd::ControllerInfo info;info.vpad=&pad;

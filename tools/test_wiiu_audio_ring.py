@@ -15,6 +15,7 @@ STUBS = r'''#include <cstdint>
 #include <cstdio>
 #include <malloc.h>
 #include "audio_ring.h"
+#include "wiiu.h"
 #ifdef _WIN32
 void *memalign(size_t alignment, size_t size) { return _aligned_malloc(size, alignment); }
 #define free _aligned_free
@@ -78,6 +79,7 @@ def main():
  source=re.sub(r'^#include[^\n]*\n','',source,flags=re.M)
  with tempfile.TemporaryDirectory(prefix='3dii_audio_ring_') as tmp:
   cpp=Path(tmp)/'test.cpp';exe=Path(tmp)/'test';cpp.write_text(STUBS+source+MAIN)
-  subprocess.run(shlex.split(os.environ.get('CXX','g++'))+['-std=c++17','-O2','-I'+str(ROOT/'port/wiiu'),str(cpp),'-o',str(exe)],check=True)
+  subprocess.run(shlex.split(os.environ.get('CXX','g++'))+['-std=c++17','-O2','-I'+str(ROOT/'port/wiiu'),
+      '-I'+str(ROOT/'third_party/3dsrecomp/runtime'),str(cpp),'-o',str(exe)],check=True)
   subprocess.run([str(exe)],check=True)
 if __name__=='__main__':main()

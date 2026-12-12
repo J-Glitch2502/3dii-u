@@ -60,6 +60,8 @@ ApplicationWindow {
     // Your games' order and filter, the starred games first (gui.py keeps them, as the C# window's Prefs)
     function statusRank(st) { return st === "Complete" ? 0 : st === "Plays" ? 1 : st === "Limited" ? 2 : 3 }
     function isFavorite(path) { return app.favorites.indexOf(path) >= 0 }
+    // read once: QML fetches a list property again from Python for every element it looks at, seconds with hundreds of games
+    readonly property var library: { app.library; return app.libraryNow() }
     function libraryShown(g, filter) {
         switch (filter) {
         case "plays": return g.status === "Plays" || g.status === "Complete"
@@ -630,7 +632,7 @@ ApplicationWindow {
                         anchors.verticalCenter: parent.verticalCenter
                         width: countLabel.implicitWidth + 18; height: 28; radius: 14
                         color: pal.navActive
-                        Label { id: countLabel; anchors.centerIn: parent; text: app.library.length + " " + (app.library.length === 1 ? tr("game") : tr("games")); color: pal.accentText; font.pixelSize: 13; font.weight: Font.Bold }
+                        Label { id: countLabel; anchors.centerIn: parent; text: win.library.length + " " + (win.library.length === 1 ? tr("game") : tr("games")); color: pal.accentText; font.pixelSize: 13; font.weight: Font.Bold }
                     }
                 }
             }
@@ -753,9 +755,14 @@ ApplicationWindow {
                 visible: win.page === "games"
                 property string query: ""
                 property bool listMode: app.libraryList
-                readonly property var shown: libraryOrdered(app.library.filter(g => libraryShown(g, app.libraryFilter)
+                // only the first games are drawn, and more as the page is scrolled down: hundreds at once held the window up (issue #172)
+                readonly property int step: 60
+                property int limit: step
+                onQueryChanged: limit = step
+                onContentYChanged: if (visible && limit < shown.length && contentY + height > contentHeight - 600) limit += step
+                readonly property var shown: libraryOrdered(win.library.filter(g => libraryShown(g, app.libraryFilter)
                                                                                  && (!query || g.name.toLowerCase().indexOf(query.toLowerCase()) >= 0)))
-                readonly property int stale: app.library.filter(g => !!g.stale).length
+                readonly property int stale: win.library.filter(g => !!g.stale).length
                 UpdateCard { }
                 Header {
                     sub: tr("Drop a .3ds, .cci, .cia or .cxi anywhere on this window to add it. Encrypted or decrypted.")
@@ -769,7 +776,7 @@ ApplicationWindow {
                         background: Rectangle { radius: 22; color: pal.glass; border.color: parent.activeFocus ? pal.ring2 : pal.glassLine; border.width: 1.5 }
                         onTextChanged: gamesPage.query = text
                     }
-                    Btn { text: tr("Scan a folder"); enabled: !win.busy; onClicked: app.scanFolder() }
+                    Btn { text: app.scanning ? tr("Scanning...") : tr("Scan a folder"); enabled: !win.busy && !app.scanning; onClicked: app.scanFolder() }
                     Btn { text: "+ " + tr("Add game"); accessibleName: tr("Add game"); tone: "primary"; enabled: !win.busy; onClicked: { app.chooseGame(); if (app.hasGame) win.page = "game" } }
                     Btn { text: "▦"; tone: "chip"; selected: !gamesPage.listMode; accessibleName: tr("Show as tiles"); onClicked: app.setLibraryList(false) }
                     Btn { text: "☰"; tone: "chip"; selected: gamesPage.listMode; accessibleName: tr("Show as a list"); onClicked: app.setLibraryList(true) }
@@ -784,7 +791,7 @@ ApplicationWindow {
                             Btn {
                                 required property var modelData
                                 compact: true; tone: "chip"; role: Accessible.RadioButton
-                                text: modelData.label + "  " + app.library.filter(g => libraryShown(g, modelData.id)).length
+                                text: modelData.label + "  " + win.library.filter(g => libraryShown(g, modelData.id)).length
                                 accessibleName: modelData.label
                                 selected: app.libraryFilter === modelData.id
                                 onClicked: app.setLibraryFilter(modelData.id)
@@ -821,10 +828,16 @@ ApplicationWindow {
                     spacing: 14
                     Repeater {
                         model: gamesPage.listMode ? gamesPage.shown : []
-                        Item {
+                        Loader {
+                        id: rowHost
+                        required property var modelData
+                        required property int index
+                        active: index < gamesPage.limit
+                        visible: active
+                        Layout.fillWidth: true
+                        sourceComponent: Item {
                             id: row
-                            required property var modelData
-                            Layout.fillWidth: true
+                            readonly property var modelData: rowHost.modelData
                             implicitHeight: 116
                             HoverHandler { id: rowHover }
                             Glass { anchors.fill: parent; radius: 26; strong: rowHover.hovered || row.modelData.current }
@@ -873,6 +886,7 @@ ApplicationWindow {
                                 }
                             }
                         }
+                        }
                     }
                     Label { visible: gamesPage.shown.length === 0; text: tr("Add a game"); color: pal.muted; font.pixelSize: 15 }
                 }
@@ -884,10 +898,16 @@ ApplicationWindow {
                     readonly property int cols: Math.max(2, Math.floor((width + spacing) / (196 + spacing)))
                     readonly property real tileW: (width - (cols - 1) * spacing) / cols
                     Repeater {
-                        model: gamesPage.shown
-                        Rectangle {
+                        model: gamesPage.listMode ? [] : gamesPage.shown
+                        Loader {
+                        id: tileHost
+                        required property var modelData
+                        required property int index
+                        active: index < gamesPage.limit
+                        visible: active
+                        sourceComponent: Rectangle {
                             id: tile
-                            required property var modelData
+                            readonly property var modelData: tileHost.modelData
                             width: grid.tileW
                             height: tileCol.implicitHeight + tileW() + 24
                             function tileW() { return grid.tileW - 20 }
@@ -939,6 +959,7 @@ ApplicationWindow {
                                     Btn { Layout.fillWidth: true; Layout.preferredWidth: 1; compact: true; tone: "primary"; text: !!modelData.built ? tr("Rebuild") : tr("Build"); accessibleName: (modelData.built ? tr("Rebuild") : tr("Build")) + ": " + modelData.name; enabled: !win.busy && !win.missingFiles; onClicked: app.rebuildGame(modelData.path) }
                                 }
                             }
+                        }
                         }
                     }
                     Rectangle {
@@ -1063,8 +1084,8 @@ ApplicationWindow {
                                         Btn { compact: true; text: tr("Remove"); accessibleName: tr("Remove the DLC"); tone: "danger"; visible: app.hasDlc; onClicked: app.removeExtra("dlc") }
                                     }
                                     SRow {
-                                        title: tr("Mods"); sub: app.mods.length > 0 ? app.modText : tr("A Luma3DS mod: a .zip or a folder. With a mod, the game counts as untested."); dot: app.hasMod ? "ok" : "idle"
-                                        Btn { compact: true; text: ".zip"; accessibleName: tr("Add a mod .zip"); onClicked: app.chooseMod("zip") }
+                                        title: tr("Mods"); sub: app.mods.length > 0 || app.modText === "Unpacking..." ? tr(app.modText) : tr("For Luma3DS or an emulator, loose game files or an .xdelta patch. With a mod, the game counts as untested."); dot: app.hasMod ? "ok" : "idle"
+                                        Btn { compact: true; text: tr("File"); accessibleName: tr("Add a mod file (.zip, .7z, .rar or .xdelta)"); onClicked: app.chooseMod("zip") }
                                         Btn { compact: true; text: tr("Folder"); accessibleName: tr("Add a mod folder"); onClicked: app.chooseMod("folder") }
                                     }
                                     // the game's mods, in the order they go on: each on or off, moved, or taken off the list
@@ -1087,6 +1108,96 @@ ApplicationWindow {
                                         Layout.fillWidth: true; Layout.topMargin: 4
                                         text: tr("Mods go on from the top down: one lower in the list wins where two change the same file.")
                                         color: pal.muted; font.pixelSize: 12; wrapMode: Text.WordWrap
+                                    }
+                                    SRow {
+                                        visible: app.hasMod
+                                        title: tr("Separate game on the Wii U"); sub: app.separateMod ? tr("Installed next to the normal game, with its own ID and save. Its name and pictures are under Look and sound") : tr("Replaces the normal game and uses its save")
+                                        Toggle { on: app.separateMod; accessibleName: tr("Separate game on the Wii U"); onToggled: (on) => app.setSeparateMod(on) }
+                                    }
+                                    SRow {
+                                        visible: app.hasMod && app.separateMod
+                                        title: tr("Start with the normal game's save"); sub: app.hasSave && app.vanillaSave ? tr("The 3DS save you added is used instead") : app.vanillaSave ? tr("Copied once, if the modded game has no save yet. The normal game's save stays as it is") : tr("Starts with a new save")
+                                        Toggle { on: app.vanillaSave; accessibleName: tr("Start with the normal game's save"); onToggled: (on) => app.setVanillaSave(on) }
+                                    }
+                                    SRow {
+                                        title: tr("More mods"); sub: app.storeGame ? "GameBanana  ·  " + app.storeGame : tr("From GameBanana, downloaded straight into this list")
+                                        Btn { compact: true; text: tr("Another game"); accessibleName: tr("Choose which game on GameBanana"); visible: app.storeState === "done" || app.storeState === "failed"; enabled: !app.storeBusy; onClicked: app.findStoreGame() }
+                                        Btn { compact: true; text: app.storeState === "" ? tr("Show mods") : tr("Close"); onClicked: app.storeState === "" ? app.openStore() : app.closeStore() }
+                                    }
+                                    // GameBanana's mods for this game
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 6
+                                        visible: app.storeState !== ""
+                                        Flow {
+                                            Layout.fillWidth: true
+                                            spacing: 6
+                                            visible: app.storeGame !== ""
+                                            TextField {
+                                                id: storeField
+                                                width: 220; height: 32
+                                                text: app.storeSearch
+                                                placeholderText: tr("Search mods")
+                                                Accessible.name: tr("Search mods")
+                                                color: pal.text; placeholderTextColor: pal.muted
+                                                background: Rectangle { radius: 8; color: pal.panel2; border.color: parent.activeFocus ? pal.accent : pal.line }
+                                                onAccepted: app.searchStore(text)
+                                            }
+                                            Btn { compact: true; text: tr("Search"); enabled: !app.storeBusy; onClicked: app.searchStore(storeField.text) }
+                                        }
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: app.storeState === "looking" ? tr("Looking...") : app.storeText ? tr(app.storeText)
+                                                : app.storeState === "games" ? (app.storeGames.length > 0 ? tr("Which game is it on GameBanana?") : tr("GameBanana doesn't have this game."))
+                                                : app.storeMods.length === 0 ? tr("No mods found.") : tr("Plugins and saves don't work; the Builder checks each mod when you add it.")
+                                            color: pal.muted; font.pixelSize: 12; wrapMode: Text.WordWrap
+                                        }
+                                        Flow {
+                                            Layout.fillWidth: true
+                                            spacing: 6
+                                            visible: app.storeState === "games"
+                                            Repeater {
+                                                model: app.storeGames
+                                                Btn { required property var modelData; compact: true; text: modelData.name; onClicked: app.pickStoreGame(modelData.id) }
+                                            }
+                                        }
+                                        Repeater {
+                                            model: app.storeMods
+                                            ColumnLayout {
+                                                required property var modelData
+                                                Layout.fillWidth: true
+                                                spacing: 0
+                                                SRow {
+                                                    line: false
+                                                    title: modelData.name
+                                                    sub: modelData.by + (modelData.kind ? "  ·  " + modelData.kind : "")
+                                                    RoundImage { width: 96; height: 54; radius: 8; source: modelData.picture; fallback: modelData.name }
+                                                    Btn { compact: true; text: tr("Page"); accessibleName: tr("Open the mod's page") + ": " + modelData.name; onClicked: app.openStorePage(modelData.id) }
+                                                    Btn {
+                                                        readonly property bool here: app.storeBusy && app.storeMod === modelData.id
+                                                        compact: true; text: here ? tr("Stop") : tr("Add"); accessibleName: text + ": " + modelData.name
+                                                        enabled: here || !app.storeBusy; onClicked: here ? app.stopStore() : app.addStoreMod(modelData.id)
+                                                    }
+                                                }
+                                                Repeater {
+                                                    model: app.storeMod === modelData.id ? app.storeFiles : []
+                                                    SRow {
+                                                        id: fileRow
+                                                        required property var modelData
+                                                        line: false
+                                                        title: "   " + modelData.file; sub: "   " + modelData.text
+                                                        Btn { compact: true; text: tr("Download"); accessibleName: text + ": " + fileRow.modelData.file; enabled: !app.storeBusy; onClicked: app.addStoreFile(fileRow.modelData.id) }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        Flow {
+                                            Layout.fillWidth: true
+                                            spacing: 6
+                                            visible: app.storeState === "done" && (app.storePage > 1 || app.storeMore)
+                                            Btn { compact: true; text: tr("Previous"); enabled: !app.storeBusy && app.storePage > 1; onClicked: app.turnStorePage(-1) }
+                                            Btn { compact: true; text: tr("Next"); enabled: !app.storeBusy && app.storeMore; onClicked: app.turnStorePage(1) }
+                                        }
                                     }
                                     Label {
                                         Layout.fillWidth: true; Layout.topMargin: 10
@@ -1230,6 +1341,26 @@ ApplicationWindow {
                                     visible: gamePage.tab === "look"
                                     Layout.fillWidth: true
                                     spacing: 0
+                                    Label {
+                                        visible: app.separateMod && app.hasMod
+                                        Layout.fillWidth: true
+                                        text: tr("These are the name, pictures and sound of the modded version.")
+                                        color: pal.muted; font.pixelSize: 12; wrapMode: Text.WordWrap
+                                    }
+                                    SRow {
+                                        Layout.bottomMargin: 8
+                                        title: tr("Name on the Wii U"); sub: app.outputFormat === "homebrew" ? tr("A Homebrew game with another name may start with a new save") : ""
+                                        TextField {
+                                            implicitWidth: 300; implicitHeight: 32
+                                            text: app.ownName
+                                            maximumLength: 100
+                                            placeholderText: app.separateMod && app.hasMod ? app.gameName + " (Modded)" : tr("The game's own name")
+                                            Accessible.name: tr("Name on the Wii U")
+                                            color: pal.text; placeholderTextColor: pal.muted
+                                            background: Rectangle { radius: 8; color: pal.panel2; border.color: parent.activeFocus ? pal.accent : pal.line }
+                                            onEditingFinished: { app.setOwnName(text); text = Qt.binding(() => app.ownName) }
+                                        }
+                                    }
                                     RowLayout {
                                         Layout.fillWidth: true; Layout.bottomMargin: 8
                                         spacing: 6
@@ -1290,8 +1421,39 @@ ApplicationWindow {
                                         Btn { compact: true; text: tr("Default"); accessibleName: tr("Restore the default art"); visible: app.artOwn; onClicked: app.findArt() }
                                         Btn { compact: true; text: tr("Remove"); accessibleName: tr("Remove the art and icon"); tone: "danger"; visible: app.hasArt; onClicked: app.removeArt() }
                                     }
+                                    // Wii U Menu icons to choose from: SteamGridDB's, GameTDB's cover
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        Layout.bottomMargin: 8
+                                        spacing: 6
+                                        visible: app.iconState !== ""
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: app.iconState === "looking" ? tr("Looking for pictures...")
+                                                : app.iconState === "badkey" ? tr("SteamGridDB turned the key down. Check it under Settings.")
+                                                : app.iconState === "failed" || app.iconChoices.length === 0 ? tr("No pictures found. With a SteamGridDB key (Settings) there are more.")
+                                                : tr("Click one to use it as the Wii U Menu icon.")
+                                            color: pal.muted; font.pixelSize: 12; wrapMode: Text.WordWrap
+                                        }
+                                        Flow {
+                                            Layout.fillWidth: true
+                                            spacing: 8
+                                            Repeater {
+                                                model: app.iconChoices
+                                                Item {
+                                                    required property var modelData
+                                                    width: 112; height: 112
+                                                    RoundImage { anchors.fill: parent; anchors.margins: 3; radius: 8; source: modelData.url; fallback: modelData.source }
+                                                    Rectangle { anchors.fill: parent; radius: 11; color: "transparent"; border.color: app.iconArtUrl === modelData.url ? pal.accent : pal.line; border.width: app.iconArtUrl === modelData.url ? 3 : 1 }
+                                                    Badge { x: 8; y: parent.height - height - 8; text: modelData.source; tone: "info" }
+                                                    Hit { name: tr("Use this picture") + ": " + modelData.source; ringRadius: 11; onActivated: app.pickIcon(modelData.path) }
+                                                }
+                                            }
+                                        }
+                                    }
                                     SRow {
                                         title: tr("Wii U Menu icon"); sub: tr(app.iconText); dot: app.hasIconArt ? "ok" : "idle"
+                                        Btn { compact: true; text: tr("More choices"); accessibleName: tr("Show more icons to choose from"); enabled: app.iconState !== "looking"; onClicked: app.findIconChoices() }
                                         Btn { compact: true; text: tr("Choose"); accessibleName: tr("Choose a Wii U Menu icon"); onClicked: app.chooseIcon() }
                                         Btn { compact: true; text: tr("Remove"); accessibleName: tr("Remove the icon picture"); tone: "danger"; visible: app.hasIconArt; onClicked: app.removeIcon() }
                                     }
@@ -1454,6 +1616,10 @@ ApplicationWindow {
                                             currentIndex: app.gameLanguage ? app.gameLanguages.indexOf(app.gameLanguage) : 0
                                             onActivated: app.setGameLanguage(currentText)
                                         }
+                                    }
+                                    SRow {
+                                        title: tr("Right stick as Circle Pad Pro"); sub: tr("For games and mods that use the Circle Pad Pro or C-stick. Others play the same either way.")
+                                        Toggle { on: app.circlePadPro; accessibleName: tr("Right stick as Circle Pad Pro"); onToggled: (on) => app.setCirclePadPro(on) }
                                     }
                                     SRow {
                                         title: tr("Remembered for this game"); sub: tr("Its update, DLC, mod and language come back when you open it again.")
@@ -1993,7 +2159,7 @@ ApplicationWindow {
                             visible: app.gameMenu
                             enabled: !win.busy
                             title: tr("Shortcut")
-                            sub: app.menuShortcut ? tr("Press both buttons together. Applies to new builds.") : tr("Default: click the left stick or press ZL + ZR.")
+                            sub: app.menuShortcut ? tr("Press both buttons together. Applies to new builds.") : tr("Default: click the left stick.")
                         }
                         OverlayShortcut { visible: app.gameMenu; enabled: !win.busy; builder: app }
                         SRow {

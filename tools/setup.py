@@ -40,6 +40,12 @@ NOTICE = 'third_party/DEPS-NOTICES.txt'
 PLATFORM_DEPS = DEPS if os.name == 'nt' else [DEPS[3], DEPS[4]]
 MAKEROM = ('https://github.com/3DSGuy/Project_CTR/releases/download/makerom-v0.19.0/makerom-v0.19.0-ubuntu_x86_64.zip',
            '287b809dec064e0ad597e3d272c49ecb7eed41693d5ee6fef9d8a8aa24c2497e')
+if sys.platform == 'darwin':
+    import platform
+    MAKEROM = (('https://github.com/3DSGuy/Project_CTR/releases/download/makerom-v0.19.0/makerom-v0.19.0-macos_arm64.zip',
+                'ea222647bf362d1aa0d8b7570dc65e7968ce6b3d7b103e9cc815a99698d930e0') if platform.machine() == 'arm64' else
+               ('https://github.com/3DSGuy/Project_CTR/releases/download/makerom-v0.19.0/makerom-v0.19.0-macos_x86_64.zip',
+                'a52563e5549cd2dd84e9b8d1cb0d1fdf15ea9bd0f6241e2e178fe4e4bf3a9277'))
 # the devkitPro packages the console builds were tested with (tools/win/install_toolchain.sh keeps these on Windows)
 PINNED = 'devkitppc-gcc 16.2.0, devkitppc-binutils 2.47, devkitppc-newlib 4.6.0, wut 1.9.2, wut-tools 1.3.5'
 # These directories are not installed merely because an empty/partial folder exists.
@@ -227,7 +233,7 @@ def linux_makerom_ok():
 
 
 def linux_makerom():
-    """makerom v0.19.0's Linux build from Project_CTR's release, checked against its published SHA-256"""
+    """makerom v0.19.0's Linux or macOS build from Project_CTR's release, checked against its published SHA-256"""
     import io
     import urllib.request
     url, digest = MAKEROM
@@ -260,14 +266,16 @@ def linux_cafeglsl_ok():
 
 
 def linux_fallback_ok():
-    return os.access(os.path.join(ROOT, 'third_party', 'cafeglsl_fallback', 'linux-x86_64', 'bin', 'glslcompiler'), os.X_OK)
+    sys.path.insert(0, os.path.join(ROOT, 'tools'))
+    from setup_fallback_compiler import host_platform
+    return os.access(os.path.join(ROOT, 'third_party', 'cafeglsl_fallback', host_platform(), 'bin', 'glslcompiler'), os.X_OK)
 
 
 def linux_fallback():
     sys.path.insert(0, os.path.join(ROOT, 'tools'))
     try:
         import setup_fallback_compiler
-        setup_fallback_compiler.ensure('linux-x86_64')
+        setup_fallback_compiler.ensure()
         return True
     except (OSError, ValueError) as e:
         print(f'  {e}')
@@ -285,10 +293,10 @@ LINUX_CHECKS = [  # name, test, what installs it (or None), what to do by hand
     ('wut 1.9.2 or newer', wut_current, None, 'sudo dkp-pacman -Syu wut wut-tools'),
     ('the Wii U CafeGLSL library and the AAC decoder', lambda: not deps_missing(), fetch_deps,
      'sign in to gh (gh auth login), then rerun python3 tools/setup.py'),
-    ('CafeGLSL v0.2.0 for Linux', linux_cafeglsl_ok, None,
+    ('CafeGLSL v0.2.0 for this PC', linux_cafeglsl_ok, None,
      'bash tools/linux/build_cafeglsl.sh  (needs git, meson, ninja, flex, bison, python3-mako and zlib headers)'),
     ('CafeGLSL 1.0.0-rc1 fallback compiler', linux_fallback_ok, linux_fallback, 'python3 tools/setup_fallback_compiler.py'),
-    ('makerom', linux_makerom_ok, linux_makerom, 'put makerom v0.19.0 for Linux in builder/bin/'),
+    ('makerom', linux_makerom_ok, linux_makerom, 'put makerom v0.19.0 for this PC in builder/bin/'),
 ]
 
 

@@ -4,6 +4,26 @@
 3Dii U Builder turns your own 3DS game dumps into games you install on your Wii U. There's nothing else to install: this folder is the whole program.
 
 
+NEW IN 2.2
+
+- Now on Mac. The Builder runs on Macs with an Apple chip (M1 or newer), macOS 13 or newer: the same window and builds. Its
+  download is the .dmg on the releases page.
+- Mods. Give a game mods in its Mods section: for Luma3DS, Azahar or Citra, loose game files, .xdelta patches and texture packs
+  made for Citra or Azahar. A mod's code is recompiled with the game, so it plays at full speed on the Wii U. Several mods go on in
+  the order you choose, and a modded game can be installed as a separate game, with its own save, next to the normal one.
+- Mods from GameBanana. Under "More mods", find a game's mods on GameBanana and download them straight into its list.
+- Mods for your version. A mod with a folder for each version of the game (v1.0, v1.1, ...) gets the one for your build, and the
+  Builder warns when a mod was made for another version.
+- The Wii U keyboard. When a game asks for text it opens the Wii U's own keyboard. The GamePad overlay can still be chosen under
+  Keyboard in the game's menu.
+- A game's start-up sound now plays as it starts, on the Wii U and in Cemu.
+- The game menu opens with a click of the left stick, so ZL+ZR stays with the game (drifting in Mario Kart 7). ZL+ZR can still be
+  chosen in Settings.
+- Builds work for user names with accents or other alphabets (José, Łukasz, 山田).
+- Mario Kart 7 hitches less during races when the next course's music loads (rebuild it to get this), and in Cemu games
+  can make their first save again.
+
+
 NEW IN 2.1
 
 - A new window on Windows. "3Dii U Builder.exe" now opens a window made with Windows' own tools: it starts faster and works on PCs
@@ -27,7 +47,7 @@ NEW IN 2.1
 
 WHAT YOU NEED
 
-- A Windows 10 or 11 PC (64-bit), or a 64-bit Linux PC. While a game builds, the drive the Builder works on needs about three times
+- A Windows 10 or 11 PC (64-bit), a 64-bit Linux PC, or a Mac with an Apple chip (M1 or newer) and macOS 13 or newer. While a game builds, the drive the Builder works on needs about three times
   the game's size free.
 - Your 3DS game dump: a .3ds, .cci, .cia, .cxi or .app file, encrypted or decrypted. Its update and DLC too, if you want them in.
 - For encrypted dumps: boot9.bin from your own 3DS, from GodMode9. Some encrypted titles also need their title seed in seeddb.bin. Use C:\Users\<you>\.3ds or choose your key folder in the Builder.

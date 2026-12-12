@@ -76,7 +76,9 @@ def bundled(root):
             if name.lower() not in NAMES + DUMP_NAMES and not name.lower().endswith(DUMP_EXTENSIONS):
                 continue
             relative = os.path.relpath(path, root).replace('\\', '/').lower()
-            approved = PUBLIC_ARCHIVES.get(relative)
+            # a Mac app's engine sits under "<name>.app/Contents/Resources/engine/", so match the allowed path by its tail too
+            approved = next((digest for name, digest in PUBLIC_ARCHIVES.items()
+                             if relative == name or relative.endswith('/' + name)), None)
             if approved:
                 with open(path, 'rb') as source:
                     if hashlib.sha256(source.read()).hexdigest() == approved: continue

@@ -187,7 +187,7 @@ Windows 10 or 11 for now (Linux is planned):
   - To scan or generate standard 3DS Mii QR codes on Wii U, put the `slot0x31KeyN` line from your own 3DS key file in `3dii-u/mii_qr.key` on the Wii U SD card before launching the game. The file can also contain just the 32 hexadecimal digits. It stays on your card outside the install package.
   - If a build ever lacks one, the runtime's error screen names the missing archive.
 - Free disk space of about three times the game's size while it builds. Work files are deleted at the end.
-- From the source: Python 3.10 or newer, `pip install PySide6-Essentials pyctr pycryptodome` once, and the build tools `tools/win/build3ds.py` uses. Install each once:
+- From the source: Python 3.10 or newer, `pip install PySide6-Essentials pyctr pycryptodome pillow` once, and the build tools `tools/win/build3ds.py` uses. Install each once:
   - devkitPro's PowerPC toolchain and wut, from `tools/win/install_toolchain.sh`, into `C:\devkitPro`.
   - LLVM, in `C:\Program Files\LLVM`.
   - MSYS2's `mingw-w64-x86_64-gcc`, in `C:\msys64`.
@@ -319,9 +319,14 @@ The pipeline exposes the same choices through `--output-format homebrew` and
 Homebrew build written to an SD card goes under `wiiu/apps`; small exports go
 under `wiiu/3dii-u/updates` for explicit import. Game saves are not replaced.
 
-To package the Windows app with the custom loader, set `THREEDII_AROMA_MODULE`
-to its built `RPXLoadingModule.wms` and `THREEDII_AROMA_SOURCE` to its matching
-source checkout before running `make_app.py`.
+To package the Builder, set `THREEDII_AROMA_MODULE` to the built
+`RPXLoadingModule.wms` and `THREEDII_AROMA_SOURCE` to its matching source
+checkout before running `make_app.py`. The
+[loader build instructions](../tools/wiiu_diagnostics/README.md#rebuild-the-external-modules)
+list the pinned source and patch. On an Apple silicon Mac, run
+`bash tools/macos/build.sh` with those variables set to absolute paths. The
+script needs Homebrew and Xcode Command Line Tools. If the Wii U dependency pack
+is missing, install and sign in to the GitHub CLI before running the script.
 
 
 ### Validation of the November 25 Windows test package

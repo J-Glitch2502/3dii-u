@@ -1,5 +1,7 @@
 # 3Dii U
 
+[Lire en français](README.fr.md)
+
 3Dii U turns Nintendo 3DS games you own into Wii U games. It recompiles the game's ARM code to C, compiles that for the
 Wii U's PowerPC CPU, translates the 3DS GPU's work to the Wii U GPU, and packs the result as a title that WUP Installer GX2
 installs on a modded Wii U.
@@ -32,7 +34,7 @@ learned from Maschell's [NUSPacker](https://github.com/Maschell/NUSPacker), but 
 there are no paid builds, no paid beta tiers and no paywalled features. You may use, study, share and change it under the
 EUPL-1.2. If you distribute a changed version, you must offer its source under the same licence.
 
-**Status: beta, Windows only.** The Builder's **Games → Compatibility List** shows separate results for Wii U hardware and Cemu.
+**Status: beta, available on Windows and Linux.** The Builder's **Compatibility** page shows separate results for Wii U hardware and Cemu.
 The test notes and known issues are in [`builder/compat.json`](builder/compat.json).
 
 ## What you need to supply

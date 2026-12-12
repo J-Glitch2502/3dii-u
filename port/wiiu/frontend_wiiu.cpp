@@ -148,6 +148,7 @@ const std::string &wiiu::data_dir() {
     return dir;
 }
 
+volatile bool wiiu::log_soon;
 std::string g_save_base;  // set at the start of main: files can't be read any earlier
 char **g_argv;
 std::string g_start_game;
@@ -426,7 +427,6 @@ static void load_overlay_combo() {
             std::string_view chord(data, size);
             while (!chord.empty() && (chord.back() == '\n' || chord.back() == '\r')) chord.remove_suffix(1);
             overlay_combo = menu_shortcut::parse(chord, buttons);
-            if (overlay_combo == (VPAD_BUTTON_ZL | VPAD_BUTTON_ZR)) overlay_combo = 0;
         }
         fclose(f);
     }
@@ -434,7 +434,9 @@ static void load_overlay_combo() {
 
 static bool overlay_pressed(u32 down, u32 held) {
     if (overlay_combo) return menu_shortcut::pressed(overlay_combo, down, held);
-    return (down & VPAD_BUTTON_STICK_L) || menu_shortcut::pressed(VPAD_BUTTON_ZL | VPAD_BUTTON_ZR, down, held);
+    // A click of the left stick, which a 3DS game never asks for. ZL + ZR was the default too, but without a Circle Pad Pro they are the
+    // game's L and R as well: drifting and using an item in Mario Kart 7 opened the menu. It can still be chosen as the shortcut.
+    return (down & VPAD_BUTTON_STICK_L) != 0;
 }
 
 // 3DS button bits as hid.cpp expects them: A B Select Start Right Left Up Down R L X Y
@@ -915,13 +917,14 @@ static int card_thread(int, void *) {
         }
         if (kMeasure && pass % 300 == 0) {
             const struct mallinfo m = mallinfo();
-            LOG("[wiiu] memory: %u KB in use, %u KB taken from the system, top at %p\n", (u32)m.uordblks >> 10, (u32)m.arena >> 10, sbrk(0));
+            LOG("[wiiu] memory: %u KB in use, %u KB taken from the system, free %u KB in %u blocks, top free %u KB, top at %p\n",
+                (u32)m.uordblks >> 10, (u32)m.arena >> 10, (u32)m.fordblks >> 10, (u32)m.ordblks, (u32)m.keepcost >> 10, sbrk(0));
         }
         wiiu::save_flush(false);
         // a live.txt means a test run, likely in Cemu, which gets killed rather than quit
-        if (want_log_sync || (kernel::g_live_path && pass % 150 == 0) || (kMeasure && pass % 50 == 0)) {
+        if (want_log_sync || wiiu::log_soon || (kernel::g_live_path && pass % 150 == 0) || (kMeasure && pass % 50 == 0)) {
             const bool leaving = want_log_sync;
-            want_log_sync = false;
+            want_log_sync = wiiu::log_soon = false;
             wiiu::fs_begin(0xC001);
             rt_log_sync();
             wiiu::fs_end();
@@ -1104,27 +1107,21 @@ static bool read_mii_maker(FILE *f) {
 static void read_console_mii_maker() {
     // Resolve the shared path as FFL does. save_mount() has already initialized nn_save.
     const u64 maker = _SYSGetSystemApplicationTitleId(SYSTEM_APP_ID_MII_MAKER);
-    OSDynLoad_Module save;
-    if (!maker || OSDynLoad_Acquire("nn_save.rpl", &save) != OS_DYNLOAD_OK) return;
-    decltype(&SAVEGetSharedSaveDataPath) shared_path = nullptr;
-    OSDynLoad_FindExport(save, OS_DYNLOAD_EXPORT_FUNC, "SAVEGetSharedSaveDataPath", (void **)&shared_path);
-    if (shared_path) {
-        for (const char *name : {"db/FFL_ODB.dat", "db/FFL_ODB_OLD.dat"}) {
-            char path[256] = "fs:";
-            if (shared_path(maker, name, path + 3, sizeof path - 3) != SAVE_STATUS_OK || path[3] != '/') continue;
-            if (FILE *f = fopen(path, "rb")) {
-                const size_t before = kernel::g_host_miis.size();
-                const bool valid = read_mii_maker(f);
-                fclose(f);
-                if (valid) {
-                    LOG("[wiiu] %s: %zu Mii(s) read\n", name, kernel::g_host_miis.size() - before);
-                    break;
-                }
-                LOG("[wiiu] %s: invalid Mii database\n", name);
+    if (!maker) return;
+    for (const char *name : {"db/FFL_ODB.dat", "db/FFL_ODB_OLD.dat"}) {
+        char path[256] = "fs:";
+        if (!wiiu::shared_save_path(maker, name, path + 3, sizeof path - 3) || path[3] != '/') continue;
+        if (FILE *f = fopen(path, "rb")) {
+            const size_t before = kernel::g_host_miis.size();
+            const bool valid = read_mii_maker(f);
+            fclose(f);
+            if (valid) {
+                LOG("[wiiu] %s: %zu Mii(s) read\n", name, kernel::g_host_miis.size() - before);
+                break;
             }
+            LOG("[wiiu] %s: invalid Mii database\n", name);
         }
     }
-    OSDynLoad_Release(save);
 }
 
 void frontend_run() {
@@ -1367,8 +1364,10 @@ int main(int argc, char **argv) {
         }
         if (restored == wiiu::save_backup::Restore::Unsafe) report_stuck(message.c_str());
         // A pending explicit restore keeps the current save. A successful one marks save_imported.
-        if (restored == wiiu::save_backup::Restore::None)
+        if (restored == wiiu::save_backup::Restore::None) {
+            wiiu::save_from_vanilla(std::string(CONTENT_DIR) + "/vanilla_save.txt", kernel::save_root());
             wiiu::save_from_content(std::string(CONTENT_DIR) + "/save_import", kernel::save_root() + "/savedata", kernel::save_root() + "/save_imported");
+        }
     }
     struct stat no_menu;
     if (!wiiu::wup_update::menu_enabled(CONTENT_DIR, stat((std::string(CONTENT_DIR) + "/no_menu").c_str(), &no_menu) != 0)) wiiu::menu_disable();
@@ -1377,6 +1376,12 @@ int main(int argc, char **argv) {
         if (wiiu::wup_update::has_base_marker(CONTENT_DIR)) wiiu::menu_enable_restart();
     }
     rt_log_open(log_path());
+    audio::init();  // early, for the start-up sound: it plays while the rest loads (frontend_init's own call then finds it done)
+    audio::play_boot_sound((std::string(CONTENT_DIR) + "/boot_sound.btsnd").c_str());
+    if (!wiiu::wup_update::option_enabled(CONTENT_DIR, "circle_pad_pro.txt", true)) {
+        kernel::extra_pad_allow(false);
+        LOG("[ir] built without the Circle Pad Pro\n");
+    }
     perf_trace = wiiu::debug_flag("perftrace");
     // An immutable diagnostic release can enable timing before its opening
     // movie, without relying on a PC command arriving after boot.

@@ -2,6 +2,7 @@
 from contextlib import ExitStack
 from pathlib import Path
 import subprocess
+import os
 import tempfile
 import unittest
 from unittest import mock
@@ -29,10 +30,11 @@ class CompilerPolicy(unittest.TestCase):
             Path(__file__).with_name('multiplayer-defaults.json').read_text())
         fake_builder = engine / 'tools/win/build3ds.py'
         fake_builder.parent.mkdir(parents=True)
-        fake_builder.with_name('gcc.exe').touch()
+        fake_builder.with_name('gcc.exe' if os.name == 'nt' else 'gcc').touch()
         fake_builder.write_text('''
 import os, threading
 BIN = os.path.dirname(__file__) + os.sep
+EXE = '.exe' if os.name == 'nt' else ''
 MEASURE = MEASURE_CONSOLE = False
 CRO_BASE = '08000000'
 context = threading.local()
@@ -101,7 +103,7 @@ def build_shaders(*args): pass
                         stack.enter_context(mock.patch.object(owner, name, return_value=value))
                     stack.enter_context(mock.patch.object(pipeline.dumps, 'Dump', side_effect=lambda p: update if p == 'update.cia' else game))
                     stack.enter_context(mock.patch.object(pipeline.dumps, 'extract_program', side_effect=lambda d, p, _: (Path(p) / 'code.bin').write_bytes(b'code')))
-                    stack.enter_context(mock.patch.object(pipeline.mods, 'Mod', return_value=types.SimpleNamespace(changes_code=lambda: changed, close=lambda: None)))
+                    stack.enter_context(mock.patch.object(pipeline.mods, 'Mod', return_value=types.SimpleNamespace(changes_code=lambda: changed, close=lambda: None, patches=[], textures=[], file='mod.zip')))
                     stack.enter_context(mock.patch.object(pipeline.mods, 'apply'))
                     stack.enter_context(mock.patch.object(pipeline, 'make_title', side_effect=PolicyComplete))
                     commands = stack.enter_context(mock.patch.object(pipeline.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, '')))

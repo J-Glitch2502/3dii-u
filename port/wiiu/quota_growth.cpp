@@ -7,10 +7,13 @@
 #include <coreinit/ios.h>
 #include <coreinit/title.h>
 #include <nn/save/save.h>
+#include <fcntl.h>
+#include <unistd.h>
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <map>
 #include <malloc.h>
 #include <memory>
@@ -74,7 +77,7 @@ bool field(const std::string &xml,const char *tag,size_t &at,u64 &value){
 }
 bool own_metadata(Client &c,u64 title,std::string &path,std::string &volume,std::string &xml){
     const unsigned prefix=(title>>24)&255;
-    if((title>>32)!=0x00050000 || (prefix!=0x3d && prefix!=0x1d && prefix!=0x1e))return false;
+    if((title>>32)!=0x00050000 || (prefix!=0x3d && (prefix<0x1c || prefix>0x1f)))return false;
     char tail[128];snprintf(tail,sizeof tail,"/usr/title/%08x/%08x/meta/meta.xml",(u32)(title>>32),(u32)title);
     for(const char *v:{"/vol/storage_usb01","/vol/storage_mlc01"}){
         std::string candidate=std::string(v)+tail;
@@ -161,5 +164,117 @@ bool ensure_save_capacity(const std::string &file,u64 incoming){
     FSAStat after{};if(FSAGetStat(c.fd,root.c_str(),&after) || after.quotaSize<target)return false;
     if(FSARemove(c.fd,journal_path) || FSAFlushQuota(c.fd,"/vol/save/common"))return false;
     available.clear();return true;
+}
+
+// ---- a modded game installed beside the normal one starts with a copy of that one's save (vanilla_save.txt, builder/pipeline.py). The normal
+// game's files are only read. Its storage belongs to another title, so this needs the CFW's access too (Cemu lets any title read it).
+namespace {
+constexpr const char *save_parts[]={"extdata","savedata.secure","savedata.format","savedata"};
+bool is_folder(Client &c,const std::string &path){
+    FSAStat s{};return FSAGetStat(c.fd,path.c_str(),&s)==0 && (s.flags&FS_STAT_DIRECTORY);
+}
+bool list_folder(Client &c,const std::string &path,std::vector<FSADirectoryEntry> &entries){
+    FSADirectoryHandle d;if(FSAOpenDir(c.fd,path.c_str(),&d))return false;
+    FSADirectoryEntry e;int r;
+    while((r=FSAReadDir(c.fd,d,&e))==0)entries.push_back(e);
+    FSACloseDir(c.fd,d);return r==FS_ERROR_END_OF_DIR;
+}
+bool copy_file(Client &c,const std::string &from,const std::string &to){
+    FSAStat s{};if(FSAGetStat(c.fd,from.c_str(),&s) || !ensure_save_capacity(to,s.size))return false;
+    constexpr u32 piece=1<<20;
+    auto *buf=static_cast<u8*>(memalign(64,piece));if(!buf)return false;
+    FSAFileHandle f;
+    if(FSAOpenFileEx(c.fd,from.c_str(),"r",static_cast<FSMode>(0x660),FS_OPEN_FLAG_NONE,0,&f)){free(buf);return false;}
+    const int out=open(to.c_str(),O_RDWR|O_CREAT|O_TRUNC,0644);bool ok=out>=0;
+    for(u32 at=0;ok && at<s.size;){
+        const u32 n=std::min<u32>(piece,s.size-at);
+        ok=FSAReadFile(c.fd,buf,1,n,f,0)==(int)n && save_write(out,buf,n,at)==(long)n;
+        at+=n;
+    }
+    if(out>=0 && close(out))ok=false;
+    if(FSACloseFile(c.fd,f))ok=false;
+    free(buf);return ok;
+}
+bool copy_any(Client &c,const std::string &from,const std::string &to,int depth=0){
+    if(!is_folder(c,from))return copy_file(c,from,to);
+    std::error_code ec;std::filesystem::create_directories(to,ec);
+    std::vector<FSADirectoryEntry> entries;
+    if(ec || depth>12 || !list_folder(c,from,entries))return false;
+    for(const auto &e:entries)if(!copy_any(c,from+"/"+e.name,to+"/"+e.name,depth+1))return false;
+    return true;
+}
+// The normal game's save folder: an installed title's (usb, then the console), or a Homebrew game's on the SD card, where Aroma keeps each
+// one's under its own name. Prefer the active account; older installs may still have their save under common.
+std::string vanilla_folder(Client &c,const std::vector<u64> &titles,const std::string &name,const std::string &tail){
+    std::vector<std::string> tails{tail};
+    const auto slash=tail.find('/');
+    if(slash!=std::string::npos && tail.substr(0,slash)!="common")tails.push_back("common"+tail.substr(slash));
+    for(const auto &candidate_tail:tails){
+    for(u64 title:titles)for(const char *volume:{"/vol/storage_usb01","/vol/storage_mlc01"}){
+        if(title==OSGetTitleID())continue;
+        char at[64];snprintf(at,sizeof at,"/usr/save/%08x/%08x/user/",(u32)(title>>32),(u32)title);
+        const auto folder=std::string(volume)+at+candidate_tail;
+        if(is_folder(c,folder+"/savedata"))return folder;
+    }
+    const std::string card="/vol/external01/wiiu/apps/save";
+    std::vector<FSADirectoryEntry> apps;std::string found;
+    if(!list_folder(c,card,apps))continue;
+    const std::string named=" ("+name+")";
+    for(const auto &e:apps){
+        const std::string app=e.name,folder=card+"/"+app+"/"+candidate_tail;
+        if(app.size()>named.size() && !app.compare(app.size()-named.size(),named.size(),named) && is_folder(c,folder+"/savedata"))return folder;
+        if(found.empty() && is_folder(c,folder+"/savedata"))found=folder;
+    }
+    if(!found.empty())return found;
+    }
+    return {};
+}
+}
+void save_from_vanilla(const std::string &option,const std::string &root){
+    namespace fs=std::filesystem;
+    FILE *f=fopen(option.c_str(),"rb");if(!f)return;
+    std::vector<u64> titles;std::string name;char line[512];bool wanted=false;
+    while(fgets(line,sizeof line,f)){  // title IDs, then the normal game's name
+        line[strcspn(line,"\r\n")]=0;
+        if(!strncmp(line,"name=",5)){name=line+5;wanted=true;}
+        else if(strlen(line)==16){titles.push_back(strtoull(line,nullptr,16));wanted=true;}
+    }
+    fclose(f);if(!wanted)return;
+    std::error_code ec;
+    // Copied whole beside the save first. "ready" in it: only the moves are left, also after a power cut halfway through them.
+    const std::string stage=root+"/vanilla_copy",ready=stage+"/ready";
+    if(!fs::exists(ready,ec)){
+        fs::remove_all(stage,ec);
+        for(const char *own:{"savedata","savedata_old","extdata"})if(fs::exists(root+"/"+own,ec) || ec)return;  // its own save always stays
+        const auto path=strip_device(root);if(path.compare(0,10,"/vol/save/"))return;
+        Client c;const bool access=c.unlock();
+        const auto from=c.fd<0?std::string():vanilla_folder(c,titles,name,path.substr(10));
+        if(from.empty()){LOG("[save] no save of the normal game found%s\n",access?"":" (no CFW filesystem access)");return;}
+        LOG("[save] copying the normal game's save from %s\n",from.c_str());
+        fs::create_directories(stage,ec);bool ok=!ec;
+        for(const char *part:save_parts){
+            FSAStat s{};const auto source=from+"/"+part;
+            const int there=FSAGetStat(c.fd,source.c_str(),&s);
+            if(there==FS_ERROR_NOT_FOUND)continue;
+            ok=ok && !there && copy_any(c,source,stage+"/"+part);
+        }
+        save_flush(true);
+        FILE *done=ok?fopen(ready.c_str(),"wb"):nullptr;
+        ok=done && fputs("1",done)>=0;
+        if(done && fclose(done))ok=false;
+        if(!ok){fs::remove_all(stage,ec);save_flush(true);LOG("[save] COULD NOT COPY the normal game's save: starting without it\n");return;}
+        save_flush(true);
+    }
+    for(const char *part:save_parts){
+        if(!fs::exists(stage+"/"+part,ec))continue;
+        fs::remove_all(root+"/"+part,ec);ec.clear();
+        fs::rename(stage+"/"+part,root+"/"+part,ec);
+        if(ec){  // not tried again: by then the game has a save of its own
+            LOG("[save] the copied %s couldn't be put in place: error %d\n",part,ec.value());
+            fs::remove_all(stage,ec);save_flush(true);return;
+        }
+    }
+    save_flush(true);fs::remove_all(stage,ec);save_flush(true);
+    LOG("[save] started with a copy of the normal game's save\n");
 }
 }

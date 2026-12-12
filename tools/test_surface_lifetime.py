@@ -26,15 +26,20 @@ def main():
     lookup = function(source, 'Surface *get_surface(')
     lookup = lookup[:lookup.index('    auto s = std::make_unique<Surface>();')] + '    return nullptr;\n}\n'
     copy = function(source, 'bool gx2_texture_copy(')
-    layout = copy[copy.index('    dst->gpu_chain = true;'):copy.index('    flush_surface(*src);')]
+    layout = copy[copy.index('    dst->gpu_chain = true;'):copy.index('    GX2SetColorBuffer(&dst->cb,')]
     copy = (copy[:copy.index('    Surface *dst =')] + '    Surface *dst = &copy_target;\n' + layout
             + '    copy_size = {w, h};\n    return true;\n}\n')
+    transfer = function(source, 'static bool gpu_copy_transfer(')
+    sync = transfer[transfer.index('    if (src->depth) flush_surface(*src);'):
+                    transfer.index('    GX2SetColorBuffer(&dst->cb,')]
     production = function(source, 'inline void used(') + '\n'
     production += function(source, 'void flush_surface(Surface &s) {') + '\n'
+    production += function(source, 'void sync_color_for_sampling(') + '\n'
     production += function(source, 'constexpr bool color_has_alpha(') + '\n' + function(source, 'constexpr u32 surface_comp_map(')
     production += '\n' + lookup + '\n' + records
     production += '\ntemplate <class Match>\n' + function(source, 'Surface *find_surface(u32 addr, bool depth, Match match)')
     production += '\n' + function(source, 'static Surface *display_transfer_source(')
+    production += '\nstatic void display_transfer_sync(Surface *src) {\n' + sync + '}\n'
     production += '\n' + copy
     production += '\n' + source[source.index('constexpr u32 SLICES ='):source.index('// A word every 128 bytes')]
     production += '\n' + function(source, 'static int screen_of(')

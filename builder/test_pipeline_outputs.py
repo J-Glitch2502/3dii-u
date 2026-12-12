@@ -4,10 +4,16 @@ import hashlib
 from pathlib import Path
 import struct
 import subprocess
+import sys
 import tempfile
 import unittest
+import zlib
 from contextlib import ExitStack
+from types import SimpleNamespace
 from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from builder.selftest import ncch
 
 import pipeline
 
@@ -223,6 +229,65 @@ def build_shaders(*args): pass
             self.assertTrue(completed[0].is_file(), 'retry discarded the completed WUP before producing its replacement')
             self.assertEqual(completed[0].read_bytes(), fake_tmd(b'completed WUP'))
 
+    def test_whole_game_patch_cannot_silently_lose_program_changes_to_update(self):
+        def game_image(title_id, code, icon, romfs):
+            image = ncch(romfs)
+            romfs_body = image[0x200:]
+            head, ex, exefs = bytearray(image[:0x200]), bytearray(0x800), bytearray(0x400)
+            struct.pack_into('<I', head, 0x104, 7 + len(romfs_body) // 0x200)
+            struct.pack_into('<Q', head, 0x118, title_id)
+            struct.pack_into('<Q', ex, 0x200, title_id)
+            struct.pack_into('<III', head, 0x1A0, 5, 2, 1)
+            struct.pack_into('<I', head, 0x1B0, 7)
+            for i, (name, data) in enumerate(((b'.code', code), (b'icon', icon))):
+                offset = i * 0x80
+                struct.pack_into('<8sII', exefs, i * 16, name, offset, len(data))
+                exefs[0x200 + offset:0x200 + offset + len(data)] = data
+                exefs[0x200 - (i + 1) * 32:0x200 - i * 32] = hashlib.sha256(data).digest()
+            head[0x160:0x180] = hashlib.sha256(ex[:0x400]).digest()
+            head[0x1C0:0x1E0] = hashlib.sha256(exefs[:0x200]).digest()
+            return head + ex + exefs + romfs_body
+
+        def xdelta_replacement(image):
+            def number(n):
+                return bytes([0x80 | (n >> 7), n & 127]) if n >= 128 else bytes([n])
+            add = b'\x01' + number(len(image))
+            body = number(len(image)) + b'\0' + number(len(image)) + number(len(add)) + b'\0'
+            body += zlib.adler32(image).to_bytes(4, 'big') + image + add
+            return bytes.fromhex('d6c3c4000004') + number(len(body)) + body
+
+        base, update, mod = (self.root / n for n in ('game.cxi', 'update.cxi', 'mod.xdelta'))
+        title_id = 0x0004000001234500
+        base.write_bytes(game_image(title_id, b'base', b'base icon', b'original'))
+        update.write_bytes(game_image(0x0004000E01234500, b'updated', b'update icon', b'update files'))
+        args = SimpleNamespace(output_format='homebrew', homebrew_parts='full', save=None, out=str(self.root / 'out'),
+                               download_play_child=None, card=None, keys=None, game=str(base), update=str(update),
+                               dlc=None, mod=[str(mod)], cold=False, separate_mod=False, wup_base_manifest=None, emulator=None)
+
+        class ReadyToApplyMods(Exception):
+            pass
+
+        for code, icon, conflict in ((b'base', b'base icon', None), (b'updated', b'base icon', None),
+                                     (b'hacked', b'base icon', 'code.bin'), (b'base', b'new icon', 'exefs/icon.bin')):
+            with self.subTest(code=code, icon=icon), ExitStack() as stack:
+                mod.write_bytes(xdelta_replacement(game_image(title_id, code, icon, b'modded assets')))
+                stack.enter_context(mock.patch.multiple(pipeline, WORK=str(self.root), WORK_GAMES=str(self.root / 'work'),
+                                                        ARCHIVES=str(self.root / 'archives')))
+                stack.enter_context(mock.patch.object(pipeline.shutil, 'disk_usage', return_value=SimpleNamespace(free=1 << 40)))
+                fail = stack.enter_context(mock.patch.object(pipeline, 'fail', side_effect=ValueError))
+                apply = stack.enter_context(mock.patch.object(pipeline.mods, 'apply', side_effect=ReadyToApplyMods))
+                if conflict:
+                    with self.assertRaises(ValueError):
+                        pipeline.build(args)
+                    self.assertRegex(fail.call_args.args[0], rf'update.*replace.*{conflict}')
+                    apply.assert_not_called()
+                else:
+                    with self.assertRaises(ReadyToApplyMods):
+                        pipeline.build(args)
+                    game_dir = Path(apply.call_args.args[1])
+                    self.assertEqual((game_dir / 'code.bin').read_bytes(), b'updated')
+                    self.assertEqual((game_dir / 'romfs.bin').read_bytes(), b'modded assets')
+
     def test_compiler_policy_and_discovery_without_learned_assets(self):
         import json
         import types
@@ -307,7 +372,7 @@ def build_shaders(*args): pass
                         stack.enter_context(mock.patch.object(owner, name, return_value=value))
                     stack.enter_context(mock.patch.object(pipeline.dumps, 'Dump', side_effect=lambda p: update if p == 'update.cia' else game))
                     stack.enter_context(mock.patch.object(pipeline.dumps, 'extract_program', side_effect=lambda d, p, _: (Path(p) / 'code.bin').write_bytes(b'code')))
-                    stack.enter_context(mock.patch.object(pipeline.mods, 'Mod', return_value=types.SimpleNamespace(changes_code=lambda: changed, close=lambda: None)))
+                    stack.enter_context(mock.patch.object(pipeline.mods, 'Mod', return_value=types.SimpleNamespace(patches=(), textures=(), changes_code=lambda: changed, close=lambda: None)))
                     stack.enter_context(mock.patch.object(pipeline.mods, 'apply'))
                     stack.enter_context(mock.patch.object(pipeline.wup_update, 'remember_base', return_value={}))
                     stack.enter_context(mock.patch.object(pipeline, 'make_title', side_effect=fake_title))

@@ -201,20 +201,23 @@ try:
     installer = types.ModuleType('PyInstaller')
     installer.__main__ = types.ModuleType('PyInstaller.__main__')
     installer.__main__.run = collect
-    with mock.patch.dict(sys.modules, {'PyInstaller': installer, 'PyInstaller.__main__': installer.__main__,
-                                      'gui': types.SimpleNamespace(VERSION='1.0')}), \
-            mock.patch.dict(os.environ, {'PATH': 'unrelated-tools', 'WINDIR': os.environ.get('WINDIR', os.path.join(base, 'Windows'))}), \
-            mock.patch.object(make_app, 'make_icon'), mock.patch.object(make_app, 'version_resource'), \
-            mock.patch.object(make_app, 'unconfirmed', return_value=[]), \
-            mock.patch.object(make_app.os, 'makedirs'):
-        try:
-            make_app.main()
-        except Collected:
-            pass
-        else:
-            raise AssertionError('did not reach the collector')
-        assert os.environ['PATH'] == 'unrelated-tools'
-    print('packaging DLL search order ok')
+    if make_app.WINDOWS:
+        with mock.patch.dict(sys.modules, {'PyInstaller': installer, 'PyInstaller.__main__': installer.__main__,
+                                          'gui': types.SimpleNamespace(VERSION='1.0')}), \
+                mock.patch.dict(os.environ, {'PATH': 'unrelated-tools', 'WINDIR': os.environ.get('WINDIR', os.path.join(base, 'Windows'))}), \
+                mock.patch.object(make_app, 'make_icon', side_effect=lambda path: Path(path).touch()), \
+                mock.patch.object(make_app, 'version_resource'), \
+                mock.patch.object(make_app, 'unconfirmed', return_value=[]), \
+                mock.patch('texpack.can_compress', return_value=True), \
+                mock.patch.object(make_app, 'WORK', os.path.join(base, 'make-app-work')):
+            try:
+                make_app.main()
+            except Collected:
+                pass
+            else:
+                raise AssertionError('did not reach the collector')
+            assert os.environ['PATH'] == 'unrelated-tools'
+        print('packaging DLL search order ok')
     # a game called Complete must have its confirmed shader list before the app is made; the list's notes and other games don't count
     games = os.path.join(base, 'games')
     compat = {'_about': 'notes', '_wiiu': {'3': {'status': 'Plays'}}, '_cemu': {'4': {'name': 'Cemu only'}},
@@ -284,3 +287,35 @@ finally:
     resolved = Path(base).resolve()
     assert resolved.parent == Path(tempfile.gettempdir()).resolve() and resolved.name.startswith('app-cache-safety-')
     shutil.rmtree(base)
+
+# a Mac's .app keeps the engine in Contents/Resources; everywhere else it is beside the executable
+import updater  # noqa: E402
+real_platform, real_exe = sys.platform, sys.executable
+try:
+    inside = os.path.abspath(os.path.join('x', 'B.app', 'Contents', 'MacOS'))
+    sys.executable = os.path.join(inside, 'B')
+    assert app.app_folder() == updater.running_from() == inside or real_platform == 'darwin'
+    sys.platform = 'darwin'
+    assert app.app_folder() == updater.running_from() == os.path.join(os.path.dirname(inside), 'Resources')
+finally:
+    sys.platform, sys.executable = real_platform, real_exe
+print('Mac app folder ok')
+
+# Windows paths can use an 8.3 alias, or their original name when the ANSI code page can represent it.
+if os.name == 'nt':
+    base = tempfile.mkdtemp(prefix='plain-path-')
+    try:
+        assert app.plain_path(base) == base  # already plain: as it is
+        for name in ('José', 'Łukasz', '山田', os.path.join('Łukasz', 'two words', 'Ółą')):
+            folder = os.path.join(base, name)
+            ansi = folder.encode('mbcs', errors='replace').decode('mbcs') == folder
+            with mock.patch.object(os.path, 'samefile', return_value=False):
+                assert app.plain_path(folder) == (folder if ansi else ''), folder
+            plain = app.plain_path(folder)
+            if plain:
+                assert os.path.samefile(plain, folder) and (plain.isascii() or ansi), (name, plain)
+            else:
+                assert not ansi, name
+    finally:
+        shutil.rmtree(base)
+    print('plain folder names ok')

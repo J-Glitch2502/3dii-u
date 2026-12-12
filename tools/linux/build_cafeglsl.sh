@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
-# Build CafeGLSL v0.2.0 for Linux into third_party/cafeglsl/glslcompiler: the shader compiler every build's shaders come from, the same
+# Build CafeGLSL v0.2.0 for Linux or macOS into third_party/cafeglsl/glslcompiler: the shader compiler every build's shaders come from, the same
 # version and patches as tools/win/build_cafeglsl.ps1 (the Windows patch only guards Windows code, the deterministic one keeps the
 # compiled programs the same from build to build). Needs git, python3 with venv, ninja, flex, bison, a C/C++ compiler and zlib headers:
 #   Debian/Ubuntu: sudo apt install git python3-venv ninja-build flex bison build-essential zlib1g-dev
 #   Fedora:        sudo dnf install git python3 ninja-build flex bison gcc-c++ zlib-devel
+#   macOS:         brew install bison flex ninja pkgconf, with brew's bison and flex first on PATH (Apple's bison is too old)
 #   Arch:          sudo pacman -S git python ninja flex bison base-devel zlib
 # Usage: bash tools/linux/build_cafeglsl.sh [--jobs N] [--source DIR] [--venv DIR]
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
-JOBS=$(nproc 2>/dev/null || echo 4)
+JOBS=$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
 SOURCE=${XDG_CACHE_HOME:-$HOME/.cache}/3dii-u/CafeGLSL
 VENV=${XDG_CACHE_HOME:-$HOME/.cache}/3dii-u/cafeglsl-venv
 while (( $# )); do
@@ -34,7 +35,11 @@ fi
 actual=$(git -C "$SOURCE" rev-parse HEAD)
 [ "$actual" = "$REVISION" ] || { echo "CafeGLSL must be v0.2.0 ($REVISION), not $actual" >&2; exit 1; }
 
-for patch in cafeglsl_windows.patch cafeglsl_deterministic.patch; do
+[ "$(uname)" != Darwin ] || git -C "$SOURCE" checkout --quiet -- .  # the patches go on a clean copy, the macOS lines below on top of them
+patches='cafeglsl_windows.patch cafeglsl_deterministic.patch'
+# libc++ crashes where libstdc++ survived an iterator this patch stops using, and Apple's stddef.h clashes with a C header included as C++
+[ "$(uname)" != Darwin ] || patches="$patches cafeglsl_macos.patch"
+for patch in $patches; do
     file=$ROOT/tools/win/$patch
     if git -C "$SOURCE" -c core.autocrlf=false apply --reverse --check "$file" 2>/dev/null; then
         continue  # applied already
@@ -42,6 +47,19 @@ for patch in cafeglsl_windows.patch cafeglsl_deterministic.patch; do
     git -C "$SOURCE" -c core.autocrlf=false apply --check "$file"
     git -C "$SOURCE" -c core.autocrlf=false apply "$file"
 done
+
+if [ "$(uname)" = Darwin ]; then
+    # What the Windows patch changes about memory, macOS needs too: its C library has posix_memalign, and its aligned_alloc refuses a size
+    # that isn't a multiple of the alignment.
+    export MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-13.0}
+    for file in cafecompiler/api.cpp cafecompiler/cafe_glsl_compiler.cpp; do
+        sed -i '' -e 's/^#ifdef _WIN32/#if defined(_WIN32) || defined(__APPLE__)/' -e 's/^#ifndef _WIN32/#if !defined(_WIN32) \&\& !defined(__APPLE__)/' "$SOURCE/$file"
+    done
+    # That file undefines __cplusplus for Mesa's C headers, but clang still parses it as C++17: Apple's stddef.h then
+    # redeclares the builtin wchar_t. _WCHAR_T keeps that typedef out of the way.
+    sed -i '' 's/^#undef __cplusplus$/#define _WCHAR_T 1\
+#undef __cplusplus/' "$SOURCE/cafecompiler/cafe_glsl_compiler.cpp"
+fi
 
 if [ ! -x "$VENV/bin/meson" ]; then
     python3 -m venv "$VENV"

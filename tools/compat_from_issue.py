@@ -79,6 +79,11 @@ def apply_to(text, number, tid, name, result, on, notes):
     """the report in one list (on: '_wiiu' or '_cemu')"""
     data = json.loads(text)
     old = data.get(on, {}).get(tid)
+    profile = data.get(tid, {})
+    if on == '_wiiu' and not (old and old.get('name')):
+        # the app shows this line instead of the game's profile, so it carries what the profile says: without the name no Builder could
+        # read the list (report #166), and without the status a Complete game would drop to Plays
+        old = {**{k: profile[k] for k in ('name', 'edition', 'status', 'note') if k in profile}, **(old or {})} or None
     entry = dict(old or {})
     status = STATUS[on][result]
     previous = entry.get('status', 'Plays' if on == '_cemu' and old else 'Untested')
@@ -87,8 +92,8 @@ def apply_to(text, number, tid, name, result, on, notes):
             entry.pop('status', None)  # Cemu's entries are Plays unless they say otherwise
         else:
             entry['status'] = status
-    if name and not entry.get('name') and tid not in data:
-        entry['name'] = name  # a game the list already knows by its profile keeps its name there
+    if not entry.get('name') and (on == '_wiiu' or tid not in data):
+        entry['name'] = name or tid  # in Cemu's list, a game the list knows by its profile keeps its name there
     added = note_for(number, notes, result)
     if f'#{number}:' in entry.get('note', ''):
         return text, None  # this report is in already

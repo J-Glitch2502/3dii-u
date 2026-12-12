@@ -2,6 +2,7 @@
 // GX commands run asynchronously on the GPU (host main) thread, which signals their interrupts.
 #include <condition_variable>
 #include <deque>
+#include <optional>
 #include <sys/stat.h>
 
 #include "../gpu_iface.h"
@@ -288,7 +289,7 @@ void gsp_process_gx() {
             if ((c[0] & 0xff) == 1 && wiiu::av_timing_enabled()) last_pickup = OSGetSystemTime();
 #endif
         }
-        std::vector<Irq> irqs;
+        std::optional<Irq> irq;
         if (dump_state == 1) dump_begin();
         if (dump_state == 2) {
             switch (c[0] & 0xFF) {
@@ -305,7 +306,7 @@ void gsp_process_gx() {
         case 0x00:  // RequestDma(src, dst, size)
             memmove(gptr(c[2]), gptr(c[1]), c[3]);
             if (u32 pa = va2pa(c[2])) gpu::dma_written(pa, c[3]);
-            irqs.push_back(DMA);
+            irq = DMA;
             break;
         case 0x01: {  // SubmitGpuCommandList(addr, size, flags)
             const u64 t0 = kMeasure ? real_ns() : 0;
@@ -317,7 +318,7 @@ void gsp_process_gx() {
 #endif
             gx_stats.cmdlists++;
             if (kMeasure) gx_stats.gpu_ns += real_ns() - t0;
-            irqs.push_back(P3D);
+            irq = P3D;
             break;
         }
         case 0x02: {  // MemoryFill
@@ -325,19 +326,19 @@ void gsp_process_gx() {
             u32 ctl1 = c[7] & 0xFFFF, ctl2 = c[7] >> 16;
             if (s1) gpu::memory_fill(va2pa(s1), va2pa(s1) + (e1 - s1), v1, ctl1);
             if (s2) gpu::memory_fill(va2pa(s2), va2pa(s2) + (e2 - s2), v2, ctl2);
-            if (s1 && s2) irqs.push_back(PSC0);
-            else if (s1) irqs.push_back(PSC0);
-            else if (s2) irqs.push_back(PSC1);
+            if (s1 && s2) irq = PSC0;
+            else if (s1) irq = PSC0;
+            else if (s2) irq = PSC1;
             break;
         }
         case 0x03:  // DisplayTransfer
             gx_stats.transfers++;
             gpu::display_transfer(va2pa(c[1]), va2pa(c[2]), c[3], c[4], c[5]);
-            irqs.push_back(PPF);
+            irq = PPF;
             break;
         case 0x04:  // TextureCopy
             gpu::texture_copy(va2pa(c[1]), va2pa(c[2]), c[3], c[4], c[5], c[6]);
-            irqs.push_back(PPF);
+            irq = PPF;
             break;
         case 0x05:  // FlushCacheRegions: up to three of address, size
             for (u32 i = 1; i + 1 < 8; i += 2)
@@ -365,9 +366,9 @@ void gsp_process_gx() {
             // Texture copies complete late: Super Mario 3D Land hangs after the title screen otherwise
             // (the same workaround as Citra's delay_texture_copy_completion).
             add_timeout(now_ns() + 1000000, [] { signal_irq(PPF); } STATE_TIMEOUT(TimeoutKind::GspIrq, nullptr, nullptr, 0, PPF));
-            irqs.clear();
+            irq.reset();
         }
-        for (Irq i : irqs) signal_irq(i);
+        if (irq) signal_irq(*irq);
         {
             std::lock_guard<std::mutex> ql(gsp.qm);
             gsp.busy--;

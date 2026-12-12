@@ -132,7 +132,7 @@ def save_from_content():
     os.makedirs(fake + '/coreinit', exist_ok=True)
     for h in ('dynload.h', 'filesystem.h', 'time.h'):
         open(f'{fake}/coreinit/{h}', 'a').close()
-    return [build3ds.HOST_CXX + ['-std=c++20', '-O1', '-w', f'-I{fake}', f'-I{build3ds.PORT}/wiiu', f'-I{build3ds.PORT}/pc/win', f'-I{build3ds.PORT}/pc',
+    return [build3ds.HOST_CXX + ['-std=c++20', '-O1', '-w', f'-I{ROOT}/tools/fake_wut', f'-I{fake}', f'-I{build3ds.PORT}/wiiu', f'-I{build3ds.PORT}/pc/win', f'-I{build3ds.PORT}/pc',
                                  f'-I{build3ds.RT}', '-include', f'{build3ds.PORT}/pc/shim.h', '-static', ROOT + '/tools/test_save_from_content.cpp',
                                  f'{build3ds.PORT}/pc/win/win_compat.cpp', '-lpthread', '-lwinmm', '-o', exe], [exe]]
 
@@ -238,6 +238,12 @@ def gsp_lcd():
                                '-static', ROOT + '/tools/test_gsp_lcd.cpp', '-lpthread', '-o', exe], [exe]]
 
 
+def tex_pack():
+    exe = build3ds.WORK + '/selftest/test_tex_pack.exe'
+    os.makedirs(os.path.dirname(exe), exist_ok=True)
+    return [build3ds.HOST_CXX + ['-std=c++20', '-O1', '-static', ROOT + '/tools/test_tex_pack.cpp', '-lpthread', '-o', exe], [exe]]
+
+
 def ir_ipc():
     exe = build3ds.WORK + '/selftest/test_ir.exe'
     os.makedirs(os.path.dirname(exe), exist_ok=True)
@@ -289,11 +295,17 @@ def main():
         'CRO entries': [[py, ROOT + '/tools/test_cro_entries.py']],
         'multiply wrap': [[py, ROOT + '/tools/test_multiply_wrap.py']],
         'object cache safety': [[py, ROOT + '/tools/test_objcache_safety.py']],
+        'shader batch cache': [[py, ROOT + '/tools/test_shader_batch_cache.py']],
         'generated object cache': [[py, ROOT + '/tools/test_generated_objects.py']],
         'camera': camera(),
         'compiler policy': [[py, ROOT + '/builder/test_compiler_policy.py']],
+        'mods': [[py, ROOT + '/builder/test_mods.py'], [py, ROOT + '/builder/test_modsite.py']],
         'trial tools': [[py, ROOT + '/tools/test_trial_tools.py']],
         'homebrew dev publisher': [[py, ROOT + '/tools/test_ftp_homebrew_dev.py']],
+        'homebrew packaging': [[py, ROOT + '/builder/test_homebrew.py']],
+        'texture packs': tex_pack(),
+        'texture pack runtime': [[py, ROOT + '/tools/test_tex_pack_runtime.py']],
+        'vanilla save lookup': [[py, ROOT + '/tools/test_vanilla_save_lookup.py']],
         'vertex arrays': vertex_arrays(),
         'vertex cache': [[py, ROOT + '/tools/test_vertex_cache.py'], [py, ROOT + '/tools/test_native_immediate.py']],
         'Wii U vertex worker scheduling': [[py, ROOT + '/tools/test_wiiu_pool_idle.py']],
@@ -308,6 +320,8 @@ def main():
         'native shader cache': shader_native_cache() + [[py, ROOT + '/tools/test_shader_cache_check.py'],
                                                        [py, ROOT + '/tools/test_shader_install.py']],
         'draw-state cache eviction': [[py, ROOT + '/tools/test_draw_state_cache.py']],
+        'GX command completion': [[py, ROOT + '/tools/test_gsp_queue.py']],
+        'guest thread lifetime': [[py, ROOT + '/tools/test_thread_lifetime.py']],
         'fragment cache transitions': [[py, ROOT + '/tools/test_fragment_requests.py']],
         'shader learning': [[py, ROOT + '/tools/test_shader_learning.py']],
         'shader budget': [[py, ROOT + '/tools/test_shader_budget.py']],

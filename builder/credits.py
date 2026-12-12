@@ -2,11 +2,11 @@
 licence texts are THIRD_PARTY_LICENSES.md, which the app ships beside itself (make_app.py) and the repository keeps at
 its root; keep the two lists in step."""
 
-APP, VERSION = '3Dii U Builder', '2.1.0'
+APP, VERSION = '3Dii U Builder', '2.2.0'
 LICENCE = 'EUPL-1.2'
 SOURCE = 'https://github.com/J-Glitch2502/3dii-u'
 DESIGN = 'syntcity'  # the Builder's UI and art design
-CONTRIBUTORS = 'sennecaelen, Clone-34242342, creeper88-boy, Mertoxx07, matte-oss and s58faster'
+CONTRIBUTORS = 'sennecaelen, Clone-34242342, creeper88-boy, Mertoxx07, matte-oss, s58faster and Coolguy5001'
 
 # (what, by whom, licence, where): the projects whose code is in the app or in the games it makes
 RELEASE_CREDITS = ('Builder 2.0 window, Dutch translation, save editing, sound previews and FTP by creeper88-boy. '

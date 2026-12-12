@@ -338,6 +338,18 @@ try:
         assert covers.banner_choices('A game', '', pictures, '00040000000aaaa0', 'CTR-P-AAAE') == [tdb], 'SteamGridDB asked without a key'
         state.pickCover(found[0])
         assert state.art == found[0]
+        assert covers.chosen(found[0], pictures) and not covers.chosen(tdb, pictures) and covers.chosen(settings_art := os.path.join(base, 'mine.png'), pictures), settings_art
+        covers.asked = lambda path, key, b: ([{'id': 1, 'name': 'A game'}] if 'autocomplete' in path else [{'id': 3, 'url': 'u3', 'width': 64}, {'id': 4, 'url': 'u4', 'width': 256}]
+                                             if '/icons/' in path else [{'id': 5, 'url': 'u5', 'width': 512, 'height': 512}])
+        from PySide6.QtGui import QImage as Picture
+        scan = Picture(768, 680, Picture.Format_RGB888)
+        scan.fill(0x336699)
+        assert scan.save(tdb)
+        icons = covers.icon_choices('A game', 'key', pictures, '00040000000aaaa0', 'CTR-P-AAAE')
+        assert [os.path.basename(p) for p in icons] == ['sgdb_00040000000aaaa0_choice_square_5.png', 'sgdb_00040000000aaaa0_choice_icon_4.png', 'icon_AAAE.png'], icons
+        assert Picture(icons[-1]).size().toTuple() == (512, 512)
+        state.pickIcon(icons[-1])
+        assert state.icon_art == icons[-1] and state.art == found[0] and state.iconText == 'GameTDB'
     finally:
         covers.asked, covers.fetch, covers.cover, covers.title_screen = real
     state.game = None

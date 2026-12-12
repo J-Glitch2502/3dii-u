@@ -1,7 +1,8 @@
 """The window's sounds: a soft click for what's pressed, a few chimes, and a calm ambient loop behind it, all made here from sine waves (no
 recorded sound comes with the app), and played with a small mixer of its own, so the music and the clicks sound together without Qt
-Multimedia: through Windows' waveOut, and on Linux through PulseAudio's simple API (libpulse-simple, which PipeWire answers too), or else
-by handing the stream to pw-play, paplay or aplay. Made once and kept as WAV files beside the settings. Without any of these it stays silent.
+Multimedia: through Windows' waveOut, on Linux through PulseAudio's simple API (libpulse-simple, which PipeWire answers too), or else
+by handing the stream to pw-play, paplay or aplay, and on a Mac through Core Audio's AudioQueue. Made once and kept as WAV files beside the
+settings. Without any of these it stays silent.
 
 The loop: four chords of eight seconds (Fmaj9, Em7, Dm9, G6sus), a pad that swells from one into the next, and a bell that plays a few notes
 of a pentatonic scale over it, the same each time round so it loops without a seam."""
@@ -187,7 +188,7 @@ class Player:
         self.thread = None
 
     def start(self):
-        if self.thread or not (os.name == 'nt' or __import__('sys').platform.startswith('linux')):
+        if self.thread or not (os.name == 'nt' or __import__('sys').platform.startswith(('linux', 'darwin'))):
             return
         self.thread = threading.Thread(target=self.run, daemon=True)
         self.thread.start()
@@ -202,6 +203,27 @@ class Player:
         if pcm is not None:
             with self.lock:
                 self.playing = [p for p in self.playing if p[0] is not pcm][-6:] + [[pcm, 0, self.fx_volume]]
+
+    def play_wav(self, data):
+        """a whole WAV file's sound (a game's start-up sound, previewed), mixed in as the clicks are, whatever the effects' setting; False
+        where the mixer isn't running"""
+        if not self.thread or not self.thread.is_alive():
+            return False
+        import io
+        with wave.open(io.BytesIO(data), 'rb') as w:
+            channels, width, rate = w.getnchannels(), w.getsampwidth(), w.getframerate()
+            raw = w.readframes(min(w.getnframes(), rate * 20))
+        if width != 2 or not channels or not rate:
+            return False
+        flat = array.array('h', raw[:len(raw) // 2 * 2])
+        if __import__('sys').byteorder == 'big':
+            flat.byteswap()
+        frames = len(flat) // channels
+        pcm = array.array('h', (sum(flat[int(i * rate / RATE) * channels + c] for c in range(channels)) // channels
+                                for i in range(frames * RATE // rate)))  # one channel at the mixer's rate, as the clicks are
+        with self.lock:
+            self.playing = self.playing[-6:] + [[pcm, 0, 1.0]]
+        return True
 
     def mix_chunk(self):
         n = self.CHUNK
@@ -236,7 +258,7 @@ class Player:
             return
         if os.name != 'nt':
             try:
-                self.run_linux()
+                self.run_mac() if __import__('sys').platform == 'darwin' else self.run_linux()
             except Exception:
                 pass
             return
@@ -329,6 +351,56 @@ class Player:
         finally:
             pulse.pa_simple_free(stream)
         return True
+
+    # ---- macOS: Core Audio's AudioQueue, which asks for each buffer again on a thread of its own once it has played it
+    def run_mac(self):
+        import ctypes
+        audio = ctypes.CDLL('/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox')
+
+        class Format(ctypes.Structure):  # AudioStreamBasicDescription
+            _fields_ = [('rate', ctypes.c_double), ('format', ctypes.c_uint32), ('flags', ctypes.c_uint32), ('packet_bytes', ctypes.c_uint32),
+                        ('packet_frames', ctypes.c_uint32), ('frame_bytes', ctypes.c_uint32), ('channels', ctypes.c_uint32),
+                        ('bits', ctypes.c_uint32), ('reserved', ctypes.c_uint32)]
+
+        class Buffer(ctypes.Structure):  # AudioQueueBuffer
+            _fields_ = [('capacity', ctypes.c_uint32), ('data', ctypes.c_void_p), ('size', ctypes.c_uint32), ('user', ctypes.c_void_p),
+                        ('descriptions_capacity', ctypes.c_uint32), ('descriptions', ctypes.c_void_p), ('descriptions_count', ctypes.c_uint32)]
+        Played = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(Buffer))
+        audio.AudioQueueNewOutput.argtypes = [ctypes.POINTER(Format), Played, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32,
+                                              ctypes.POINTER(ctypes.c_void_p)]
+        audio.AudioQueueAllocateBuffer.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.POINTER(ctypes.POINTER(Buffer))]
+        audio.AudioQueueEnqueueBuffer.argtypes = [ctypes.c_void_p, ctypes.POINTER(Buffer), ctypes.c_uint32, ctypes.c_void_p]
+        audio.AudioQueueStart.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        audio.AudioQueueStop.argtypes = audio.AudioQueueDispose.argtypes = [ctypes.c_void_p, ctypes.c_bool]
+        for f in ('AudioQueueNewOutput', 'AudioQueueAllocateBuffer', 'AudioQueueEnqueueBuffer', 'AudioQueueStart', 'AudioQueueStop', 'AudioQueueDispose'):
+            getattr(audio, f).restype = ctypes.c_int32  # OSStatus
+        size = self.CHUNK * 2
+
+        def played(_, queue, buffer):
+            if self.stop_event.is_set():
+                return
+            chunk = self.mix_chunk()
+            ctypes.memmove(buffer.contents.data, chunk, size)
+            buffer.contents.size = size
+            audio.AudioQueueEnqueueBuffer(queue, buffer, 0, None)
+        callback = Played(played)  # kept while the queue plays
+        fmt = Format(RATE, 0x6C70636D, 0xC, 2, 1, 2, 1, 16, 0)  # 'lpcm', signed integer and packed, mono 16-bit
+        queue = ctypes.c_void_p()
+        if audio.AudioQueueNewOutput(ctypes.byref(fmt), callback, None, None, None, 0, ctypes.byref(queue)):
+            return  # no sound device
+        try:
+            for _ in range(self.BUFFERS):
+                buffer = ctypes.POINTER(Buffer)()
+                if audio.AudioQueueAllocateBuffer(queue, size, ctypes.byref(buffer)):
+                    return
+                played(None, queue, buffer)
+            if audio.AudioQueueStart(queue, None):
+                return
+            self.stop_event.wait()
+        finally:
+            audio.AudioQueueStop(queue, True)
+            audio.AudioQueueDispose(queue, True)
+            del callback
 
     def run_pipe(self):
         """the stream as raw samples to the first sound player there is: PipeWire's, PulseAudio's or ALSA's"""

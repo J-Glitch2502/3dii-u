@@ -19,6 +19,14 @@ APP_TYPE = '0800001B'
 
 
 
+def separate_id(title_id):
+    """the ID of a modded copy that's installed beside the game, with a save of its own: 1C for a 1D game, 1F for a 1E one (New 3DS only)"""
+    prefix = {0x1d: 0x1c, 0x1e: 0x1f}.get(title_id >> 24 & 0xff)
+    if prefix is None:
+        raise ValueError('Only a game with a native WUP ID can have a modded copy beside it')
+    return title_id & ~0xff000000 | prefix << 24
+
+
 def native_base_id(title_id, program_id=None):
     """Use a reserved 1D ID with a zero variation byte for native grouping.
 
@@ -43,13 +51,13 @@ def native_base_id(title_id, program_id=None):
         if unique >> 16 == 0xf:
             return 0x000500001e000000 | ((unique & 0xffff) << 8)
         raise ValueError('3DS unique number exceeds the reserved WUP ID range; refusing to truncate it')
-    if title_id & 0xff or (title_id & 0xff000000) not in (0x1d000000, 0x1e000000):
+    if title_id & 0xff or (title_id & 0xff000000) not in (0x1c000000, 0x1d000000, 0x1e000000, 0x1f000000):
         raise ValueError('This legacy WUP ID cannot group software and saves correctly. Rebuild the base from the original 3DS game; existing saves need migration to its corrected ID.')
     return title_id
 
 
 SHADER_FILES = ('shaders.gsh', 'shaders.idx', 'fallback-shaders.bin')
-OPTIONS = ('language.txt', 'menu_enabled.txt', 'menu_shortcut.txt', 'no_menu')
+OPTIONS = ('language.txt', 'menu_enabled.txt', 'menu_shortcut.txt', 'no_menu', 'circle_pad_pro.txt', 'vanilla_save.txt')
 BASE_MARKER = '3dii-base-id.txt'
 UPDATE_MARKER = '3dii-update-base-id.txt'
 MANIFEST_VERSION = 2
@@ -153,11 +161,16 @@ def read_manifest(path, base_id):
         raise ValueError('Choose the matching .base.json saved beside a full WUP build made with this Builder. Older shader-size inventories cannot verify a base; rebuild the full base once.') from error
 
 
+GENERATED = ('course-music-ranges.txt', 'per-file-read-ahead')  # tools/mk7_romfs_hints.py HINT_FILES
+
+
 def verify_base(title, record, parts, *, inputs=None, contract=None):
     if inputs is not None and inputs != record['inputs']:
         raise ValueError('The game/update/DLC selection differs from the base build. Choose its matching inputs or make a new full WUP base.')
     current = _content(title)
-    assets = lambda files: {n:v for n,v in files.items() if n not in SHADER_FILES and not n.startswith('save_import/')}
+    # (Mario Kart 7's streaming hints are made with each build from the game's RomFS, which the base check already compares: a base
+    # from before them gets them with its update)
+    assets = lambda files: {n:v for n,v in files.items() if n not in SHADER_FILES and n not in GENERATED and not n.startswith('save_import/')}
     expected, actual = assets(record['content']), assets(current)
     differences = sorted(n for n in expected.keys()|actual.keys() if expected.get(n)!=actual.get(n))
     if differences:
@@ -245,9 +258,11 @@ def make_update(source, destination, parts='both', version=None, now=None, *, ba
             for name in ('shaders.gsh','shaders.idx','fallback-shaders.bin'):
                 file=source/'content'/name
                 if file.is_file(): shutil.copy2(file,out/'content'/name)
+        for name in GENERATED:
+            if (source/'content'/name).is_file(): shutil.copy2(source/'content'/name, out/'content'/name)
         # Options belong to this update, including explicit defaults that can
         # override an old base's presence-only no_menu flag or custom shortcut.
-        for name in ('language.txt','menu_shortcut.txt'):
+        for name in ('language.txt','menu_shortcut.txt','vanilla_save.txt'):
             file = source/'content'/name
             (out/'content'/name).write_bytes(file.read_bytes() if file.exists() else (b'-1\n' if name=='language.txt' else b'\n'))
         enabled = source/'content/menu_enabled.txt'
@@ -255,6 +270,8 @@ def make_update(source, destination, parts='both', version=None, now=None, *, ba
         if enabled_value not in (b'0',b'1'):
             raise ValueError('Invalid menu enabled setting')
         (out/'content/menu_enabled.txt').write_bytes(enabled_value+b'\n')
+        pad = source/'content/circle_pad_pro.txt'
+        (out/'content/circle_pad_pro.txt').write_bytes(b'0\n' if pad.exists() and pad.read_bytes().strip() == b'0' else b'1\n')
         (out/'content'/UPDATE_MARKER).write_bytes((record['identity']+'\n').encode('ascii'))
         details=dict(base_title_id=f'{base:016X}',update_title_id=f'{update:016X}',version=version,
                      built_at=now.isoformat(),parts=parts,version_policy='explicit',base_identity=record['identity'])
