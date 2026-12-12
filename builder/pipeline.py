@@ -182,7 +182,7 @@ def tool(name):
     return module
 
 
-MK7_TITLES = (0x0004000000030800,)  # Mario Kart 7 (USA), the one the runtime reads them for (services/fs.cpp load_course_music_index)
+MK7_TITLES = (0x0004000000030600, 0x0004000000030700, 0x0004000000030800)  # Mario Kart 7: Japan, Europe, America (services/fs.cpp mario_kart_7)
 
 MENU_BUTTONS = ('L', 'R', 'ZL', 'ZR', 'L Stick', 'R Stick', 'A', 'B', 'X', 'Y', 'Plus', 'Minus',
                 'D-Pad Up', 'D-Pad Down', 'D-Pad Left', 'D-Pad Right')

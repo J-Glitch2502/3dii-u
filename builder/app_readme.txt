@@ -20,7 +20,7 @@ NEW IN 2.2
 - The game menu opens with a click of the left stick, so ZL+ZR stays with the game (drifting in Mario Kart 7). ZL+ZR can still be
   chosen in Settings.
 - Builds work for user names with accents or other alphabets (José, Łukasz, 山田).
-- Mario Kart 7 (USA) hitches less during races when the next course's music loads (rebuild it to get this), and in Cemu games
+- Mario Kart 7 hitches less during races when the next course's music loads (rebuild it to get this), and in Cemu games
   can make their first save again.
 
 

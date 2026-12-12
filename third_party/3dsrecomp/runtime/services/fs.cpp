@@ -568,9 +568,15 @@ static void start_course_music_worker() {
     }
 }
 
+// Mario Kart 7, Japan, Europe or America: the same courses and streams, with the same names (the hints come from tools/mk7_romfs_hints.py)
+static bool mario_kart_7() {
+    const u64 id = g_game.program_id & ~0xffULL;
+    return id == 0x0004000000030600ULL || id == 0x0004000000030700ULL || id == 0x0004000000030800ULL;
+}
+
 // The PC resolves course and stream names against this dump's RomFS index.
 static void load_course_music_index() {
-    if ((g_game.program_id & ~0xffULL) != 0x0004000000030800ULL) return;
+    if (!mario_kart_7()) return;
     FILE* hints = fopen((g_game.dir + "/course-music-ranges.txt").c_str(), "r");
     if (!hints) return;
     char line[128];
@@ -743,7 +749,7 @@ static bool read_ahead_lookup(void* dst, u64 offset, u32 size) {
 }
 
 static void preload_romfs_warm_ranges() {
-    if ((g_game.program_id & ~0xffULL) != 0x0004000000030800ULL) return;
+    if (!mario_kart_7()) return;
     auto* hints = fopen((g_game.dir + "/romfs-warm-ranges.txt").c_str(), "r");
     if (!hints) return;
     constexpr u64 budget = 24 << 20;
@@ -798,7 +804,7 @@ void shutdown_romfs_workers() {
 #endif
 
 static void preload_track_music_headers() {
-    if ((g_game.program_id & ~0xffULL) != 0x0004000000030800ULL) return;
+    if (!mario_kart_7()) return;
     const u64 started = real_ns();
     for (const auto &f : romfs_index) {
         if (!f.path.starts_with("/Sound/stream/") || !f.path.ends_with(".bcstm")) continue;
