@@ -579,5 +579,16 @@
   "A game can have several mods: turn each one on or off and choose the order they go on.": "1 つのゲームに複数の Mod を入れられます。それぞれのオン・オフと適用する順番を選べます。",
   "After a build, tell the team how the game played on your Wii U or in Cemu. Approved reports update the compatibility list in every Builder.": "ビルドの後、Wii U や Cemu でゲームがどう動いたかをチームに伝えられます。承認された報告は、すべての Builder の互換性リストに反映されます。",
   "Keyboard choice": "キーボードの選択",
-  "In a game's menu, the new Keyboard line picks the keyboard a game asks for: the GamePad overlay, the Wii U's own keyboard, or none.": "ゲームのメニューの新しい Keyboard の行で、ゲームが使うキーボードを選べます：GamePad のオーバーレイ、Wii U 本体のキーボード、またはなし。"
+  "In a game's menu, the new Keyboard line picks the keyboard a game asks for: the GamePad overlay, the Wii U's own keyboard, or none.": "ゲームのメニューの新しい Keyboard の行で、ゲームが使うキーボードを選べます：GamePad のオーバーレイ、Wii U 本体のキーボード、またはなし。",
+  "Give a game mods in its Mods section: for Luma3DS, Azahar or Citra, loose game files, .xdelta patches and texture packs. A mod's code is recompiled with the game, so it plays at full speed.": "ゲームの「Mod」欄でModを追加できます：Luma3DS、Azahar、Citra用のMod、単体のゲームファイル、.xdeltaパッチ、テクスチャパック。Modのコードはゲームと一緒に再コンパイルされるので、フルスピードで動きます。",
+  "Mods from GameBanana": "GameBananaのMod",
+  "Under More mods, find a game's mods on GameBanana and download them straight into its list.": "「その他のMod」でGameBananaにあるゲームのModを探し、そのままリストにダウンロードできます。",
+  "Mods for your version": "バージョンに合ったMod",
+  "A mod with a folder for each version of the game gets the right one, and the Builder warns when a mod was made for another version.": "ゲームのバージョンごとにフォルダーがあるModは正しいものが使われ、別のバージョン用のModにはBuilderが警告します。",
+  "The Wii U keyboard": "Wii Uのキーボード",
+  "When a game asks for text, it now opens the Wii U's own keyboard. The GamePad overlay can still be chosen in the game's menu.": "ゲームが文字入力を求めると、Wii U本体のキーボードが開くようになりました。GamePadのオーバーレイはゲームのメニューで引き続き選べます。",
+  "Start-up sound": "起動音",
+  "A game's start-up sound now plays as it starts, on the Wii U and in Cemu.": "ゲームの起動音が、Wii UでもCemuでも起動時に鳴るようになりました。",
+  "Game menu button": "ゲームメニューのボタン",
+  "The game menu opens with a click of the left stick, so ZL+ZR stays with the game (drifting in Mario Kart 7). ZL+ZR can still be chosen in Settings.": "ゲームメニューは左スティックの押し込みで開くので、ZL+ZRはゲームのものです（マリオカート7のドリフト）。ZL+ZRは設定で引き続き選べます。"
 }

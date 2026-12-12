@@ -579,5 +579,16 @@
   "A game can have several mods: turn each one on or off and choose the order they go on.": "Ein Spiel kann mehrere Mods haben: Schalte jeden ein oder aus und wähle die Reihenfolge, in der sie angewendet werden.",
   "After a build, tell the team how the game played on your Wii U or in Cemu. Approved reports update the compatibility list in every Builder.": "Erzähl dem Team nach einem Build, wie das Spiel auf deiner Wii U oder in Cemu lief. Bestätigte Berichte aktualisieren die Kompatibilitätsliste in jedem Builder.",
   "Keyboard choice": "Tastatur wählen",
-  "In a game's menu, the new Keyboard line picks the keyboard a game asks for: the GamePad overlay, the Wii U's own keyboard, or none.": "Im Menü eines Spiels wählt die neue Zeile Keyboard, welche Tastatur ein Spiel bekommt: das GamePad-Overlay, die eigene Tastatur der Wii U oder keine."
+  "In a game's menu, the new Keyboard line picks the keyboard a game asks for: the GamePad overlay, the Wii U's own keyboard, or none.": "Im Menü eines Spiels wählt die neue Zeile Keyboard, welche Tastatur ein Spiel bekommt: das GamePad-Overlay, die eigene Tastatur der Wii U oder keine.",
+  "Give a game mods in its Mods section: for Luma3DS, Azahar or Citra, loose game files, .xdelta patches and texture packs. A mod's code is recompiled with the game, so it plays at full speed.": "Gib einem Spiel Mods in seinem Bereich Mods: für Luma3DS, Azahar oder Citra, lose Spieldateien, .xdelta-Patches und Texturpakete. Der Code eines Mods wird mit dem Spiel neu kompiliert, es läuft also mit voller Geschwindigkeit.",
+  "Mods from GameBanana": "Mods von GameBanana",
+  "Under More mods, find a game's mods on GameBanana and download them straight into its list.": "Unter Weitere Mods findest du die Mods eines Spiels auf GameBanana und lädst sie direkt in seine Liste.",
+  "Mods for your version": "Mods für deine Version",
+  "A mod with a folder for each version of the game gets the right one, and the Builder warns when a mod was made for another version.": "Ein Mod mit einem Ordner für jede Version des Spiels bekommt den richtigen, und der Builder warnt, wenn ein Mod für eine andere Version gemacht wurde.",
+  "The Wii U keyboard": "Die Wii U-Tastatur",
+  "When a game asks for text, it now opens the Wii U's own keyboard. The GamePad overlay can still be chosen in the game's menu.": "Fragt ein Spiel nach Text, öffnet es jetzt die eigene Tastatur der Wii U. Die GamePad-Einblendung kann im Menü des Spiels weiterhin gewählt werden.",
+  "Start-up sound": "Startsound",
+  "A game's start-up sound now plays as it starts, on the Wii U and in Cemu.": "Der Startsound eines Spiels wird jetzt beim Start abgespielt, auf der Wii U und in Cemu.",
+  "Game menu button": "Taste für das Spielmenü",
+  "The game menu opens with a click of the left stick, so ZL+ZR stays with the game (drifting in Mario Kart 7). ZL+ZR can still be chosen in Settings.": "Das Spielmenü öffnet sich mit einem Klick auf den linken Stick, damit ZL+ZR dem Spiel bleibt (Driften in Mario Kart 7). ZL+ZR kann in den Einstellungen weiterhin gewählt werden."
 }

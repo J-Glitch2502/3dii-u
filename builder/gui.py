@@ -211,24 +211,20 @@ LIBRARY_FILTERS = ('all', 'favorites', 'plays', 'built', 'notbuilt', 'outdated')
 COLOR_THEMES = ('default', 'ocean', 'forest', 'sunset', 'berry', 'console', 'handheld')
 # What's new: shown once, after an update, to a player who used an earlier version (never on a first start, which has the setup wizard).
 # English here; each window translates it (lang/<code>.json). 'cs': only in the C# window, the one it is about.
-NEWS_VERSION = '2.1.0'
+NEWS_VERSION = '2.2.0'
 NEWS = (
-    ('cs', 'A new window', "The Builder has a new window, made with Windows' own tools. It starts faster and works on PCs where the old "
-                           "window stayed white. Everything is where it was. If it doesn't work well on your PC, open \"3Dii U Builder (safe "
-                           "mode)\" in the Builder's folder: that one has the old window."),
-    ('', 'Now on Linux too', '3Dii U Builder runs on Linux now, with the same window, sounds and builds. Its download is the .tar.gz on '
-                             'the releases page.'),
-    ('', 'Colour themes', 'Seven colour themes for the window, under Settings, Appearance.'),
-    ('', 'More languages', 'The window speaks 12 languages: English, Dutch, French, Spanish, German, Italian, Portuguese, Russian, Polish, '
-                           'Japanese, Chinese and Korean. Choose yours under Settings.'),
-    ('', 'Virtual Console menu', "Besides New and Classic, a game's menu style can be Virtual Console: the Wii U's DS Virtual Console "
-                                 "menu, made from your own copy."),
-    ('', 'Find your games faster', 'Sort and filter your games, star your favourites, and rebuild every outdated game with one button.'),
-    ('', 'Several mods per game', 'A game can have several mods: turn each one on or off and choose the order they go on.'),
-    ('', 'How did it play?', 'After a build, tell the team how the game played on your Wii U or in Cemu. Approved reports update the '
-                             'compatibility list in every Builder.'),
-    ('', 'Keyboard choice', "In a game's menu, the new Keyboard line picks the keyboard a game asks for: the GamePad overlay, the Wii U's "
-                            "own keyboard, or none."),
+    ('', 'Mods',
+     "Give a game mods in its Mods section: for Luma3DS, Azahar or Citra, loose game files, .xdelta patches and texture packs. A mod's code is recompiled with the game, so it plays at full speed."),
+    ('', 'Mods from GameBanana',
+     "Under More mods, find a game's mods on GameBanana and download them straight into its list."),
+    ('', 'Mods for your version',
+     'A mod with a folder for each version of the game gets the right one, and the Builder warns when a mod was made for another version.'),
+    ('', 'The Wii U keyboard',
+     "When a game asks for text, it now opens the Wii U's own keyboard. The GamePad overlay can still be chosen in the game's menu."),
+    ('', 'Start-up sound',
+     "A game's start-up sound now plays as it starts, on the Wii U and in Cemu."),
+    ('', 'Game menu button',
+     'The game menu opens with a click of the left stick, so ZL+ZR stays with the game (drifting in Mario Kart 7). ZL+ZR can still be chosen in Settings.'),
 )
 COMPAT_URL = 'https://raw.githubusercontent.com/J-Glitch2502/3dii-u/main/builder/compat.json'
 HISTORY_MAX = 40  # builds the Builds page remembers, besides each game's last one (trim_history)

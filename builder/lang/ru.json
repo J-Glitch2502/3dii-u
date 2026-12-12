@@ -579,5 +579,16 @@
   "A game can have several mods: turn each one on or off and choose the order they go on.": "У игры может быть несколько модов: включайте и выключайте каждый и выбирайте порядок, в котором они применяются.",
   "After a build, tell the team how the game played on your Wii U or in Cemu. Approved reports update the compatibility list in every Builder.": "После сборки расскажите команде, как игра шла на вашей Wii U или в Cemu. Одобренные отчёты обновляют список совместимости в каждом Builder.",
   "Keyboard choice": "Выбор клавиатуры",
-  "In a game's menu, the new Keyboard line picks the keyboard a game asks for: the GamePad overlay, the Wii U's own keyboard, or none.": "В меню игры новая строка Keyboard выбирает клавиатуру, которую получает игра: оверлей GamePad, собственную клавиатуру Wii U или никакую."
+  "In a game's menu, the new Keyboard line picks the keyboard a game asks for: the GamePad overlay, the Wii U's own keyboard, or none.": "В меню игры новая строка Keyboard выбирает клавиатуру, которую получает игра: оверлей GamePad, собственную клавиатуру Wii U или никакую.",
+  "Give a game mods in its Mods section: for Luma3DS, Azahar or Citra, loose game files, .xdelta patches and texture packs. A mod's code is recompiled with the game, so it plays at full speed.": "Добавляйте моды к игре в её разделе «Моды»: для Luma3DS, Azahar или Citra, отдельные файлы игры, патчи .xdelta и наборы текстур. Код мода перекомпилируется вместе с игрой, поэтому она идёт на полной скорости.",
+  "Mods from GameBanana": "Моды с GameBanana",
+  "Under More mods, find a game's mods on GameBanana and download them straight into its list.": "В разделе «Ещё моды» найдите моды игры на GameBanana и скачайте их прямо в её список.",
+  "Mods for your version": "Моды для вашей версии",
+  "A mod with a folder for each version of the game gets the right one, and the Builder warns when a mod was made for another version.": "Мод с папкой для каждой версии игры получает нужную, а Builder предупреждает, если мод сделан для другой версии.",
+  "The Wii U keyboard": "Клавиатура Wii U",
+  "When a game asks for text, it now opens the Wii U's own keyboard. The GamePad overlay can still be chosen in the game's menu.": "Когда игра просит ввести текст, теперь открывается собственная клавиатура Wii U. Наложенную клавиатуру GamePad по-прежнему можно выбрать в меню игры.",
+  "Start-up sound": "Звук запуска",
+  "A game's start-up sound now plays as it starts, on the Wii U and in Cemu.": "Звук запуска игры теперь играет при её старте, на Wii U и в Cemu.",
+  "Game menu button": "Кнопка меню игры",
+  "The game menu opens with a click of the left stick, so ZL+ZR stays with the game (drifting in Mario Kart 7). ZL+ZR can still be chosen in Settings.": "Меню игры открывается нажатием левого стика, так что ZL+ZR остаются за игрой (дрифт в Mario Kart 7). ZL+ZR по-прежнему можно выбрать в настройках."
 }

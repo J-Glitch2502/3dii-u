@@ -4,6 +4,22 @@
 3Dii U Builder turns your own 3DS game dumps into games you install on your Wii U. There's nothing else to install: this folder is the whole program.
 
 
+NEW IN 2.2
+
+- Mods. Give a game mods in its Mods section: for Luma3DS, Azahar or Citra, loose game files, .xdelta patches and texture packs
+  made for Citra or Azahar. A mod's code is recompiled with the game, so it plays at full speed on the Wii U. Several mods go on in
+  the order you choose, and a modded game can be installed as a separate game, with its own save, next to the normal one.
+- Mods from GameBanana. Under "More mods", find a game's mods on GameBanana and download them straight into its list.
+- Mods for your version. A mod with a folder for each version of the game (v1.0, v1.1, ...) gets the one for your build, and the
+  Builder warns when a mod was made for another version.
+- The Wii U keyboard. When a game asks for text it opens the Wii U's own keyboard. The GamePad overlay can still be chosen under
+  Keyboard in the game's menu.
+- A game's start-up sound now plays as it starts, on the Wii U and in Cemu.
+- The game menu opens with a click of the left stick, so ZL+ZR stays with the game (drifting in Mario Kart 7). ZL+ZR can still be
+  chosen in Settings.
+- Builds work for user names with accents or other alphabets (José, Łukasz, 山田).
+
+
 NEW IN 2.1
 
 - A new window on Windows. "3Dii U Builder.exe" now opens a window made with Windows' own tools: it starts faster and works on PCs

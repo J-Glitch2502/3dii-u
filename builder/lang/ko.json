@@ -579,5 +579,16 @@
   "A game can have several mods: turn each one on or off and choose the order they go on.": "한 게임에 여러 모드를 넣을 수 있습니다. 각각 켜거나 끄고 적용 순서를 고르세요.",
   "After a build, tell the team how the game played on your Wii U or in Cemu. Approved reports update the compatibility list in every Builder.": "빌드 후 게임이 Wii U나 Cemu에서 어떻게 실행됐는지 팀에 알려 주세요. 승인된 보고는 모든 Builder의 호환성 목록에 반영됩니다.",
   "Keyboard choice": "키보드 선택",
-  "In a game's menu, the new Keyboard line picks the keyboard a game asks for: the GamePad overlay, the Wii U's own keyboard, or none.": "게임 메뉴의 새 Keyboard 줄에서 게임이 사용할 키보드를 고릅니다: GamePad 오버레이, Wii U 자체 키보드, 또는 없음."
+  "In a game's menu, the new Keyboard line picks the keyboard a game asks for: the GamePad overlay, the Wii U's own keyboard, or none.": "게임 메뉴의 새 Keyboard 줄에서 게임이 사용할 키보드를 고릅니다: GamePad 오버레이, Wii U 자체 키보드, 또는 없음.",
+  "Give a game mods in its Mods section: for Luma3DS, Azahar or Citra, loose game files, .xdelta patches and texture packs. A mod's code is recompiled with the game, so it plays at full speed.": "게임의 모드 항목에서 모드를 추가하세요: Luma3DS, Azahar, Citra용 모드, 낱개 게임 파일, .xdelta 패치, 텍스처 팩. 모드의 코드는 게임과 함께 다시 컴파일되므로 최대 속도로 실행됩니다.",
+  "Mods from GameBanana": "GameBanana의 모드",
+  "Under More mods, find a game's mods on GameBanana and download them straight into its list.": "더 많은 모드에서 GameBanana에 있는 게임의 모드를 찾아 바로 목록에 내려받을 수 있습니다.",
+  "Mods for your version": "내 버전에 맞는 모드",
+  "A mod with a folder for each version of the game gets the right one, and the Builder warns when a mod was made for another version.": "게임 버전마다 폴더가 있는 모드는 알맞은 것이 사용되고, 다른 버전용 모드이면 Builder가 알려 줍니다.",
+  "The Wii U keyboard": "Wii U 키보드",
+  "When a game asks for text, it now opens the Wii U's own keyboard. The GamePad overlay can still be chosen in the game's menu.": "게임이 글자 입력을 요청하면 이제 Wii U 자체 키보드가 열립니다. GamePad 오버레이는 게임 메뉴에서 계속 선택할 수 있습니다.",
+  "Start-up sound": "시작 소리",
+  "A game's start-up sound now plays as it starts, on the Wii U and in Cemu.": "이제 게임의 시작 소리가 Wii U와 Cemu에서 게임을 시작할 때 재생됩니다.",
+  "Game menu button": "게임 메뉴 버튼",
+  "The game menu opens with a click of the left stick, so ZL+ZR stays with the game (drifting in Mario Kart 7). ZL+ZR can still be chosen in Settings.": "게임 메뉴는 왼쪽 스틱을 눌러 열리므로 ZL+ZR은 게임이 씁니다(마리오 카트 7의 드리프트). ZL+ZR은 설정에서 계속 선택할 수 있습니다."
 }

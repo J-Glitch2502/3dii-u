@@ -579,5 +579,16 @@
   "A game can have several mods: turn each one on or off and choose the order they go on.": "一个游戏可以有多个模组：单独开启或关闭每个模组，并选择它们的应用顺序。",
   "After a build, tell the team how the game played on your Wii U or in Cemu. Approved reports update the compatibility list in every Builder.": "构建之后，告诉团队游戏在你的 Wii U 或 Cemu 上运行得怎么样。通过审核的报告会更新每个 Builder 中的兼容性列表。",
   "Keyboard choice": "选择键盘",
-  "In a game's menu, the new Keyboard line picks the keyboard a game asks for: the GamePad overlay, the Wii U's own keyboard, or none.": "在游戏的菜单中，新的 Keyboard 一行可以选择游戏使用的键盘：GamePad 叠加层、Wii U 自带键盘，或不使用。"
+  "In a game's menu, the new Keyboard line picks the keyboard a game asks for: the GamePad overlay, the Wii U's own keyboard, or none.": "在游戏的菜单中，新的 Keyboard 一行可以选择游戏使用的键盘：GamePad 叠加层、Wii U 自带键盘，或不使用。",
+  "Give a game mods in its Mods section: for Luma3DS, Azahar or Citra, loose game files, .xdelta patches and texture packs. A mod's code is recompiled with the game, so it plays at full speed.": "在游戏的“模组”区域添加模组：适用于 Luma3DS、Azahar 或 Citra 的模组、零散的游戏文件、.xdelta 补丁和纹理包。模组的代码会和游戏一起重新编译，因此能全速运行。",
+  "Mods from GameBanana": "来自 GameBanana 的模组",
+  "Under More mods, find a game's mods on GameBanana and download them straight into its list.": "在“更多模组”中查找游戏在 GameBanana 上的模组，并直接下载到它的列表里。",
+  "Mods for your version": "适合你版本的模组",
+  "A mod with a folder for each version of the game gets the right one, and the Builder warns when a mod was made for another version.": "为游戏每个版本都准备了文件夹的模组会用上正确的那个；模组是为其他版本制作时，Builder 会发出提醒。",
+  "The Wii U keyboard": "Wii U 键盘",
+  "When a game asks for text, it now opens the Wii U's own keyboard. The GamePad overlay can still be chosen in the game's menu.": "游戏要求输入文字时，现在会打开 Wii U 自带的键盘。仍可在游戏菜单中选择 GamePad 叠加键盘。",
+  "Start-up sound": "启动音效",
+  "A game's start-up sound now plays as it starts, on the Wii U and in Cemu.": "游戏的启动音效现在会在启动时播放，在 Wii U 和 Cemu 上都是如此。",
+  "Game menu button": "游戏菜单按键",
+  "The game menu opens with a click of the left stick, so ZL+ZR stays with the game (drifting in Mario Kart 7). ZL+ZR can still be chosen in Settings.": "按下左摇杆即可打开游戏菜单，ZL+ZR 留给游戏使用（马力欧卡丁车7 中的漂移）。仍可在设置中选择 ZL+ZR。"
 }

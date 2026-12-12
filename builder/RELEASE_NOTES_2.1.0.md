@@ -15,7 +15,7 @@ A new window on Windows: after this update the Builder opens in a new, faster wi
 - **Your games.** Sort and filter them, star your favourites, and rebuild every game built by an older Builder with **Rebuild outdated**.
 - **Several mods per game.** Turn each one on or off and choose the order they go on.
 - **How did it play?** After a build, tell the team how the game played on your Wii U or in Cemu. Approved reports update the compatibility list in every Builder.
-- **Keyboard choice.** A new Keyboard line in each game's menu: the Wii U's own keyboard (the default), the GamePad overlay, or none (the game gets the text it suggested).
+- **Keyboard choice.** A new Keyboard line in each game's menu: the GamePad overlay, the Wii U's own keyboard, or none (the game gets the text it suggested).
 - **Setup wizard** for the files a build needs, **build statistics** on the Builds page, and a Windows notification when a build ends.
 - **New 3DS-only games** such as Xenoblade Chronicles 3D can be built now.
 
