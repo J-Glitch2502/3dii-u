@@ -49,6 +49,7 @@
     "000400000015A300": {"name": "ACE COMBAT AH LEGACY +", "status": "Plays", "note": "Playtest report #219: played with issues. stable on menus, massive frame rate drops in the mission briefing and gameplay. Graphics seems ok though"},
     "0004000000160C00": {"name": "PROJECT X ZONE 2", "status": "Plays", "note": "Playtest report #216: played with issues. frame rate seems stable... but there are some graphical glitches"},
     "0004000000161300": {"name": "Sonic Boom: Fire & Ice", "status": "Limited", "note": "Playtest report #161: didn't work. Same thing as Shattered Crystal, same error as the other builds of No Recompiled Code"},
+    "000400000016CD00": {"name": "DRAGON BALL Z: Extreme Butoden", "status": "Plays", "note": "Playtest report #289: played with issues. the bottom screen is black, and can frezee some times"},
     "000400000016E300": {"name": "METROID PRIME FEDERATION FORCE", "status": "Plays", "note": "Playtest report #214: played with issues. A lot of graphic issues, works at 8fps, is unplayable"},
     "000400000016ED00": {"name": "FINAL FANTASY EXPLORERS", "status": "Plays", "note": "Playtest report #233: played with issues. game was stable during start-up and character creation. After the opening cutscene though... it wasn't doing so hot... frames dipped to 5-7 in a heartbeat. Didn't noticed any audio or graphic issues"},
     "0004000000174400": {"name": "Pokémon Super Mystery Dungeon", "status": "Limited", "note": "Playtest report #196: didn't work. No recompiled code Error when trying to open the game on real hardware"},
