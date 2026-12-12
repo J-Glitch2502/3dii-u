@@ -168,7 +168,6 @@ static void apply_fill(Surface &, const Fill &) { ++fill_clears; }
 static void mark_textures(u32, u32, bool) { ++fill_invalidations; }
 
 #define free heap_free
-namespace wiiu { bool menu_open() { return false; } }
 #include "surface_lifetime_production.inc"
 #undef free
 
