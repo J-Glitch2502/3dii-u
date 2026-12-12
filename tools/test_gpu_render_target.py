@@ -148,7 +148,7 @@ def main():
     builder.compile_shaders(str(content).replace('\\', '/'), 1)
 
     target_sources = gpu + [port / 'wiiu' / name for name in
-        ('shadergen.cpp', 'shaderkeys.cpp', 'shader_compile.cpp', 'ui_font.cpp', 'stubs.cpp')]
+        ('shadergen.cpp', 'shaderkeys.cpp', 'shader_compile.cpp', 'tex_pack.cpp', 'ui_font.cpp', 'stubs.cpp')]
     target_sources += [source / 'tools/gpu_replay/target_backend.cpp',
                        source / 'tools/gpu_replay/target_support.cpp', fixture]
     flags = [builder.BIN + 'g++.exe'] + builder.runtime_flags(

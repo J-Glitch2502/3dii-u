@@ -72,6 +72,7 @@
 #include "save_backup.h"
 #include "overlay_rows.h"
 #include "shader_compile.h"
+#include "tex_pack.h"
 #include "shadergen.h"
 #include "mii_face.h"
 #include "mii_select.h"
@@ -1619,6 +1620,7 @@ struct Tex {
     bool gpu;           // decoded by the GPU into a tiled image it renders (gpu_decode): no CPU writes, no spare image
     GX2ColorBuffer cb;  // that image as a render target
     GX2Texture stage;   // the bytes it decodes from, as they are in the game's memory
+    texpack::Use pack;  // its picture in the texture pack, when the game has one
 };
 std::vector<std::unique_ptr<Tex>> textures;
 std::unordered_map<u64, Tex *> tex_index;
@@ -1904,6 +1906,7 @@ void relieve_memory(u32 wanted) {
             vtx_retired.pop_back();
         } else i++;
     const u64 tex_before = tex_memory;
+    texpack::trim(st_flips);
     trim_idle_textures(wanted, false);
     const u64 next = std::max<u64>(64ull << 20, tex_memory + (16ull << 20));
     if (next < texture_memory_budget) {
@@ -2033,6 +2036,13 @@ void upload_texture(Tex &e, const u32 *rows = nullptr) {
 }
 
 // from: where to say which surface the texture is, when it's one
+GX2Texture *shown_texture(Tex &e) {
+    if (!texpack::on()) return &e.t;
+    const u64 quick = e.hash_stale ? 0 : (u64)e.hash << 32 | (e.sample ^ (e.w << 20 | e.h << 8 | e.fmt << 4 | e.levels));
+    GX2Texture *t = texpack::find(e.pack, pptr(e.addr), e.w, e.h, e.fmt, quick, use_counter);
+    return t ? t : &e.t;
+}
+
 GX2Texture *get_texture(u32 addr, u32 w, u32 h, u32 fmt, u32 levels, Surface **from = nullptr) {
     // render to texture: sample the surface itself. Not if it's another format: that memory has since been given to an ordinary texture.
     const auto read_as_this = [&](const Surface &s) { return s.w == w && (s.h == h || s.tex_h == h) && s.fmt == fmt && !s.guest_newer; };
@@ -2122,13 +2132,14 @@ GX2Texture *get_texture(u32 addr, u32 w, u32 h, u32 fmt, u32 levels, Surface **f
                     else memset(e.lag_rows, 0xff, sizeof rows);
                 }
                 upload_texture(e, part ? rows : nullptr);
+                e.pack.changed(use_counter);
             }
             e.hash = hh;
             e.hash_stale = e.dirty && !e.maybe_dirty && !partial_hash;
             e.dirty = e.maybe_dirty = false;
             memset(e.dirty_rows, 0, sizeof e.dirty_rows);
         }
-        return &e.t;
+        return shown_texture(e);
     }
     const u8 *src = pptr(addr);
     if (!src || w < 8 || h < 8) return nullptr;
@@ -2200,7 +2211,7 @@ GX2Texture *get_texture(u32 addr, u32 w, u32 h, u32 fmt, u32 levels, Surface **f
     tex_index[tkey] = p.get();
     textures.push_back(std::move(p));
     if (tex_memory > texture_memory_budget) evict_textures(texture_memory_budget);
-    return &textures.back()->t;
+    return shown_texture(*textures.back());
 }
 
 // samplers, by state
@@ -2224,7 +2235,9 @@ GX2TexClampMode clamp_mode(u32 wrap) {
 }
 
 GX2Sampler *get_sampler(const TexUnitState &t, u32 levels) {
-    SamplerKey k{t.wrap_s, t.wrap_t, t.mag_linear, t.min_linear, t.mip_linear, (u8)levels, (s16)(levels > 1 ? t.bias * 16 : 0)};
+    // a pack's picture has smaller levels where the game's texture has none, and then no bias that means anything
+    const float bias = levels > 1 && t.levels > 1 ? t.bias : 0.0f;
+    SamplerKey k{t.wrap_s, t.wrap_t, t.mag_linear, t.min_linear, t.mip_linear, (u8)levels, (s16)(bias * 16)};
     auto it = samplers.find(k);
     if (it != samplers.end()) return it->second.get();
     auto s = std::make_unique<GX2Sampler>();
@@ -2234,7 +2247,7 @@ GX2Sampler *get_sampler(const TexUnitState &t, u32 levels) {
                            t.min_linear ? GX2_TEX_XY_FILTER_MODE_LINEAR : GX2_TEX_XY_FILTER_MODE_POINT, GX2_TEX_ANISO_RATIO_NONE);
     GX2InitSamplerZMFilter(s.get(), GX2_TEX_Z_FILTER_MODE_POINT,
                            levels > 1 ? (t.mip_linear ? GX2_TEX_MIP_FILTER_MODE_LINEAR : GX2_TEX_MIP_FILTER_MODE_POINT) : GX2_TEX_MIP_FILTER_MODE_NONE);
-    GX2InitSamplerLOD(s.get(), 0.0f, (float)(levels - 1), levels > 1 ? t.bias : 0.0f);
+    GX2InitSamplerLOD(s.get(), 0.0f, (float)(levels - 1), bias);
     GX2Sampler *r = s.get();
     samplers.emplace(k, std::move(s));
     return r;
@@ -4208,6 +4221,7 @@ void present() {
     st_flips++;
     if (st_flips == 1) OSReport("[3dii-u startup] first GPU present submitted\n");
     use_counter++;
+    texpack::flip(use_counter, draw_done);
     turn_budget = TURN_BYTES;
     forget_unused();
     ring_next_segment();
@@ -5546,6 +5560,7 @@ void gfx_thread_init() {
     load_shader_tables();
     OSReport("[3dii-u startup] shader tables loaded\n");
     load_pad_bezel();
+    texpack::init();
     vc_load();
     shader_compile_init();  // what the set lacks, the console compiles as it goes
     vs_ubo_loc = vs_passthrough->uniformBlockCount ? vs_passthrough->uniformBlocks[0].offset : 0;

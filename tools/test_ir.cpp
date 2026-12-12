@@ -196,6 +196,30 @@ int main() {
     ir->report(); p=packet(*ir,ir->first); xy=p[4]|p[5]<<8|p[6]<<16;
     assert((xy&0xfff)==0x800 && (xy>>12)==0x800 && p[7]==0xff);
     assert(call(*ir,0x190040,{1})==0);
+    // ir:rst: the same stick in the circle pad's range, rest kept at 0, ZL/ZR as their own keys; nothing written before Initialize
+    {
+        const auto all=memory;
+        IrRst rst("ir:rst"); rst.shm=std::make_shared<SharedMem>(); rst.shm->backing=0x4800; rst.shm->size=0x98;
+        for(u32 i=0;i<0x98;i+=4) w32(0x4800+i,0);
+        before=memory; rst.update(); unchanged(before);
+        assert(call(rst,0x00020080,{10,0})==0);
+        hid_extra_pad(1,-1,true,false,false); rst.update();
+        assert(r32(0x4810)==1 && r32(0x4828)==(1u<<14|1u<<24|1u<<27) && r32(0x482c)==r32(0x4828) && r16(0x4834)==156 && r16(0x4836)==(u16)-156);
+        hid_extra_pad(0.05f,0.05f,false,true,false); rst.update();
+        assert(r32(0x4838)==1u<<15 && r32(0x4840)==(1u<<14|1u<<24|1u<<27) && r32(0x4844)==0);
+        for(int i=0;i<6;i++) rst.update();
+        assert(r32(0x4810)==0 && r64(0x4800)==123456789 && signals[rst.event.get()]==8);
+        assert(!extra_pad_connected()==!ir->connected);  // a mod's C-stick leaves ZL and ZR doubling as L and R
+        hid_extra_pad(1,1,true,true,false); extra_pad_allow(false); rst.update();  // left out by the player: a C-stick at rest
+        assert(r32(0x4810)==1 && r32(0x4828)==0 && r32(0x4834)==0); extra_pad_allow(true);
+        assert(call(rst,0x00030000)==0); before=memory; rst.update(); unchanged(before);
+        {
+            Ir off("ir:USER"); assert(init(off)==0); extra_pad_allow(false);
+            assert(call(off,0x60040,{1})==0 && !off.connected && r8(0x4008)==1); extra_pad_allow(true);  // keeps looking, as with no accessory
+            assert(call(off,0x60040,{1})==0 && off.connected);
+        }
+        memory=all; hid_extra_pad(0,0,false,false,false);
+    }
     // Existing live commands reach real CPP packets and persist through intervening physical refreshes.
     live_feed("ZR 6");
     g_frame=0; hid_update(0,0,0,false,0,0);

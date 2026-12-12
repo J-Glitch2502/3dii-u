@@ -306,7 +306,10 @@ def home():
 
 def running_from():
     """the folder of the exe this process is"""
-    return os.path.dirname(os.path.abspath(sys.executable))
+    folder = os.path.dirname(os.path.abspath(sys.executable))
+    if sys.platform == 'darwin' and os.path.basename(folder) == 'MacOS':  # an .app keeps what isn't a program in Contents/Resources
+        return os.path.join(os.path.dirname(folder), 'Resources')
+    return folder
 
 
 def same_path(a, b):

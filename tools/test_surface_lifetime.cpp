@@ -123,6 +123,7 @@ static void mem1_free(void *p) {
     if (p == depth_storage.data()) ++shared_frees;
 }
 void (*GfxHeapFreeMEM1)(void *) = mem1_free;
+namespace wiiu { bool menu_open() { return false; } }  // the menu keeps the targets of its pictures (menu_shot)
 static u64 st_draws, g_frame, gpu_writes;
 static constexpr bool kMeasure = false;
 static bool left_done, right_follows_left, skip_seen;

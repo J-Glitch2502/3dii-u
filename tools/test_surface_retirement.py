@@ -32,6 +32,7 @@ size_t next_surface_retirement;
 bool transfer_source(const Surface&){return false;}
 u64 use_counter=1900; bool state_sent_valid=true,state_lost=false;
 void (*GfxHeapFreeMEM1)(void*)=nullptr;
+namespace wiiu { bool menu_open() { return false; } }  // the menu keeps the targets of its pictures (menu_shot)
 unsigned writes=0; unsigned char archive[4]={'d','a','r','c'};
 void write_back(Surface&){writes++;for(auto &b:archive)b=0xff;}
 '''

@@ -9,6 +9,7 @@ import re
 import shutil
 import sys
 import tempfile
+import time
 from types import SimpleNamespace
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -256,6 +257,71 @@ try:
     assert state.liteGraphics and json.load(open(settings))['lite'] is True
     gui.log('a line for the test, from C:' + os.sep + 'nowhere')
     assert 'a line for the test' in open(gui.log_path(), encoding='utf-8').read()
+    # a folder with more than 40 games (issue #172): every one in the library, what was there kept, and a second scan adds none twice; the
+    # icons are files, not in the settings; an encrypted one without keys is counted, and a file that can't be read is passed over
+    roms = os.path.join(base, 'roms')
+    os.makedirs(os.path.join(roms, 'more'))
+    for i in range(130):
+        open(os.path.join(roms, 'more' if i % 2 else '', f'{i:03}.3ds'), 'w').close()
+    for n in ('bad.3ds', 'locked.cia', 'notes.txt'):
+        open(os.path.join(roms, n), 'w').close()
+
+    class FakeDump:
+        kind, product = 'game', ''
+
+        def __init__(self, path):
+            self.path, stem = path, os.path.basename(path).split('.')[0]
+            if stem == 'bad':
+                raise ValueError('not a dump')
+            self.locked = stem == 'locked'
+            self.title_id = 0 if self.locked else int(stem)
+            self.icon = [[(self.title_id, 0, 0)] * 4] * 4
+
+        def encrypted(self):
+            return self.locked
+
+        def read_names(self):
+            pass
+    real = gui.dumps.Dump, gui.pipeline.profile_for, gui.QFileDialog.getExistingDirectory
+    gui.dumps.Dump, gui.pipeline.profile_for = FakeDump, lambda d: dict(name=f'Game {d.title_id}')
+    gui.QFileDialog.getExistingDirectory = staticmethod(lambda *a: roms)
+    try:
+        app = gui.App()
+        app.st['library'] = [dict(path='kept.3ds', name='Kept', id='00', product='', icon='')]
+        for _ in range(2):
+            app.dialogs.clear()
+            app.scanFolder()
+            assert app._s['scanning']
+            end = time.monotonic() + 60
+            while app._s['scanning'] and time.monotonic() < end:
+                qt.processEvents()
+            assert app.dialogs[0]['message'] == '130 games added to Your games. 1 encrypted one need your 3DS keys first (Settings).', app.dialogs
+            names = [g['name'] for g in app.st['library']]
+            assert len(names) == len(set(names)) == 131 and 'Kept' in names and len(app._s['library']) == 131, len(names)
+        assert all(os.path.isfile(gui.QUrl(g['icon']).toLocalFile()) for g in app.st['library'] if g['name'] != 'Kept')
+    finally:
+        gui.dumps.Dump, gui.pipeline.profile_for, gui.QFileDialog.getExistingDirectory = real
+    # so many games built: the library still knows every one was, and one game's old builds go
+    many = gui.trim_history([dict(path=f'{i}.3ds', ok=True) for i in range(130)] + [dict(path='0.3ds', ok=False)])
+    assert len(many) == 130
+    once = gui.trim_history([dict(path='a', ok=False)] * 60 + [dict(path='a', ok=True)] * 5)
+    assert len(once) == gui.HISTORY_MAX + 1 and once[-1]['ok']
+    # a Mac's volumes (diskutil's answer faked): a card and a USB stick are offered, its own disk, a backup disk and a disk image never
+    import plistlib
+    real_run = gui.subprocess.run
+    try:
+        for i, (said, want) in enumerate((
+                (dict(FilesystemType='msdos', RemovableMedia=True, Internal=True, BusProtocol='Secure Digital'), True),
+                (dict(FilesystemType='msdos', RemovableMedia=False, Internal=False, BusProtocol='USB'), False),
+                (dict(FilesystemType='apfs', RemovableMedia=False, Internal=True), None),
+                (dict(FilesystemType='apfs', RemovableMedia=False, Internal=False, BusProtocol='USB'), None),
+                (dict(FilesystemType='msdos', RemovableMedia=True, BusProtocol='Disk Image'), None))):
+            gui.subprocess.run = lambda *a, said=said, **k: SimpleNamespace(stdout=plistlib.dumps(said))
+            assert gui.mac_card(f'/Volumes/{i}', i) is want, said
+        gui.subprocess.run = lambda *a, **k: SimpleNamespace(stdout=b'not a plist')
+        assert gui.mac_card('/Volumes/x', 99) is None
+    finally:
+        gui.subprocess.run = real_run
     # Qt 6.12 under Wine: its colour-profile calls answer "no profile". On Windows nothing is touched; under Wine (faked here, in this process
     # alone) each of the four functions Qt's plugin imports starts with xor eax,eax; ret
     assert gui.quiet_wine_color_profiles() == [] or gui.under_wine(), 'Windows had its colour-profile functions changed'

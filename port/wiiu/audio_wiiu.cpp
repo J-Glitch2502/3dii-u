@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <mutex>
 
@@ -159,6 +160,38 @@ void play_menu_sound(const MenuSound &s, float volume) {
         AXSetVoiceState(voice, AX_VOICE_STATE_PLAYING);
         AXVoiceEnd(voice);
     }
+}
+// The game's start-up sound (content/boot_sound.btsnd, tools/make_game_title.py), played here as the game starts. The Wii U Menu plays a
+// title's meta/bootSound.btsnd only while its start-up screen shows, which this runtime leaves within a moment, and Cemu not unless asked:
+// both stayed silent. The .btsnd as the Wii U reads it: two big-endian words, then 48 kHz stereo 16-bit samples, big-endian as this CPU is.
+void play_boot_sound(const char *path) {
+    static MenuSound sound;  // its samples stay while the voices read them
+    if (sound.frames) return;
+    FILE *f = fopen(path, "rb");
+    if (!f) return;
+    u32 head[2];
+    fseek(f, 0, SEEK_END);
+    const long size = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    constexpr u32 LONGEST = 48000 * 12;  // a start-up sound, not a song
+    const u32 frames = size > 8 ? std::min<u32>((u32)(size - 8) / 4, LONGEST) : 0;
+    s16 *both = frames && fread(head, 4, 2, f) == 2 ? (s16 *)malloc(frames * 4) : nullptr;
+    const bool read = both && fread(both, 4, frames, f) == frames;
+    fclose(f);
+    s16 *left = read ? (s16 *)memalign(64, frames * 2) : nullptr, *right = left ? (s16 *)memalign(64, frames * 2) : nullptr;
+    if (!right) {
+        free(both);
+        free(left);
+        if (frames) LOG("[audio] the start-up sound %s can't be read\n", path);
+        return;
+    }
+    for (u32 i = 0; i < frames; i++) left[i] = both[i * 2], right[i] = both[i * 2 + 1];
+    free(both);
+    DCFlushRange(left, frames * 2);
+    DCFlushRange(right, frames * 2);
+    sound.data[0] = left, sound.data[1] = right, sound.frames = frames, sound.rate = 48000, sound.channels = 2;
+    play_menu_sound(sound, 1.0f);
+    LOG("[audio] start-up sound: %u ms\n", frames / 48);
 }
 void stop_menu_sounds() {
     std::lock_guard lock(output_mutex);

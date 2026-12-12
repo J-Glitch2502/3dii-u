@@ -37,6 +37,7 @@ import decrypt  # noqa: E402
 import dumps  # noqa: E402
 import mods  # noqa: E402
 import shaderlogs  # noqa: E402
+import texpack  # noqa: E402
 import homebrew  # noqa: E402
 import wup_update  # noqa: E402
 import user_files  # noqa: E402
@@ -181,6 +182,8 @@ def tool(name):
     return module
 
 
+MK7_TITLES = (0x0004000000030600, 0x0004000000030700, 0x0004000000030800)  # Mario Kart 7: Japan, Europe, America (services/fs.cpp mario_kart_7)
+
 MENU_BUTTONS = ('L', 'R', 'ZL', 'ZR', 'L Stick', 'R Stick', 'A', 'B', 'X', 'Y', 'Plus', 'Minus',
                 'D-Pad Up', 'D-Pad Down', 'D-Pad Left', 'D-Pad Right')
 
@@ -189,8 +192,7 @@ def valid_menu_shortcut(value):
     if not isinstance(value, str):
         return False
     buttons = value.split('+')
-    return (len(buttons) == 2 and buttons[0] != buttons[1]
-            and set(buttons) != {'ZL', 'ZR'} and all(button in MENU_BUTTONS for button in buttons))
+    return len(buttons) == 2 and buttons[0] != buttons[1] and all(button in MENU_BUTTONS for button in buttons)
 
 
 def vc_menu(source, content):
@@ -212,12 +214,17 @@ def vc_menu(source, content):
     print("the in-game menu is the DS Virtual Console's, from your own copy", flush=True)
 
 
+def clean_name(name):
+    """a name the player typed, as the Wii U Menu can show it: one line, without control characters; '' for none"""
+    return ' '.join(''.join(c if c.isprintable() else ' ' for c in name or '').split())[:100].strip()
+
+
 def make_title(game_dir, out, info, art=None, icon_art=None, style='picture', released='', case_scan=False, pad_bezel=None, pad_art=None,
-               boot_sound=None, screen_art=None, *, language=None, include_shaders=True):
+               boot_sound=None, screen_art=None, *, language=None, include_shaders=True, title_name=None):
     """the title every game gets, then its update, DLC and optional Download Play archive"""
     tool('make_game_title').make_title(os.path.join(out, 'title'), game_dir, os.path.join(out, info['slug'] + '.rpx'), os.path.join(out, 'shaders'),
-                                       info['title_id'], info['name'], info['product'], ARCHIVES, art, icon_art, style, released, case_scan, pad_bezel,
-                                       pad_art, boot_sound, screen_art, include_shaders=include_shaders)
+                                       info['title_id'], title_name or info['name'], info['product'], ARCHIVES, art, icon_art, style, released, case_scan, pad_bezel,
+                                       pad_art, boot_sound, screen_art, include_shaders=include_shaders, screen_name=title_name)
     content = os.path.join(out, 'title', 'content')
     if language is not None:
         with open(os.path.join(content, 'language.txt'), 'w', encoding='ascii') as f:
@@ -340,6 +347,10 @@ def main():
     ap.add_argument('--save', help="a 3DS save to pack in, which the game takes on the console (saves.py): Checkpoint's, JKSM's or an emulator's folder")
     menu = ap.add_mutually_exclusive_group()
     ap.add_argument('--menu-style', choices=('new', 'classic'), default='new', help='choose the in-game options layout when building code')
+    ap.add_argument('--separate-mod', action='store_true', help='with --mod: a title ID and name of its own, so the modded game is installed beside the normal one')
+    ap.add_argument('--vanilla-save', action='store_true', help="with --separate-mod: the modded game starts with a copy of the normal game's save, if it has none yet")
+    ap.add_argument('--name', help='what the Wii U calls the game, in place of its own name')
+    ap.add_argument('--no-circle-pad-pro', action='store_true', help="the right stick and ZL/ZR don't act as a Circle Pad Pro or C-stick")
     menu.add_argument('--no-menu', action='store_true', help='disable the in-game options menu')
     menu.add_argument('--menu-shortcut', metavar='BUTTON+BUTTON', help='two different buttons to open the in-game menu, for example L+R')
     ap.add_argument('--language', choices=LANGUAGES, help='default game language, when supported (otherwise follows the console)')
@@ -363,10 +374,11 @@ def main():
     for s in (sys.stdout, sys.stderr):  # run from a console, whose code page may lack a character of a game's name: shown escaped, not fatal
         if s:
             s.reconfigure(errors='backslashreplace')
-    if sys.platform not in ('win32', 'linux'):
-        fail('The builder builds on Windows and Linux.')
+    if sys.platform not in ('win32', 'linux', 'darwin'):
+        fail('The builder builds on Windows, Linux and macOS.')
     if not (a.card or a.out) and a.download_play_child is None:
         fail('Choose an SD card or a folder for the WUP.')
+    plain_folders()
     with ExitStack() as stack:
         try:
             stack.enter_context(workspace_lock(BUILD, WORK))
@@ -375,6 +387,28 @@ def main():
         except (OSError, ValueError) as e:
             fail(str(e))
         build(a)
+
+
+def plain_folders():
+    """The compiler's folders by names it can open (app.plain_path): a user name with a letter such as Ł or 山 is in the temporary folder's
+    path, and in the build folder's. Where a folder has no such name, say so now, not as a compiler error minutes later."""
+    global ROOT, WORK, BUILD, WORK_GAMES
+    if os.name != 'nt':
+        return
+    from app import plain_path
+    temporary = tempfile.gettempdir()
+    plain = plain_path(temporary) or plain_path(os.path.join(BUILD, 'tmp'))
+    if plain:
+        os.environ['TMP'] = os.environ['TEMP'] = plain  # gcc's own temporary files, and the build's
+        tempfile.tempdir = plain
+    for folder, what in ((ROOT, 'The builder\'s own folder'), (BUILD, 'The folder games are built in'), (plain or temporary, 'Windows\' temporary folder')):
+        if not plain_path(folder):
+            fail(f'{what} has a character in its name the build tools can\'t read: {folder}\nUse a folder whose name has only plain letters and '
+                 'digits: move the app there, or choose such a folder for building games under Settings.')
+    if WORK == ROOT:  # building in the repository itself
+        WORK = plain_path(ROOT)
+    ROOT, BUILD = plain_path(ROOT), plain_path(BUILD)  # build3ds, loaded from ROOT, names its own folder by its path
+    WORK_GAMES = os.path.join(BUILD, 'builder_work')
 
 
 def required_disk(game, extras, encrypted, cemu_only):
@@ -475,7 +509,11 @@ def build(a):
         if problem:
             fail(problem)
         game.read_names()
-        mod_list = [mods.Mod(p, game.title_id) for p in a.mod]
+        code_version = mods.code_version(game, next((d for d in extras if d.kind == 'update'), None))
+        mod_list = [mods.Mod(p, game.title_id, code_version) for p in a.mod]
+        for m in mod_list:
+            if getattr(m, 'version_note', ''):
+                print('Warning: ' + m.version_note, flush=True)
     except (dumps.DumpError, decrypt.DecryptError, mods.ModError) as e:
         fail(str(e))
     update = next((d for d in extras if d.kind == 'update'), None)
@@ -491,6 +529,21 @@ def build(a):
         if native_id!=original_id:
             info['folder'] += '_NativeWUP'
             print(f'Native WUP title ID: {original_id:016X} -> {native_id:016X}. Existing legacy installs remain separate.',flush=True)
+
+    vanilla = ''  # whose save the modded copy starts with (port/wiiu/quota_growth.cpp)
+    if a.separate_mod and mod_list:
+        if a.vanilla_save and not a.save:  # a 3DS save packed in is the one it starts with
+            original = (known or derived(game))['title_id'].upper()
+            try:
+                ids = dict.fromkeys((f'{wup_update.native_base_id(int(original, 16), game.title_id):016X}', original))
+            except ValueError:  # no WUP of this game: its Homebrew save can still be there
+                ids = ()
+            vanilla = '\n'.join([*ids, 'name=' + info['name']])
+        if a.output_format in ('wup', 'wup-update'):
+            info['title_id'] = f'{wup_update.separate_id(int(info["title_id"], 16)):016X}'
+        info['name'] += ' (Modded)'
+        info['folder'] += '_Modded'
+        print(f'Installed beside the normal game, with a save of its own: {info["name"]}' + (f', {info["title_id"]}' if a.output_format != 'homebrew' else ''), flush=True)
 
     input_summary = dict(program_id=f'{game.title_id:016X}', game_version=getattr(game,'version',0),
                          update=dict(title_id=f'{update.title_id:016X}',version=update.version) if update else None,
@@ -521,7 +574,7 @@ def build(a):
 
     game_dir = workspace_child(WORK_GAMES, info['slug'])
     tmp = workspace_child(WORK_GAMES, info['slug'] + '_decrypting')  # plain copies of what came encrypted
-    need = required_disk(game, extras, encrypted, cemu_only)
+    need = required_disk(game, extras, encrypted, cemu_only) + (game.size * 2 if any(m.patches for m in mod_list) else 0) + (4 << 30 if any(m.textures for m in mod_list) else 0)
     os.makedirs(WORK_GAMES, exist_ok=True)
     if shutil.disk_usage(WORK_GAMES).free < need:
         fail(f'Not enough free space: building this takes about {need >> 30} GB on the drive with {WORK}.')
@@ -533,6 +586,13 @@ def build(a):
     try:
         plain = {d: dumps.Dump(decrypt.to_plain(d.path, os.path.join(tmp, d.kind), d.kind)) if d.encrypted() and d.kind != 'dlc' else d for d in [game] + extras}
         PROGRESS.at(0.8)
+        for i, m in enumerate(m for m in mod_list if m.patches):  # patches to the whole game file, before anything comes out of it
+            patched = os.path.join(tmp, f'patched{i}')
+            mods.patch_game(m, list(dict.fromkeys((plain[game].path, game.path))), patched, lambda s: print(s, flush=True))
+            d = dumps.Dump(patched)
+            if d.kind != game.kind:
+                fail(f'{m.name} doesn\'t make a game the Builder can read.')
+            plain[game] = dumps.Dump(decrypt.to_plain(patched, patched + '_plain', d.kind)) if d.encrypted() else d
         sources = {}
         if dlc:
             sources = decrypt.dlc_contents(dlc.path, tmp) if dlc.encrypted() else dumps.plain_dlc_sources(dlc, tmp)
@@ -561,10 +621,20 @@ def build(a):
             print(f'system archives from your emulator\'s files: {len(got)}', flush=True)
         # mods go on before anything's recompiled, so their code is recompiled with the game's
         mods.apply(mod_list, game_dir, lambda s: print(s, flush=True))
+        textures = os.path.join(game_dir, 'tex_pack.bin') if texpack.write(mod_list, os.path.join(game_dir, 'tex_pack.bin'), lambda s: print(s, flush=True)) else None
         for m in mod_list:
             m.close()
     except (dumps.DumpError, decrypt.DecryptError, mods.ModError) as e:
         fail(str(e))
+    # patches to the game's code (mods.code_changes) leave what earlier runs learned about the rest of it true; new modules or a new program don't
+    changes = None
+    if code_mods and not any(mods.has_modules(m) for m in mod_list):
+        try:
+            with open(os.path.join(game_dir, 'info.json'), encoding='utf-8') as f:
+                changes = json.load(f).get('mod_code')
+        except (OSError, ValueError):
+            pass
+        code_mods = not changes
     for d in plain.values():
         d.f.close()
     shutil.rmtree(tmp, ignore_errors=True)
@@ -637,19 +707,28 @@ def build(a):
         # games/g_<code>[_v<update>]/functions.txt, the entries its runs found missing (Kirby: Triple Deluxe's first call at 0x232670, 2026-11-08)
         learned = os.path.join(ROOT, 'games', known['slug'] if known else info['slug'], 'functions.txt')
         have_learned = not a.cold and not code_mods and not (known and update) and os.path.isfile(learned) and os.path.getsize(learned) > 0
+        if changes and g.upstream_functions:
+            with open(g.upstream_functions, encoding='utf-8') as f:
+                entries = mods.unpatched_entries(f.read(), changes)
+            g.upstream_functions = os.path.join(game_dir, 'upstream_functions.txt')
+            with open(g.upstream_functions, 'w', encoding='utf-8', newline='\n') as f:
+                f.write(entries)
         if have_learned:
             shutil.copyfile(learned, g.extra_functions)
+            if changes:
+                with open(learned, encoding='utf-8') as f, open(g.extra_functions, 'w', encoding='utf-8', newline='\n') as o:
+                    o.write(mods.unpatched_entries(f.read(), changes))
         have_upstream = g.upstream_functions and os.path.isfile(g.upstream_functions) and os.path.getsize(g.upstream_functions) > 0
         if known and not update and not code_mods and (have_learned or have_upstream):
             print('code entries: what this game\'s tested builds found', flush=True)
         else:
             env = dict(os.environ, RECOMP_CRO_BASE=b3.CRO_BASE)
-            for tool in ('find_entries.py', 'cro_entries.py'):
-                r = subprocess.run([sys.executable, os.path.join(ROOT, 'tools', tool), g.dir] + (['--write'] if tool == 'find_entries.py' else []), env=env,
+            for script in ('find_entries.py', 'cro_entries.py'):
+                r = subprocess.run([sys.executable, os.path.join(ROOT, 'tools', script), g.dir] + (['--write'] if script == 'find_entries.py' else []), env=env,
                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace')
                 print(r.stdout.strip()[-300:], flush=True)
                 if r.returncode:
-                    fail(f'{tool} failed')
+                    fail(f'{script} failed')
 
     args = types.SimpleNamespace(jobs=a.jobs, force=False, extra_flags='-DRECOMP_CLASSIC_MENU' if a.menu_style == 'classic' else None, only=None, opt=None)
     original_stdout = sys.stdout
@@ -728,9 +807,21 @@ def build(a):
         import covers  # only here: the downloads a build may make, and only with the Virtual Console's screens chosen
         released = covers.released(game.product, a.tdb)
         case_scan = bool(a.art) and covers.is_case_scan(a.art, a.tdb)  # the folder is the covers' own
-        title_shot = covers.title_screen(game.product, [game.name] + covers.other_names(game.product, a.tdb), a.tdb)
+        if not covers.chosen(a.art, a.tdb):  # a picture the player picked is the one shown
+            title_shot = covers.title_screen(game.product, [game.name] + covers.other_names(game.product, a.tdb), a.tdb)
+    title_name = clean_name(a.name)
     make_title(game_dir, out, info, a.art, a.icon_art, a.art_style, released, case_scan, a.pad_bezel, a.pad_art, a.boot_sound, title_shot,
-               language=a.language, include_shaders=need_shaders)
+               language=a.language, include_shaders=need_shaders, title_name=title_name)
+    if game.title_id in MK7_TITLES:  # the runtime reads the next course's music ahead with these (services/fs.cpp): races hitched without
+        mk7 = tool('mk7_romfs_hints')
+        content = os.path.join(out, 'title', 'content')
+        try:
+            print(f'Indexed {mk7.write_hints(content, read_ahead=True)} Mario Kart 7 courses for reading their music ahead', flush=True)
+        except (OSError, ValueError) as error:
+            for name in mk7.HINT_FILES:
+                if os.path.exists(os.path.join(content, name)):
+                    os.remove(os.path.join(content, name))
+            print(f'Mario Kart 7 streaming hints left out: {error}', flush=True)
     if a.save:
         import saves
         try:
@@ -742,6 +833,12 @@ def build(a):
     os.makedirs(os.path.join(out,'title','content'),exist_ok=True)
     with open(os.path.join(out,'title','content','menu_enabled.txt'),'w',encoding='ascii',newline='\n') as f:
         f.write('0\n' if a.no_menu else '1\n')
+    if textures:
+        os.replace(textures, os.path.join(out, 'title', 'content', 'tex_pack.bin'))
+    with open(os.path.join(out, 'title', 'content', 'vanilla_save.txt'), 'w', encoding='utf-8', newline='\n') as f:
+        f.write(vanilla + '\n')
+    with open(os.path.join(out, 'title', 'content', 'circle_pad_pro.txt'), 'w', encoding='ascii', newline='\n') as f:
+        f.write('0\n' if a.no_circle_pad_pro else '1\n')
     with open(os.path.join(out,'title','content','menu_shortcut.txt'),'w',encoding='ascii', newline='\n') as f:
         f.write(((a.menu_shortcut or '') if not a.no_menu else '') + '\n')
     if a.no_menu:  # the game looks for it as it starts (frontend_wiiu.cpp)
@@ -764,7 +861,7 @@ def build(a):
         guide = os.path.join(HERE, 'HOMEBREW_GUIDE.txt')
         meta = homebrew.identity(game_dir, game.title_id, info['name'], ROOT)
         try:
-            where = homebrew.bundle(g.rpx, os.path.join(out, 'title'), path, info['name'],
+            where = homebrew.bundle(g.rpx, os.path.join(out, 'title'), path, title_name or info['name'],
                                    os.path.join(b3.DKP, 'tools', 'bin', 'wuhbtool' + b3.EXE), meta, guide)
         except (OSError, ValueError, subprocess.CalledProcessError) as e: fail(f'Homebrew packaging failed: {e}')
         if not a.keep: shutil.rmtree(game_dir, ignore_errors=True)

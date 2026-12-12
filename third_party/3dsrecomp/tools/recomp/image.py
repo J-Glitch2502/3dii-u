@@ -20,6 +20,8 @@ class Segment:
 
 
 class Image:
+    mod_changed = mod_added = ()
+
     def __init__(self, gamedir):
         with open(os.path.join(gamedir, 'info.json')) as f:
             info = json.load(f)
@@ -37,6 +39,11 @@ class Image:
         self.segments = [self.text, self.rodata, self.data]
         self.texts = [self.text]
         self.entry = base
+        # a mod's patches (builder/mods.py): the words it changed in .text, and the ranges of its own code in the data (which stays writable
+        # memory, so nothing read there is folded into the code)
+        mod = info.get('mod_code') or {}
+        self.mod_changed = [tuple(r) for r in mod.get('changed', ())]
+        self.mod_added = [tuple(r) for r in mod.get('added', ())]
         self.volatile = set()  # words the loader patches at run time: never folded as constants
         self.extra_entries = []
         self.cro_switches = {}
@@ -111,4 +118,4 @@ class Image:
 
     def in_text(self, a):
         s = self.seg_of(a)
-        return s is not None and s in self.texts
+        return s is not None and (s in self.texts or any(lo <= a < hi for lo, hi in self.mod_added))

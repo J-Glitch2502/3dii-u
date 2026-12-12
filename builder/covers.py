@@ -5,7 +5,7 @@ and the key are all it sends there. Without one, or where SteamGridDB has nothin
 four letters at the end of the game's product code (CTR-P-AMKE: AMKE), which are all it sends. GameTDB's list of 3DS games, fetched once for
 all, gives the year a game came out, for the Virtual Console's start-up screens, and its names in other regions. For those screens the
 game's title screen comes from libretro's thumbnails (thumbnails.libretro.com): their list of 3DS title screens, fetched once, and the one
-picture found by the game's names, which are all it asks for. These are the only things the builder downloads."""
+picture found by the game's names, which are all it asks for. Beside these the builder downloads only its updates, the compatibility list and mods the player asks for (modsite.py)."""
 import http.client
 import io
 import json
@@ -290,6 +290,60 @@ def banner_choices(name, key, folder, title_id, product='', base=SGDB, also=None
         if path and path not in found:
             found.append(path)
     return found
+
+
+def square_cover(product, folder):
+    """GameTDB's cover as a square picture for a Wii U Menu icon: the case's front without the white strip down its right. None without one"""
+    path = cover(product, folder)
+    if not path:
+        return None
+    out = os.path.join(folder, f'icon_{game_code(product)}.png')
+    if not os.path.isfile(out):
+        from PySide6.QtCore import Qt
+        from PySide6.QtGui import QImage
+        picture = QImage(path)
+        if picture.isNull():
+            return None
+        side = min(picture.width(), picture.height())
+        if not picture.copy(0, 0, side, side).scaled(512, 512, Qt.KeepAspectRatio, Qt.SmoothTransformation).save(out):
+            return None
+    return out
+
+
+def icon_choices(name, key, folder, title_id, product='', base=SGDB, also=None, most=6):
+    """Wii U Menu icons to choose from, as paths downloaded into folder: SteamGridDB's square pictures and icons for the game (with the
+    player's key, most of each, the site's best first), then GameTDB's cover. Whatever can't be had is left out; BadKey if the key is wrong."""
+    found = []
+    if key:
+        try:
+            game = sgdb_game(name, key, base, also)
+            if game:
+                filters = 'types=static&nsfw=false&humor=false&mimes=image/png'
+                grids = asked(f'/grids/game/{game["id"]}?dimensions=1024x1024,512x512&{filters},image/jpeg', key, base)
+                icons = [i for i in asked(f'/icons/game/{game["id"]}?{filters}', key, base) if i.get('width', 0) >= 128]
+                for kind, items in (('square', grids), ('icon', icons)):
+                    for item in [i for i in items if i.get('url')][:most]:
+                        stem = os.path.join(folder, f'sgdb_{title_id}_choice_{kind}_{item.get("id", len(found))}')
+                        try:
+                            path = kept(stem) or keep(fetch(item['url']), stem)
+                        except (OSError, http.client.HTTPException):  # this one alone
+                            continue
+                        if path:
+                            found.append(path)
+        except BadKey:
+            raise
+        except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
+            pass
+    try:
+        path = square_cover(product, folder)
+    except (OSError, ValueError, http.client.HTTPException):
+        path = None
+    return found + ([path] if path else [])
+
+
+def chosen(path, folder):
+    """whether start-up art is the player's own pick: a picture from elsewhere, or one of banner_choices' banners"""
+    return bool(path) and (os.path.dirname(os.path.abspath(path)) != os.path.abspath(folder) or '_choice_' in os.path.basename(path))
 
 
 def steamgriddb(name, key, folder, title_id, base=SGDB, also=None):

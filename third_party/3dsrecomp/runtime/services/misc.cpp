@@ -586,17 +586,23 @@ namespace {
 std::atomic<int> extra_x, extra_y;  // -0x7FF..0x7FF
 std::atomic<u32> extra_buttons;     // 1 ZL, 2 ZR, 4 R
 std::atomic<u32> extra_live_buttons;  // latched separately so physical refreshes cannot erase scripted holds
+std::atomic<u32> extra_live_stick;    // scripted: 1 right, 2 left, 4 up, 8 down
 std::atomic<unsigned> extra_connections;
+std::atomic<bool> irrst_running;
+std::atomic<bool> extra_allowed{true};
 }  // namespace
 void hid_extra_pad(float x, float y, bool zl, bool zr, bool r) {
     extra_x = std::isfinite(x) ? (int)(std::clamp(x, -1.0f, 1.0f) * 0x7FF) : 0;
     extra_y = std::isfinite(y) ? (int)(std::clamp(y, -1.0f, 1.0f) * 0x7FF) : 0;
     extra_buttons = (zl ? 1u : 0u) | (zr ? 2u : 0u) | (r ? 4u : 0u);
 }
-bool extra_pad_connected() { return extra_connections != 0; }
+// A mod on an old 3DS's game reads ir:rst for the C-stick alone: ZL and ZR stay L and R there too
+bool extra_pad_connected() { return extra_connections != 0 || (extra_allowed && irrst_running && g_game.new3ds); }
+void extra_pad_allow(bool on) { extra_allowed = on; }
 void hid_extra_pad_live(u32 buttons) {
     extra_live_buttons = (buttons & (1u << 14) ? 1u : 0u) | (buttons & (1u << 15) ? 2u : 0u) |
                          (buttons & (1u << 8) ? 4u : 0u);
+    extra_live_stick = buttons >> 24 & 15;
 }
 
 // Circle Pad Pro over ir:USER: status at 0, receive info at 0x10, descriptors at 0x20, then packet data.
@@ -787,13 +793,15 @@ struct Ir : Service {
             ipc.ok();
             break;
         }
-        case 0x0006:  // RequireConnection(device): the Circle Pad Pro (1) answers at once
+        case 0x0006: {  // RequireConnection(device): the Circle Pad Pro (1) answers at once, unless the player left it out of the build
             if ((ipc[0] & 0xffff) != 0x40) { ipc.result(RES_INVALID_COMBINATION); break; }
             if (!mapped()) { ipc.result(RES_INVALID_ADDRESS); break; }
-            if ((ipc[1] & 0xFF) != 1) stop();
-            status((ipc[1] & 0xFF) == 1 ? 2 : 1);
+            const bool answers = (ipc[1] & 0xFF) == 1 && extra_allowed;
+            if (!answers) stop();
+            status(answers ? 2 : 1);
             ipc.ok();
             break;
+        }
         case 0x0009:  // Disconnect
             if (ipc[0] & 0xffff) { ipc.result(RES_INVALID_COMBINATION); break; }
             status(0, connected);
@@ -849,6 +857,68 @@ struct Ir : Service {
         }
     }
 };
+
+// ir:rst: the New 3DS's own C-stick, ZL and ZR through shared memory, laid out as HID's pad. For the games made only for that console,
+// and for code mods (OoT3D's free camera), which ask for it on any.
+struct IrRst : Service {
+    SERVICE_CHECKPOINT(IrRst, shm, event, last, running)
+    using Service::Service;
+    std::shared_ptr<SharedMem> shm;
+    std::shared_ptr<Event> event = make_event(ONESHOT, "ir:rst");
+    u32 last = 0;
+    bool running = false;
+    void update() {  // (kernel lock held)
+        irrst_running = running;  // (here, so a loaded state sets it too)
+        if (!running || !shm) return;
+        const u32 b = shm->backing, held = extra_allowed ? extra_buttons | extra_live_buttons : 0, stick = extra_allowed ? extra_live_stick.load() : 0;
+        // The circle pad's range. A worn stick's rest stays at 0: a camera would drift
+        int x = extra_x * 156 / 0x7FF, y = extra_y * 156 / 0x7FF;
+        if (!extra_allowed || x * x + y * y < 16 * 16) x = y = 0;
+        if (stick & 3) x = stick & 1 ? 156 : -156;
+        if (stick & 12) y = stick & 4 ? 156 : -156;
+        const u32 keys = (held & 1 ? 1u << 14 : 0) | (held & 2 ? 1u << 15 : 0) | (x >= 41 ? 1u << 24 : 0) | (x <= -41 ? 1u << 25 : 0) |
+                         (y >= 41 ? 1u << 26 : 0) | (y <= -41 ? 1u << 27 : 0);
+        const u32 index = (r32(b + 0x10) + 1) % 8, e = b + 0x18 + index * 0x10;
+        if (!index) {
+            w64(b + 8, r64(b));
+            w64(b, system_tick());
+        }
+        w32(e, keys);
+        w32(e + 4, keys & ~last);
+        w32(e + 8, last & ~keys);
+        w16(e + 12, (u16)x);
+        w16(e + 14, (u16)y);
+        w32(b + 0x10, index);
+        last = keys;
+        event->signal();
+    }
+    void handle(IPC &ipc) override {
+        switch (ipc.cmd()) {
+        case 0x0001:  // GetHandles
+            if (!shm) {
+                shm = std::make_shared<SharedMem>();
+                shm->name = "ir:rst";
+                shm->size = 0x98;
+                shm->backing = mem::hle_alloc(0x1000);
+            }
+            ipc.ok(1, 3);
+            ipc.handles(2, {shm, event});
+            break;
+        case 0x0002:  // Initialize(period in ms, raw C-stick): the pad's own rate is close enough
+            running = irrst_running = true;
+            ipc.ok();
+            break;
+        case 0x0003:  // Shutdown
+            running = irrst_running = false;
+            ipc.ok();
+            break;
+        default:
+            unimplemented(ipc);
+        }
+    }
+};
+static std::shared_ptr<IrRst> ir_rst;
+void irrst_update() { if (ir_rst) ir_rst->update(); }
 
 // ir:u is the raw infrared protocol, not the Circle Pad Pro service. Retain its idle event stub separately.
 struct Iru : Service {
@@ -1169,6 +1239,7 @@ void register_misc() {
     register_service(std::make_shared<Mic>("mic:u"));
     register_service(std::make_shared<Ir>("ir:USER"));
     register_service(std::make_shared<Iru>("ir:u"));
+    register_service(ir_rst = std::make_shared<IrRst>("ir:rst"));
 #ifdef __WIIU__
     if (!register_room_uds())
 #endif

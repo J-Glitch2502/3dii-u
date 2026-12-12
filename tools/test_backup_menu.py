@@ -90,9 +90,15 @@ int main(int argc, char **argv) {
     constexpr u32 ab = VPAD_BUTTON_A | VPAD_BUTTON_B;
     constexpr u32 triggers = VPAD_BUTTON_ZL | VPAD_BUTTON_ZR;
     CHECK(overlay_pressed(VPAD_BUTTON_STICK_L, VPAD_BUTTON_STICK_L));
-    CHECK(overlay_pressed(VPAD_BUTTON_ZR, triggers));
+    CHECK(!overlay_pressed(VPAD_BUTTON_ZR, triggers));  // a 3DS game's L and R too (Mario Kart 7: drift and item): not the default any more
     CHECK(!overlay_pressed(VPAD_BUTTON_ZR, VPAD_BUTTON_ZR));
     CHECK(!overlay_pressed(0, triggers));
+    {
+        constexpr menu_shortcut::Button z[] = {{"ZL", VPAD_BUTTON_ZL}, {"ZR", VPAD_BUTTON_ZR}};
+        overlay_combo = menu_shortcut::parse("ZL+ZR", z);  // still there as a chosen shortcut
+        CHECK(overlay_combo == triggers && overlay_pressed(VPAD_BUTTON_ZR, triggers) && !overlay_pressed(VPAD_BUTTON_STICK_L, VPAD_BUTTON_STICK_L));
+        overlay_combo = 0;
+    }
     for (auto invalid : {"", "A", "A+A", "A+B+C", "A+X", "A+"})
         CHECK(menu_shortcut::parse(invalid, keys) == 0);
     overlay_combo = menu_shortcut::parse("B+A", keys);
@@ -201,17 +207,29 @@ int main(int argc, char **argv) {
     CHECK(rows.keyboard == rows.smooth + 1 && rows.keyboard < rows.states);
     g_settings = Settings{};
     tap(rows.keyboard);
-    CHECK(menu_item == rows.keyboard && g_settings.keyboard == 0);
-    for (int want : {1, 2, 0, 1}) {
+    CHECK(menu_item == rows.keyboard && g_settings.keyboard == 1);  // the Wii U's own keyboard by default
+    for (int want : {2, 0, 1, 2}) {
         settings_due = false; menu_input(VPAD_BUTTON_RIGHT, 0);
         CHECK(g_settings.keyboard == want && settings_due);
     }
     menu_input(VPAD_BUTTON_LEFT, 0); menu_input(VPAD_BUTTON_LEFT, 0);
-    CHECK(g_settings.keyboard == 2);
-    settings_save();
+    CHECK(g_settings.keyboard == 0);
+    settings_save();  // the overlay, chosen: kept
     g_settings = Settings{}; settings_load();
-    CHECK(g_settings.keyboard == 2);
-    g_settings.keyboard = 0;
+    CHECK(g_settings.keyboard == 0);
+    {  // a settings.ini from before: keyboard=0 was written whether chosen or not, and goes to the new default
+        FILE *old = fopen(settings_path().c_str(), "w");
+        fputs("keyboard=0\n", old);
+        fclose(old);
+        g_settings = Settings{}; settings_load();
+        CHECK(g_settings.keyboard == 1);
+        old = fopen(settings_path().c_str(), "w");
+        fputs("keyboard=2\n", old);
+        fclose(old);
+        g_settings = Settings{}; settings_load();
+        CHECK(g_settings.keyboard == 2);
+    }
+    g_settings.keyboard = 1;
 
     tap(rows.restart);
     CHECK(menu_item == rows.restart && menu_confirm == -1 && !menu_restart);

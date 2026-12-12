@@ -246,7 +246,7 @@ ApplicationWindow {
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 6
-                    Button { text: "Mod (.zip)..."; Layout.preferredWidth: 150; enabled: !win.busy; onClicked: app.hasGame ? app.chooseMod("zip") : app.chooseGame() }
+                    Button { text: "Mod (file)..."; Layout.preferredWidth: 150; enabled: !win.busy; onClicked: app.hasGame ? app.chooseMod("zip") : app.chooseGame() }
                     Button { text: "Mod (folder)..."; enabled: !win.busy; onClicked: app.hasGame ? app.chooseMod("folder") : app.chooseGame() }
                     TextField { readOnly: true; Layout.fillWidth: true; text: app.modText }
                     Button { text: "Remove"; visible: app.hasMod; enabled: !win.busy; onClicked: app.removeExtra("mod") }
@@ -255,7 +255,40 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     wrapMode: Text.WordWrap
                     opacity: 0.85
-                    text: "Mods made for Luma on a 3DS work: a .zip or a folder with luma/titles/<title id>/ inside. Plugins (.3gx) aren't supported."
+                    text: "Mods for Luma3DS, Azahar or Citra, texture packs, loose files of the game and .xdelta patches work. Plugins (.3gx) don't."
+                }
+                CheckBox { visible: app.hasMod; text: "Separate game on the Wii U, next to the normal one and with its own save"; checked: app.separateMod; onClicked: app.setSeparateMod(checked) }
+                CheckBox { visible: app.hasMod && app.separateMod; text: "Start with a copy of the normal game's save, if the modded game has none yet"; checked: app.vanillaSave; onClicked: app.setVanillaSave(checked) }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 6
+                    Button { text: app.storeState === "" ? "Mods from GameBanana..." : "Close GameBanana"; enabled: app.hasGame; onClicked: app.storeState === "" ? app.openStore() : app.closeStore() }
+                    TextField { id: storeFind; visible: app.storeGame !== ""; placeholderText: "Search mods"; text: app.storeSearch; onAccepted: app.searchStore(text) }
+                    Button { text: "Another game"; visible: app.storeState === "done" || app.storeState === "failed"; enabled: !app.storeBusy; onClicked: app.findStoreGame() }
+                    Button { text: "<"; visible: app.storeState === "done" && app.storePage > 1; enabled: !app.storeBusy; onClicked: app.turnStorePage(-1) }
+                    Button { text: ">"; visible: app.storeState === "done" && app.storeMore; enabled: !app.storeBusy; onClicked: app.turnStorePage(1) }
+                    Button { text: "Stop"; visible: app.storeBusy; onClicked: app.stopStore() }
+                    Label {
+                        Layout.fillWidth: true; elide: Text.ElideRight
+                        text: app.storeState === "looking" ? "Looking..." : app.storeText ? app.storeText : app.storeState === "games" ? (app.storeGames.length > 0 ? "Which game is it on GameBanana?" : "GameBanana doesn't have this game.")
+                              : app.storeState === "done" && app.storeMods.length === 0 ? "No mods found." : app.storeGame
+                    }
+                }
+                ScrollView {
+                    visible: app.storeState === "games" || app.storeState === "done"
+                    Layout.fillWidth: true; Layout.preferredHeight: 150
+                    ListView {
+                        clip: true
+                        model: app.storeState === "games" ? app.storeGames : app.storeFiles.length > 0 ? app.storeFiles : app.storeMods
+                        delegate: RowLayout {
+                            required property var modelData
+                            Button {
+                                text: app.storeState === "games" ? "Choose" : "Add"; enabled: !app.storeBusy
+                                onClicked: app.storeState === "games" ? app.pickStoreGame(modelData.id) : app.storeFiles.length > 0 ? app.addStoreFile(modelData.id) : app.addStoreMod(modelData.id)
+                            }
+                            Label { text: modelData.file ? modelData.file + "  (" + modelData.text + ")" : modelData.by ? modelData.name + "  (" + modelData.by + ")" : modelData.name }
+                        }
+                    }
                 }
                 Item { Layout.fillHeight: true }
             }
@@ -263,6 +296,16 @@ ApplicationWindow {
             ColumnLayout {  // what the Wii U shows and plays while a game starts, and the GamePad's bezel while it plays
                 enabled: !win.busy
                 spacing: 8
+                RowLayout {
+                    Layout.fillWidth: true
+                    Label { text: "Name on the Wii U:" }
+                    TextField {
+                        Layout.fillWidth: true
+                        enabled: app.hasGame; text: app.ownName; maximumLength: 100
+                        placeholderText: app.separateMod && app.hasMod ? app.gameName + " (Modded)" : "The game's own name"
+                        onEditingFinished: { app.setOwnName(text); text = Qt.binding(() => app.ownName) }
+                    }
+                }
                 PathRow {
                     label: "Start-up art..."; text: app.artText; removable: app.hasArt
                     onChoose: app.hasGame ? app.chooseArt() : app.chooseGame()
@@ -272,6 +315,23 @@ ApplicationWindow {
                     label: "Wii U Menu icon..."; text: app.iconText; removable: app.hasIconArt
                     onChoose: app.hasGame ? app.chooseIcon() : app.chooseGame()
                     onRemove: app.removeIcon()
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    Button { text: "More icons"; enabled: app.hasGame && app.iconState !== "looking"; onClicked: app.findIconChoices() }
+                    Label { visible: app.iconState !== "" && app.iconChoices.length === 0; text: app.iconState === "looking" ? "Looking for pictures..." : "No pictures found. With a SteamGridDB key there are more." }
+                    ListView {
+                        Layout.fillWidth: true; Layout.preferredHeight: app.iconChoices.length > 0 ? 68 : 0
+                        orientation: ListView.Horizontal; clip: true; spacing: 6
+                        model: app.iconChoices
+                        delegate: Button {
+                            required property var modelData
+                            width: 68; height: 68; padding: 4
+                            Accessible.name: "Use this icon: " + modelData.source
+                            contentItem: Image { source: modelData.url; fillMode: Image.PreserveAspectFit; sourceSize.width: 128 }
+                            onClicked: app.pickIcon(modelData.path)
+                        }
+                    }
                 }
                 PathRow {
                     label: "GamePad art..."; text: app.padArtText; removable: app.hasPadArt
@@ -289,6 +349,12 @@ ApplicationWindow {
                     onRemove: app.removeBezel()
                 }
                 Button { text: "Restore the default art"; visible: app.artOwn; enabled: !win.busy; Layout.preferredWidth: 220; onClicked: app.findArt() }
+                RowLayout {
+                    enabled: app.hasGame
+                    Label { text: "Right stick as Circle Pad Pro (this game):" }
+                    RadioButton { text: "On"; checked: app.circlePadPro; onClicked: app.setCirclePadPro(true) }
+                    RadioButton { text: "Off"; checked: !app.circlePadPro; onClicked: app.setCirclePadPro(false) }
+                }
                 RowLayout {
                     Label { text: "In-game menu:" }
                     RadioButton { text: "On"; checked: app.gameMenu; onClicked: app.setGameMenu(true) }

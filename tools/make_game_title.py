@@ -175,7 +175,7 @@ _qt = None  # the application Qt draws text with, made once
 CONSOLE_ART = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'art', 'vc_console_3ds.png')
 
 
-def console_screens(art, smdh_path, released='', case_scan=False, top_screen=False, icon=None):
+def console_screens(art, smdh_path, released='', case_scan=False, top_screen=False, icon=None, name=None):
     """The start-up screens as the Wii U's Virtual Console draws a DS game's (the user's picture of one, 2026-11-14): "Virtual Console" at the
     top left, a large faint 3DS behind it all on the right (CONSOLE_ART), and across the middle a white band holding the game's picture, the
     console's name, the game's name from its SMDH, and released ("Released in Europe: 2011", say), or its publisher without one. The picture
@@ -185,7 +185,9 @@ def console_screens(art, smdh_path, released='', case_scan=False, top_screen=Fal
     global _qt
     from PySide6.QtCore import QRectF, Qt
     from PySide6.QtGui import QColor, QFont, QGuiApplication, QImage, QLinearGradient, QPainter, QPainterPath, QPen
-    if not QGuiApplication.instance() and sys.platform.startswith('linux') and not (os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY')):
+    if not QGuiApplication.instance() and (sys.platform == 'darwin' or sys.platform.startswith('linux')
+                                           and not (os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY'))):
+        # on a Mac, a build would put a second icon in the Dock
         os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')  # it only draws pictures: a Linux build over SSH or in a script has no screen
     _qt = QGuiApplication.instance() or QGuiApplication([sys.argv[0]])
     cover = QImage(art) if art else QImage()
@@ -199,7 +201,8 @@ def console_screens(art, smdh_path, released='', case_scan=False, top_screen=Fal
         cover = cover.copy(0, 0, max(1, round(cover.width() * 684 / 768)), cover.height())
     if top_screen and cover.height() > cover.width() * 0.9:  # both screens, the bottom one under the top: the top one, 5:3, alone
         cover = cover.copy(0, 0, cover.width(), round(cover.width() * 3 / 5))
-    name, publisher = smdh_names(smdh_path)
+    own_name, publisher = smdh_names(smdh_path)
+    name = name or own_name
     img = QImage(1280, 720, QImage.Format_RGB888)
     p = QPainter(img)
     p.setRenderHint(QPainter.Antialiasing)
@@ -293,14 +296,14 @@ def bezel_pixels(path):
 
 
 def make_title(title, game, rpx, shaders, title_id, name, product, archives=ARCHIVES, art=None, icon_art=None, style='picture', released='', case_scan=False,
-               pad_bezel=None, pad_art=None, boot_sound=None, screen_art=None, *, include_shaders=True):
+               pad_bezel=None, pad_art=None, boot_sound=None, screen_art=None, *, include_shaders=True, screen_name=None):
     """title: the folder to make. game: the unpacked game (exheader.bin, code.bin, romfs.bin, exefs/icon.bin). rpx and shaders: what the build made.
     art: a picture for the start-up screens. The Wii U Menu icon uses the game's SMDH with Virtual Console bands unless icon_art supplies
     a complete custom icon (shown as supplied, without bands). style: 'picture' shows art as it is on the start-up screens,
     'console' lays it out as the Wii U's Virtual Console shows a game (console_screens), with released ("Released in Europe: 2011") under its name; case_scan says art is a GameTDB case scan.
     pad_art: a picture of its own for the GamePad's start-up screen, shown as it is. boot_sound: the game's own start-up sound (a .btsnd,
     tools/make_boot_sound.py), in place of the one this PC has for every game. screen_art: the game's title screen (covers.title_screen), the
-    Virtual Console's picture in its screens in place of art."""
+    Virtual Console's picture in its screens in place of art. screen_name: what those screens call the game, its own name otherwise."""
     # Reject a title's content directory passed as system archives. Copying it
     # after the game files would silently replace this game's code and header.
     reserved = {'exheader.bin', 'code.bin', 'romfs.bin', 'exefs_icon.bin', 'shaders.gsh', 'shaders.idx', 'live.txt'}
@@ -335,9 +338,9 @@ def make_title(title, game, rpx, shaders, title_id, name, product, archives=ARCH
     screens = None
     if style == 'console':
         if screen_art:
-            screens = console_screens(screen_art, icon_bin, released, top_screen=True)
+            screens = console_screens(screen_art, icon_bin, released, top_screen=True, name=screen_name)
         if screens is None:
-            screens = console_screens(art, icon_bin, released, case_scan, icon=icon)
+            screens = console_screens(art, icon_bin, released, case_scan, icon=icon, name=screen_name)
     for tga, w, h, bpp, picture in (('iconTex.tga', 128, 128, 32, icon_art), ('bootDrcTex.tga', 854, 480, 24, art), ('bootTvTex.tga', 1280, 720, 24, art)):
         rows = screens[tga] if screens and tga in screens else art_pixels(picture, w, h, (0, 0, 0)) if picture else None
         if rows:
@@ -360,11 +363,14 @@ def make_title(title, game, rpx, shaders, title_id, name, product, archives=ARCH
             print(f"the sound {boot_sound} can't be used ({e}): the one for every game is used")
     if sound is None and os.path.isfile(every_game):
         sound = open(every_game, 'rb').read()
-    if sound is not None:
-        with open(os.path.join(meta_dir, 'bootSound.btsnd'), 'wb') as f:
-            f.write(sound)
-    elif os.path.exists(os.path.join(meta_dir, 'bootSound.btsnd')):
+    # In content/, where the game plays it itself as it starts (port/wiiu/audio_wiiu.cpp's play_boot_sound): the Wii U Menu plays a title's
+    # meta/bootSound.btsnd only while its start-up screen shows, which the game leaves within a moment, and Cemu only when asked, so
+    # neither was heard. None in meta/: the Menu would start it, cut it off, and the game start it again.
+    if os.path.exists(os.path.join(meta_dir, 'bootSound.btsnd')):
         os.remove(os.path.join(meta_dir, 'bootSound.btsnd'))
+    if sound is not None:
+        with open(os.path.join(title, 'content', 'boot_sound.btsnd'), 'wb') as f:
+            f.write(sound)
     shutil.copyfile(os.path.join(TEMPLATE, 'meta', 'bootMovie.h264'), os.path.join(meta_dir, 'bootMovie.h264'))
     meta = open(os.path.join(TEMPLATE, 'meta', 'meta.xml'), encoding='utf-8', newline='').read()
     xml_name = name.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;').replace('"', '&quot;')
@@ -377,7 +383,7 @@ def make_title(title, game, rpx, shaders, title_id, name, product, archives=ARCH
     meta = meta.replace('<common_save_size type="hexBinary" length="8">0000000000000000<', '<common_save_size type="hexBinary" length="8">0000000001000000<')
     # Mario Maker creates 221 course files of up to 256 KiB each. Leave room
     # for filesystem overhead and rewrites during save quota flushes.
-    account_save_size = 0x04000000 if title_id.upper() in ('000500003D001A04', '000500001D1A0400') else 0x00800000
+    account_save_size = 0x04000000 if title_id.upper() in ('000500003D001A04', '000500001D1A0400', '000500001C1A0400') else 0x00800000
     account_save = f'<account_save_size type="hexBinary" length="8">{account_save_size:016X}<'
     meta = meta.replace('<account_save_size type="hexBinary" length="8">0000000000000000<', account_save)
     assert '<common_save_size type="hexBinary" length="8">0000000001000000<' in meta and account_save in meta

@@ -1,0 +1,24 @@
+diff --git a/src/gallium/drivers/r600/sfn/sfn_optimizer.cpp b/src/gallium/drivers/r600/sfn/sfn_optimizer.cpp
+index 31b4306..a55017b 100644
+--- a/src/gallium/drivers/r600/sfn/sfn_optimizer.cpp
++++ b/src/gallium/drivers/r600/sfn/sfn_optimizer.cpp
+@@ -39,6 +39,7 @@
+ #include "sfn_virtualvalues.h"
+ 
+ #include <sstream>
++#include <vector>
+ 
+ namespace r600 {
+ 
+@@ -360,7 +361,10 @@ CopyPropFwdVisitor::visit(AluInstr *instr)
+    auto src = instr->psrc(0);
+    auto dest = instr->dest();
+ 
+-   for (auto& i : dest->uses()) {
++   /* replace_source() removes this instruction from dest's use set, so walk a copy: erasing the current element
++    * invalidates the iterator (libc++ on macOS crashes on it, libstdc++ only gets away with it by luck). */
++   std::vector<Instr *> uses(dest->uses().begin(), dest->uses().end());
++   for (auto i : uses) {
+       /* SSA can always be propagated, registers only in the same block
+        * and only if they are assigned in the same block */
+       bool can_propagate = dest->has_flag(Register::ssa);

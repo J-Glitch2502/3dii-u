@@ -238,6 +238,12 @@ def gsp_lcd():
                                '-static', ROOT + '/tools/test_gsp_lcd.cpp', '-lpthread', '-o', exe], [exe]]
 
 
+def tex_pack():
+    exe = build3ds.WORK + '/selftest/test_tex_pack.exe'
+    os.makedirs(os.path.dirname(exe), exist_ok=True)
+    return [build3ds.HOST_CXX + ['-std=c++20', '-O1', '-static', ROOT + '/tools/test_tex_pack.cpp', '-lpthread', '-o', exe], [exe]]
+
+
 def ir_ipc():
     exe = build3ds.WORK + '/selftest/test_ir.exe'
     os.makedirs(os.path.dirname(exe), exist_ok=True)
@@ -293,9 +299,11 @@ def main():
         'generated object cache': [[py, ROOT + '/tools/test_generated_objects.py']],
         'camera': camera(),
         'compiler policy': [[py, ROOT + '/builder/test_compiler_policy.py']],
+        'mods': [[py, ROOT + '/builder/test_mods.py'], [py, ROOT + '/builder/test_modsite.py']],
         'trial tools': [[py, ROOT + '/tools/test_trial_tools.py']],
         'homebrew dev publisher': [[py, ROOT + '/tools/test_ftp_homebrew_dev.py']],
         'homebrew packaging': [[py, ROOT + '/builder/test_homebrew.py']],
+        'texture packs': tex_pack(),
         'vertex arrays': vertex_arrays(),
         'vertex cache': [[py, ROOT + '/tools/test_vertex_cache.py'], [py, ROOT + '/tools/test_native_immediate.py']],
         'Wii U vertex worker scheduling': [[py, ROOT + '/tools/test_wiiu_pool_idle.py']],

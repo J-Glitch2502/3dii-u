@@ -31,6 +31,7 @@ bool transfer_source(const Surface&){return false;}
 u64 use_counter=2000;
 bool state_sent_valid=true,state_lost=false;
 void (*GfxHeapFreeMEM1)(void*);
+namespace wiiu { bool menu_open() { return false; } }  // the menu keeps the targets of its pictures (menu_shot)
 PIN
 EVICT
 int main() {
