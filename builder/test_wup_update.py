@@ -53,6 +53,22 @@ class UpdateTests(unittest.TestCase):
   u.remember_base(manifest,base,0x000500001d054500,inputs=inputs,contract='a'*64)
   return base,manifest
 
+ def test_mk7_hints_come_with_an_update_to_an_older_base(self):
+  # a base built before the Mario Kart 7 streaming hints: its update carries them, and the base check doesn't count them as a changed asset
+  import json
+  with tempfile.TemporaryDirectory() as d:
+   root=Path(d);base,manifest=self.fixture(root)
+   (base/'content/course-music-ranges.txt').write_text('100 20 200 40 300 40\n')
+   (base/'content/per-file-read-ahead').touch()
+   out=root/'update'
+   u.make_update(base,out,'binary',base_manifest=manifest,contract='a'*64)
+   self.assertEqual((out/'content/course-music-ranges.txt').read_text(),'100 20 200 40 300 40\n')
+   self.assertTrue((out/'content/per-file-read-ahead').is_file())
+   self.assertFalse((out/'content/romfs.bin').exists())
+   links=json.loads((out/'.3dii-base-links.json').read_text())['files']
+   self.assertIn('romfs.bin',links)
+   self.assertNotIn('course-music-ranges.txt',links)
+
  def test_update_payload_settings_links_and_roundtrip(self):
   import json,subprocess
   with tempfile.TemporaryDirectory() as d:

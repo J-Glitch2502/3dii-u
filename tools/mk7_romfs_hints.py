@@ -94,21 +94,34 @@ def music_rows(files):
     return sorted(rows)
 
 
+HINT_FILES = ("course-music-ranges.txt", "per-file-read-ahead")
+
+
+def write_hints(content, *, read_ahead=False, romfs=None):
+    """the hints beside the game's romfs.bin in a title's content folder; the number of course archives. ValueError for a RomFS that isn't
+    Mario Kart 7's as this knows it (a build goes on without them)"""
+    content = Path(content)
+    try:
+        rows = music_rows(index_romfs(Path(romfs) if romfs is not None else content / "romfs.bin"))
+    except (struct.error, RecursionError) as error:
+        raise ValueError("invalid Mario Kart 7 RomFS metadata") from error
+    (content / HINT_FILES[0]).write_text("".join(" ".join(f"{value:x}" for value in row) + "\n" for row in rows),
+                                         encoding="ascii", newline="\n")
+    if read_ahead:
+        (content / HINT_FILES[1]).touch()
+    return len(rows)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("content", type=Path, help="staged content directory containing romfs.bin")
     parser.add_argument("--read-ahead", action="store_true", help="enable bounded per-file read-ahead")
     args = parser.parse_args()
     try:
-        rows = music_rows(index_romfs(args.content / "romfs.bin"))
-    except (ValueError, OSError, struct.error, RecursionError) as error:
+        count = write_hints(args.content, read_ahead=args.read_ahead)
+    except (ValueError, OSError) as error:
         parser.exit(1, f"{error}\n")
-    (args.content / "course-music-ranges.txt").write_text(
-        "".join(" ".join(f"{value:x}" for value in row) + "\n" for row in rows), encoding="ascii"
-    )
-    if args.read_ahead:
-        (args.content / "per-file-read-ahead").touch()
-    print(f"Indexed {len(rows)} Mario Kart 7 course archives")
+    print(f"Indexed {count} Mario Kart 7 course archives")
 
 
 if __name__ == "__main__":

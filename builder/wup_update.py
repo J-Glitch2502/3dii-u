@@ -161,11 +161,16 @@ def read_manifest(path, base_id):
         raise ValueError('Choose the matching .base.json saved beside a full WUP build made with this Builder. Older shader-size inventories cannot verify a base; rebuild the full base once.') from error
 
 
+GENERATED = ('course-music-ranges.txt', 'per-file-read-ahead')  # tools/mk7_romfs_hints.py HINT_FILES
+
+
 def verify_base(title, record, parts, *, inputs=None, contract=None):
     if inputs is not None and inputs != record['inputs']:
         raise ValueError('The game/update/DLC selection differs from the base build. Choose its matching inputs or make a new full WUP base.')
     current = _content(title)
-    assets = lambda files: {n:v for n,v in files.items() if n not in SHADER_FILES and not n.startswith('save_import/')}
+    # (Mario Kart 7's streaming hints are made with each build from the game's RomFS, which the base check already compares: a base
+    # from before them gets them with its update)
+    assets = lambda files: {n:v for n,v in files.items() if n not in SHADER_FILES and n not in GENERATED and not n.startswith('save_import/')}
     expected, actual = assets(record['content']), assets(current)
     differences = sorted(n for n in expected.keys()|actual.keys() if expected.get(n)!=actual.get(n))
     if differences:
@@ -253,6 +258,8 @@ def make_update(source, destination, parts='both', version=None, now=None, *, ba
             for name in ('shaders.gsh','shaders.idx','fallback-shaders.bin'):
                 file=source/'content'/name
                 if file.is_file(): shutil.copy2(file,out/'content'/name)
+        for name in GENERATED:
+            if (source/'content'/name).is_file(): shutil.copy2(source/'content'/name, out/'content'/name)
         # Options belong to this update, including explicit defaults that can
         # override an old base's presence-only no_menu flag or custom shortcut.
         for name in ('language.txt','menu_shortcut.txt','vanilla_save.txt'):

@@ -4,6 +4,7 @@
 // nn_save and nn_act come from OSDynLoad, as the sockets do in net_console.cpp: the game's imports stay as they are, and a failure here reaches the PC and the screen instead of hanging the boot.
 // What's written there only becomes permanent when it's flushed: after a power-off the system goes back to the last flush.
 #include <coreinit/dynload.h>
+#include <nn/save/save.h>
 #include <coreinit/filesystem.h>
 #include <coreinit/time.h>
 #include <fcntl.h>
@@ -173,6 +174,17 @@ bool write_out_all() {
 }  // namespace
 
 namespace wiiu {
+// nn_save's shared-data lookups, from the reference save_mount keeps. In Cemu, taking nn_save again and letting it go (as the Mii lookups
+// did) unloaded it and took /vol/save with it: a game's first save couldn't be made (Luigi's Mansion: Dark Moon's format failed)
+static decltype(&SAVEGetSharedSaveDataPath) shared_save_lookup;
+static decltype(&SAVEGetSharedDataTitlePath) shared_title_lookup;
+bool shared_save_path(u64 title, const char *name, char *path, u32 size) {
+    return shared_save_lookup && shared_save_lookup(title, name, path, size) == SAVE_STATUS_OK;
+}
+bool shared_title_path(u64 title, const char *name, char *path, u32 size) {
+    return shared_title_lookup && shared_title_lookup(title, name, path, size) == SAVE_STATUS_OK;
+}
+
 void save_mount() {
     OSDynLoad_Module m;
     const int loaded = OSDynLoad_Acquire("nn_save.rpl", &m);
@@ -185,6 +197,8 @@ void save_mount() {
     OSDynLoad_FindExport(m, OS_DYNLOAD_EXPORT_FUNC, "SAVEInitSaveDir", (void **)&init_dir);
     OSDynLoad_FindExport(m, OS_DYNLOAD_EXPORT_FUNC, "SAVEInitCommonSaveDir", (void **)&init_common);
     OSDynLoad_FindExport(m, OS_DYNLOAD_EXPORT_FUNC, "SAVEFlushQuota", (void **)&flush_quota);
+    OSDynLoad_FindExport(m, OS_DYNLOAD_EXPORT_FUNC, "SAVEGetSharedSaveDataPath", (void **)&shared_save_lookup);
+    OSDynLoad_FindExport(m, OS_DYNLOAD_EXPORT_FUNC, "SAVEGetSharedDataTitlePath", (void **)&shared_title_lookup);
     if (!init || !init_dir) {
         note("save storage: nn_save lacks what it needs");
         return;

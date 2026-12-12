@@ -30,6 +30,9 @@ bool av_timing_enabled();
 const std::string &data_dir();
 // save_storage.cpp. Mount before anything goes near data_dir. A change to a save makes it dirty, and the card thread flushes it.
 void save_mount();
+// a shared save's or a system title's shared data path ("/vol/..."), through the nn_save save_mount loaded; false before it or on an error
+bool shared_save_path(u64 title, const char *name, char *path, u32 size);
+bool shared_title_path(u64 title, const char *name, char *path, u32 size);
 void save_dirty();
 void save_flush(bool now);
 long save_write(int fd, const void *data, u32 len, u64 at);

@@ -182,6 +182,8 @@ def tool(name):
     return module
 
 
+MK7_TITLES = (0x0004000000030800,)  # Mario Kart 7 (USA), the one the runtime reads them for (services/fs.cpp load_course_music_index)
+
 MENU_BUTTONS = ('L', 'R', 'ZL', 'ZR', 'L Stick', 'R Stick', 'A', 'B', 'X', 'Y', 'Plus', 'Minus',
                 'D-Pad Up', 'D-Pad Down', 'D-Pad Left', 'D-Pad Right')
 
@@ -721,12 +723,12 @@ def build(a):
             print('code entries: what this game\'s tested builds found', flush=True)
         else:
             env = dict(os.environ, RECOMP_CRO_BASE=b3.CRO_BASE)
-            for tool in ('find_entries.py', 'cro_entries.py'):
-                r = subprocess.run([sys.executable, os.path.join(ROOT, 'tools', tool), g.dir] + (['--write'] if tool == 'find_entries.py' else []), env=env,
+            for script in ('find_entries.py', 'cro_entries.py'):
+                r = subprocess.run([sys.executable, os.path.join(ROOT, 'tools', script), g.dir] + (['--write'] if script == 'find_entries.py' else []), env=env,
                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace')
                 print(r.stdout.strip()[-300:], flush=True)
                 if r.returncode:
-                    fail(f'{tool} failed')
+                    fail(f'{script} failed')
 
     args = types.SimpleNamespace(jobs=a.jobs, force=False, extra_flags='-DRECOMP_CLASSIC_MENU' if a.menu_style == 'classic' else None, only=None, opt=None)
     original_stdout = sys.stdout
@@ -810,6 +812,16 @@ def build(a):
     title_name = clean_name(a.name)
     make_title(game_dir, out, info, a.art, a.icon_art, a.art_style, released, case_scan, a.pad_bezel, a.pad_art, a.boot_sound, title_shot,
                language=a.language, include_shaders=need_shaders, title_name=title_name)
+    if game.title_id in MK7_TITLES:  # the runtime reads the next course's music ahead with these (services/fs.cpp): races hitched without
+        mk7 = tool('mk7_romfs_hints')
+        content = os.path.join(out, 'title', 'content')
+        try:
+            print(f'Indexed {mk7.write_hints(content, read_ahead=True)} Mario Kart 7 courses for reading their music ahead', flush=True)
+        except (OSError, ValueError) as error:
+            for name in mk7.HINT_FILES:
+                if os.path.exists(os.path.join(content, name)):
+                    os.remove(os.path.join(content, name))
+            print(f'Mario Kart 7 streaming hints left out: {error}', flush=True)
     if a.save:
         import saves
         try:

@@ -35,5 +35,7 @@ The first version for Mac, and mods are here: give a game mods straight from the
 - Builds failed for Windows user names with accents or other alphabets (José, Łukasz, 山田). They work now.
 - The Linux app couldn't reach GitHub or GameBanana on some distributions (Manjaro): it uses the system's own certificates now.
 - The "Wii U" keyboard choice always fell back to the GamePad overlay.
+- **Mario Kart 7 (USA):** races hitch less when the next course's music loads. The Builder now gives the game what it needs to read the music ahead. Rebuild the game to get it; an update build adds it to an older install too.
+- **In Cemu,** some games couldn't make their first save (Luigi's Mansion: Dark Moon stopped with a format error). The Wii U itself wasn't affected.
 
 After the update the Builder shows a short "What's new" once.

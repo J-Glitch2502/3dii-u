@@ -1,4 +1,5 @@
 #include "mii_face.h"
+#include "wiiu.h"
 
 #ifdef RECOMP_FFL_TRIAL
 #include <coreinit/cache.h>
@@ -68,9 +69,9 @@ u32 gpu_float(float value) {
     return __builtin_bswap32(bits);
 }
 
-bool load_archive(decltype(&SAVEGetSharedDataTitlePath) path, FFLResourceType type, const char *file) {
+bool load_archive(FFLResourceType type, const char *file) {
     char name[256] = "fs:";
-    if (path(0x0005001b10056000ull, file, name + 3, sizeof name - 3) != SAVE_STATUS_OK || name[3] != '/') return false;
+    if (!wiiu::shared_title_path(0x0005001b10056000ull, file, name + 3, sizeof name - 3) || name[3] != '/') return false;
     FILE *in = fopen(name, "rb");
     if (!in) return false;
     long size = fseek(in, 0, SEEK_END) == 0 ? ftell(in) : -1;
@@ -87,14 +88,8 @@ bool load_archive(decltype(&SAVEGetSharedDataTitlePath) path, FFLResourceType ty
 }
 
 bool load_archives() {
-    OSDynLoad_Module save;
-    if (OSDynLoad_Acquire("nn_save.rpl", &save) != OS_DYNLOAD_OK) return false;
-    decltype(&SAVEGetSharedDataTitlePath) path = nullptr;
-    OSDynLoad_FindExport(save, OS_DYNLOAD_EXPORT_FUNC, "SAVEGetSharedDataTitlePath", (void **)&path);
-    const bool ok = path && load_archive(path, FFL_RESOURCE_TYPE_MIDDLE, "FFLResMiddle.dat") &&
-                    load_archive(path, FFL_RESOURCE_TYPE_HIGH, "FFLResHigh.dat");
-    OSDynLoad_Release(save);
-    return ok;
+    // through the nn_save save_mount keeps (wiiu::shared_title_path): taking and releasing it here unloaded it in Cemu
+    return load_archive(FFL_RESOURCE_TYPE_MIDDLE, "FFLResMiddle.dat") && load_archive(FFL_RESOURCE_TYPE_HIGH, "FFLResHigh.dat");
 }
 
 bool allocate_surface(GX2Surface &surface, GX2SurfaceFormat format, GX2SurfaceUse use,
