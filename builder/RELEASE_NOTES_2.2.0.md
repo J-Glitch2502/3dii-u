@@ -1,41 +1,43 @@
-The first version for Mac, and mods are here: give a game mods straight from the Builder, or find them on GameBanana without leaving the window. A mod's code is recompiled with the game, so modded games play at full speed on your Wii U. Also new: games use the Wii U's own keyboard, start-up sounds play, and the game menu no longer takes ZL+ZR.
+3Dii U Builder 2.2.0 expands mod support, adds texture packs and GameBanana browsing, and improves memory handling in recompiled games. Rebuild an existing game with 2.2.0 to pick up the new runtime.
 
 ## Downloads
 
-- **Windows:** `3Dii-U-Builder-2.2.0-windows-2026-12-12.1.zip`. Already have the Builder? It offers this update by itself: press **Update**, then **Restart now**.
-- **Mac (new):** `3Dii-U-Builder-2.2.0-macos-2026-12-12.1.dmg`, for Macs with an Apple chip (M1 or newer) and macOS 13 or newer. Drag the app onto Applications and open it from there. macOS says it can't check the app, as it isn't signed with a paid Apple developer account: open System Settings › Privacy & Security, scroll down and press **Open Anyway**. You do this once. On a Mac the Builder doesn't update itself yet.
-- **Linux:** `3Dii-U-Builder-2.2.0-linux-2026-12-12.1.tar.gz`. Unpack it over the old folder or in a new one, and open `3Dii U Builder`. On Linux the Builder doesn't update itself yet.
+- **Windows.** Download `3Dii-U-Builder-2.2.0-windows-2026-12-12.2.zip` from the assets below. If you already use the Windows Builder, choose **Update**, then **Restart now**.
+- **macOS source build.** The source includes [build instructions](https://github.com/J-Glitch2502/3dii-u/blob/v2.2.0/builder/README.md) for Apple silicon Macs with macOS 13 or later.
 
-## New: mods
+## Mods and texture packs
 
-- **A Mods section for each game.** Add a mod as a file (`.zip`, `.7z`, `.rar`, `.xdelta`) or a folder, or drop it on the window. Turn each one on or off and choose the order: where two mods change the same file, the lower one wins. The Builder remembers a game's mods.
-- **Mods from GameBanana.** Under **More mods**, browse and search a game's mods on GameBanana and download them straight into its list. Only the game's name, your search and what you click go to the site. Mods marked for adult content, and files that failed GameBanana's virus check, aren't shown. Every download is checked against the size and checksum the site gives.
-- **Most kinds of mods work:**
-  - mods for Luma3DS (`luma/titles/<title id>/`), Azahar and Citra (`load/mods/<title id>/`);
-  - loose game files, which go where the game has a file like them;
-  - `.xdelta` patches to the whole game;
-  - code patches (`code.bin`, `.ips`, `.bps`), including mods that need more memory for their own code.
-- **Texture packs** made for Citra or Azahar (`tex1_*.png`). They are packed for the Wii U's GPU and shown in place of the game's own textures as it plays.
-- **Mods for your version of the game.** A mod with a folder for each version (`v1.0`, `v1.1`, …) gets the one for the version you build, with or without its update. The Builder warns when a mod was made for another version.
-- **A modded game as a separate game**, if you want: it is installed next to the normal one, with its own name, pictures, sound and save. The normal game's save can be copied over once.
-- **Checked when you add it.** Luma plugins (`.3gx`, like CTGP-7) change the game in memory while it plays, which a recompiled game never reads, so they can't be used. The Builder says so when you add one.
-- A game with a mod counts as untested in the compatibility list.
+- **Add more kinds of mods from the game’s Mods section.** Pick or drop a folder, a `.zip`, `.7z`, `.rar`, or an `.xdelta` patch. The Builder reads Luma3DS, Azahar, and Citra layouts, loose game files, and `code.bin`, IPS, and BPS code patches. It recompiles modded code alongside the game.
+- **Find mods on GameBanana.** Open **More mods** to browse, search, and download into the game’s mod list. The Builder checks each download’s size and checksum against GameBanana’s listing and filters adult listings and downloads that fail the site’s virus check.
+- **Match mods to your game version.** The Builder selects the matching folder in mods that ship multiple versions and warns about a version mismatch when it can read the game version. The order of enabled mods still determines which file wins when two mods replace it.
+- **Install a modded game beside the original.** A separate WUP install can have its own name, art, sound, and save. You can start it with a copy of the original game’s save.
+- **Use Citra and Azahar texture packs.** Add packs with supported `tex1_*` PNG or DDS textures. The Builder resizes and packs replacements for the Wii U GPU. The runtime loads them as needed and frees unused textures when memory is tight.
+- **The Builder rejects runtime-only Luma plugins** such as the `.3gx` used by CTGP-7. Modded builds are treated as untested in the compatibility list.
 
-## Also new
+## Wii U and Cemu
 
-- **Mac.** The Builder runs on Macs with an Apple chip: the same window and builds as on Windows and Linux.
-- **The Wii U keyboard.** When a game asks for text (a name, a message), it now opens the Wii U's own keyboard. The GamePad overlay and "Off" are still under **Keyboard** in the game's menu. A choice you made before is kept.
-- **Start-up sounds play.** A game's start-up sound now plays as it starts, on the Wii U and in Cemu. Rebuild a game to get it.
-- **The game menu opens with a click of the left stick.** ZL+ZR stays with the game, so drifting with an item in Mario Kart 7 no longer opens the menu. ZL+ZR can still be chosen under Settings › In-game menu.
-- **How did it play?** now asks whether you played on the Wii U, in Cemu or both.
-- **Your games** follows the compatibility list as it's updated, every hour.
+- **The Wii U keyboard is now the default.** The native keyboard had been falling back to the GamePad overlay because its working memory limit was too low. The overlay and **Off** are still available in the in-game menu. Cemu falls back to the overlay when the system keyboard is unavailable.
+- **Click the left stick to open the in-game menu.** ZL+ZR is free for game controls by default. You can re-enable that shortcut in Builder settings.
+- **Game start-up sounds play from the game itself.** Rebuild to hear the configured sound when the game launches.
+- **Mario Kart 7 preloads course music.** New builds and WUP update builds include read-ahead data for the American, European, and Japanese versions, intended to reduce stalls while music loads; Wii U frame-pacing results still need hardware confirmation.
+- **Fixed a Cemu first-save failure.** Shared Mii data lookups no longer unmount save storage. This fixes the first-save format error reported for *Luigi’s Mansion: Dark Moon*.
+- **Lower memory use during play.** The renderer limits how many draw states it keeps and frees idle graphics resources when memory gets tight. Finished game threads are cleaned up while existing handles and saved checkpoints still work. Graphics transfers also do less redundant work.
+- **Expanded shader discovery and precompilation.** The Builder detects shaders in LZ13-compressed assets and includes shader states recorded from the openings of *Pokémon Ultra Sun* and *Pokémon Ultra Moon*. Repeat Windows builds reuse completed shader compiler work.
+- **Improved startup service handling.** The runtime now handles the BOSS task-property requests made by *Ambassador Certificate* during startup.
 
-## Fixed
+## Builder and compatibility
 
-- Builds failed for Windows user names with accents or other alphabets (José, Łukasz, 山田). They work now.
-- The Linux app couldn't reach GitHub or GameBanana on some distributions (Manjaro): it uses the system's own certificates now.
-- The "Wii U" keyboard choice always fell back to the GamePad overlay.
-- **Mario Kart 7:** races hitch less when the next course's music loads. The Builder now gives the game what it needs to read the music ahead. Rebuild the game to get it; an update build adds it to an older install too.
-- **In Cemu,** some games couldn't make their first save (Luigi's Mansion: Dark Moon stopped with a format error). The Wii U itself wasn't affected.
+- Windows builds and Homebrew output use compatible short paths for accented and non-ASCII folder names. If Windows cannot supply a compatible path, the Builder explains how to choose another folder.
+- Linux builds of the Builder use the distribution’s trusted certificates, fixing HTTPS downloads on systems such as Manjaro. Start-up sound previews also work through the Builder’s Linux audio player.
+- GameTDB covers keep their full artwork when resized. The project now includes a [French README](https://github.com/J-Glitch2502/3dii-u/blob/v2.2.0/README.fr.md).
+- **How did it play?** accepts reports for Wii U, Cemu, or both. Approved community results feed the compatibility list, and the Builder refreshes library status hourly. The 2.2.0 **What’s new** screen is translated into the existing 12 languages.
 
-After the update the Builder shows a short "What's new" once.
+## Testing and credits
+
+- All 117 automated check groups passed across the full run and targeted reruns. In Cemu, the updated *Pokémon Ultra Sun* build reached a wild Yungoos battle, returned to the field, saved, and reloaded after restarting. The measured run had a median of 30.1 FPS. Earlier Cemu checks covered the opening of *Metroid: Samus Returns* at 1080p and outdoor gameplay in *Pokémon Ultra Moon*.
+- Thanks to **creeper88-boy** for the Builder, mod and texture support, macOS work, keyboard, start-up sound, and Mario Kart 7 changes. Thanks to **Coolguy5001** and **Mertoxx07** for graphics and memory work, **Clone-34242342 (Little_mac)** for the shader caching work, **supermafari007** for the cover-sizing approach, **CGdiego** for the BOSS service work, and **I-Playz-S** for the French README.
+- Thanks also to **syntcity** for the Builder’s design and art, **Walegy** for the Virtual Console-style icons, **sennecaelen**, **matte-oss**, **s58faster**, and everyone who submitted playtest reports. [Third-party credits and licenses](https://github.com/J-Glitch2502/3dii-u/blob/v2.2.0/THIRD_PARTY_LICENSES.md)
+
+## Before you update
+
+Rebuild games to receive runtime changes. This update does not establish that every game or mod works: the gameplay results above are from Cemu, and physical Wii U verification remains important. Native Mac and Linux 2.2.0 packages are not included in this Windows release.

@@ -580,7 +580,7 @@
   "After a build, tell the team how the game played on your Wii U or in Cemu. Approved reports update the compatibility list in every Builder.": "Po zbudowaniu powiedz zespołowi, jak gra działała na twoim Wii U lub w Cemu. Zatwierdzone zgłoszenia aktualizują listę kompatybilności w każdym Builderze.",
   "Keyboard choice": "Wybór klawiatury",
   "In a game's menu, the new Keyboard line picks the keyboard a game asks for: the GamePad overlay, the Wii U's own keyboard, or none.": "W menu gry nowa linia Keyboard wybiera klawiaturę, którą dostaje gra: nakładkę GamePada, własną klawiaturę Wii U albo żadną.",
-  "Give a game mods in its Mods section: for Luma3DS, Azahar or Citra, loose game files, .xdelta patches and texture packs. A mod's code is recompiled with the game, so it plays at full speed.": "Dodawaj mody do gry w jej sekcji Mody: dla Luma3DS, Azahar lub Citra, luźne pliki gry, łatki .xdelta i paczki tekstur. Kod moda jest rekompilowany razem z grą, więc działa ona z pełną prędkością.",
+  "Give a game mods in its Mods section: for Luma3DS, Azahar or Citra, loose game files, .xdelta patches and texture packs. A mod's code is recompiled with the game. Compatibility and performance depend on the game and mod.": "Dodawaj mody do gry w jej sekcji Mody: dla Luma3DS, Azahar lub Citra, luźne pliki gry, łatki .xdelta i paczki tekstur. Kod moda jest rekompilowany razem z grą. Zgodność i wydajność zależą od gry i moda.",
   "Mods from GameBanana": "Mody z GameBanana",
   "Under More mods, find a game's mods on GameBanana and download them straight into its list.": "W sekcji Więcej modów znajdź mody gry na GameBanana i pobierz je prosto na jej listę.",
   "Mods for your version": "Mody dla twojej wersji",
@@ -591,6 +591,6 @@
   "A game's start-up sound now plays as it starts, on the Wii U and in Cemu.": "Dźwięk startowy gry gra teraz przy jej uruchomieniu, na Wii U i w Cemu.",
   "Game menu button": "Przycisk menu gry",
   "The game menu opens with a click of the left stick, so ZL+ZR stays with the game (drifting in Mario Kart 7). ZL+ZR can still be chosen in Settings.": "Menu gry otwiera się kliknięciem lewej gałki, więc ZL+ZR zostaje dla gry (drift w Mario Kart 7). ZL+ZR wciąż można wybrać w Ustawieniach.",
-  "Now on Mac": "Teraz na Macu",
-  "3Dii U Builder runs on Macs with an Apple chip (M1 or newer) now, with the same window and builds. Its download is the .dmg on the releases page.": "3Dii U Builder działa teraz na Macach z chipem Apple (M1 lub nowszym), z tym samym oknem i kompilacjami. Do pobrania jest plik .dmg na stronie wydań."
+  "Mac source support": "Kompilacja ze źródeł na Macu",
+  "Build 3Dii U Builder from source on Apple silicon Macs (M1 or newer) with macOS 13 or later. Mac downloads will be listed on the releases page when available.": "3Dii U Builder można skompilować z kodu źródłowego na Macu z procesorem Apple (M1 lub nowszym) i systemem macOS 13 lub nowszym. Pliki do pobrania na Maca pojawią się na stronie wydań, gdy będą dostępne."
 }

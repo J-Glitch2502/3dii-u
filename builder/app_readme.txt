@@ -6,11 +6,11 @@
 
 NEW IN 2.2
 
-- Now on Mac. The Builder runs on Macs with an Apple chip (M1 or newer), macOS 13 or newer: the same window and builds. Its
-  download is the .dmg on the releases page.
+- Mac source support. Compile 3Dii U Builder from source on Apple silicon Macs (M1 or newer) with macOS 13 or later.
+  Mac downloads will be listed on the releases page when available.
 - Mods. Give a game mods in its Mods section: for Luma3DS, Azahar or Citra, loose game files, .xdelta patches and texture packs
-  made for Citra or Azahar. A mod's code is recompiled with the game, so it plays at full speed on the Wii U. Several mods go on in
-  the order you choose, and a modded game can be installed as a separate game, with its own save, next to the normal one.
+  made for Citra or Azahar. A mod's code is recompiled with the game. Compatibility and performance depend on the game and
+  mod. Set the order for multiple mods. You can install a modded game beside the original with its own save.
 - Mods from GameBanana. Under "More mods", find a game's mods on GameBanana and download them straight into its list.
 - Mods for your version. A mod with a folder for each version of the game (v1.0, v1.1, ...) gets the one for your build, and the
   Builder warns when a mod was made for another version.

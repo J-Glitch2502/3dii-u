@@ -580,7 +580,7 @@
   "After a build, tell the team how the game played on your Wii U or in Cemu. Approved reports update the compatibility list in every Builder.": "ビルドの後、Wii U や Cemu でゲームがどう動いたかをチームに伝えられます。承認された報告は、すべての Builder の互換性リストに反映されます。",
   "Keyboard choice": "キーボードの選択",
   "In a game's menu, the new Keyboard line picks the keyboard a game asks for: the GamePad overlay, the Wii U's own keyboard, or none.": "ゲームのメニューの新しい Keyboard の行で、ゲームが使うキーボードを選べます：GamePad のオーバーレイ、Wii U 本体のキーボード、またはなし。",
-  "Give a game mods in its Mods section: for Luma3DS, Azahar or Citra, loose game files, .xdelta patches and texture packs. A mod's code is recompiled with the game, so it plays at full speed.": "ゲームの「Mod」欄でModを追加できます：Luma3DS、Azahar、Citra用のMod、単体のゲームファイル、.xdeltaパッチ、テクスチャパック。Modのコードはゲームと一緒に再コンパイルされるので、フルスピードで動きます。",
+  "Give a game mods in its Mods section: for Luma3DS, Azahar or Citra, loose game files, .xdelta patches and texture packs. A mod's code is recompiled with the game. Compatibility and performance depend on the game and mod.": "ゲームの「Mod」欄でModを追加できます：Luma3DS、Azahar、Citra用のMod、単体のゲームファイル、.xdeltaパッチ、テクスチャパック。Modのコードはゲームと一緒に再コンパイルされます。互換性と動作速度はゲームとModによって異なります。",
   "Mods from GameBanana": "GameBananaのMod",
   "Under More mods, find a game's mods on GameBanana and download them straight into its list.": "「その他のMod」でGameBananaにあるゲームのModを探し、そのままリストにダウンロードできます。",
   "Mods for your version": "バージョンに合ったMod",
@@ -591,6 +591,6 @@
   "A game's start-up sound now plays as it starts, on the Wii U and in Cemu.": "ゲームの起動音が、Wii UでもCemuでも起動時に鳴るようになりました。",
   "Game menu button": "ゲームメニューのボタン",
   "The game menu opens with a click of the left stick, so ZL+ZR stays with the game (drifting in Mario Kart 7). ZL+ZR can still be chosen in Settings.": "ゲームメニューは左スティックの押し込みで開くので、ZL+ZRはゲームのものです（マリオカート7のドリフト）。ZL+ZRは設定で引き続き選べます。",
-  "Now on Mac": "Macに対応",
-  "3Dii U Builder runs on Macs with an Apple chip (M1 or newer) now, with the same window and builds. Its download is the .dmg on the releases page.": "3Dii U BuilderがAppleチップ搭載のMac（M1以降）で動くようになりました。ウインドウもビルドも同じです。ダウンロードはリリースページの.dmgです。"
+  "Mac source support": "Macでのソースビルドに対応",
+  "Build 3Dii U Builder from source on Apple silicon Macs (M1 or newer) with macOS 13 or later. Mac downloads will be listed on the releases page when available.": "Appleシリコン搭載のMac（M1以降、macOS 13以降）で、3Dii U Builderをソースからビルドできます。Mac向けのダウンロードが用意でき次第、リリースページに掲載します。"
 }

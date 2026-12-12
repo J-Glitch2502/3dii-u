@@ -580,7 +580,7 @@
   "After a build, tell the team how the game played on your Wii U or in Cemu. Approved reports update the compatibility list in every Builder.": "Después de una compilación, cuéntale al equipo qué tal funcionó el juego en tu Wii U o en Cemu. Los informes aprobados actualizan la lista de compatibilidad de todos los Builder.",
   "Keyboard choice": "Elegir teclado",
   "In a game's menu, the new Keyboard line picks the keyboard a game asks for: the GamePad overlay, the Wii U's own keyboard, or none.": "En el menú de un juego, la nueva línea Keyboard elige el teclado que recibe el juego: el overlay del GamePad, el teclado propio de Wii U o ninguno.",
-  "Give a game mods in its Mods section: for Luma3DS, Azahar or Citra, loose game files, .xdelta patches and texture packs. A mod's code is recompiled with the game, so it plays at full speed.": "Añade mods a un juego en su sección Mods: para Luma3DS, Azahar o Citra, archivos sueltos del juego, parches .xdelta y packs de texturas. El código de un mod se recompila con el juego, así que va a toda velocidad.",
+  "Give a game mods in its Mods section: for Luma3DS, Azahar or Citra, loose game files, .xdelta patches and texture packs. A mod's code is recompiled with the game. Compatibility and performance depend on the game and mod.": "Añade mods a un juego en su sección Mods: para Luma3DS, Azahar o Citra, archivos sueltos del juego, parches .xdelta y packs de texturas. El código de un mod se recompila con el juego. La compatibilidad y el rendimiento dependen del juego y del mod.",
   "Mods from GameBanana": "Mods de GameBanana",
   "Under More mods, find a game's mods on GameBanana and download them straight into its list.": "En Más mods, busca los mods de un juego en GameBanana y descárgalos directamente a su lista.",
   "Mods for your version": "Mods para tu versión",
@@ -591,6 +591,6 @@
   "A game's start-up sound now plays as it starts, on the Wii U and in Cemu.": "El sonido de inicio de un juego ahora suena al arrancar, en la Wii U y en Cemu.",
   "Game menu button": "Botón del menú del juego",
   "The game menu opens with a click of the left stick, so ZL+ZR stays with the game (drifting in Mario Kart 7). ZL+ZR can still be chosen in Settings.": "El menú del juego se abre con un clic del stick izquierdo, así ZL+ZR sigue siendo del juego (derrapar en Mario Kart 7). ZL+ZR se puede seguir eligiendo en Ajustes.",
-  "Now on Mac": "Ahora en Mac",
-  "3Dii U Builder runs on Macs with an Apple chip (M1 or newer) now, with the same window and builds. Its download is the .dmg on the releases page.": "3Dii U Builder ya funciona en Mac con chip de Apple (M1 o posterior), con la misma ventana y las mismas compilaciones. Su descarga es el .dmg de la página de versiones."
+  "Mac source support": "Compilación desde el código fuente en Mac",
+  "Build 3Dii U Builder from source on Apple silicon Macs (M1 or newer) with macOS 13 or later. Mac downloads will be listed on the releases page when available.": "Puedes compilar 3Dii U Builder desde el código fuente en un Mac con chip de Apple (M1 o posterior) y macOS 13 o posterior. Las descargas para Mac aparecerán en la página de versiones cuando estén disponibles."
 }

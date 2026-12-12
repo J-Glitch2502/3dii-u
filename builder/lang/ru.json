@@ -580,7 +580,7 @@
   "After a build, tell the team how the game played on your Wii U or in Cemu. Approved reports update the compatibility list in every Builder.": "После сборки расскажите команде, как игра шла на вашей Wii U или в Cemu. Одобренные отчёты обновляют список совместимости в каждом Builder.",
   "Keyboard choice": "Выбор клавиатуры",
   "In a game's menu, the new Keyboard line picks the keyboard a game asks for: the GamePad overlay, the Wii U's own keyboard, or none.": "В меню игры новая строка Keyboard выбирает клавиатуру, которую получает игра: оверлей GamePad, собственную клавиатуру Wii U или никакую.",
-  "Give a game mods in its Mods section: for Luma3DS, Azahar or Citra, loose game files, .xdelta patches and texture packs. A mod's code is recompiled with the game, so it plays at full speed.": "Добавляйте моды к игре в её разделе «Моды»: для Luma3DS, Azahar или Citra, отдельные файлы игры, патчи .xdelta и наборы текстур. Код мода перекомпилируется вместе с игрой, поэтому она идёт на полной скорости.",
+  "Give a game mods in its Mods section: for Luma3DS, Azahar or Citra, loose game files, .xdelta patches and texture packs. A mod's code is recompiled with the game. Compatibility and performance depend on the game and mod.": "Добавляйте моды к игре в её разделе «Моды»: для Luma3DS, Azahar или Citra, отдельные файлы игры, патчи .xdelta и наборы текстур. Код мода перекомпилируется вместе с игрой. Совместимость и производительность зависят от игры и мода.",
   "Mods from GameBanana": "Моды с GameBanana",
   "Under More mods, find a game's mods on GameBanana and download them straight into its list.": "В разделе «Ещё моды» найдите моды игры на GameBanana и скачайте их прямо в её список.",
   "Mods for your version": "Моды для вашей версии",
@@ -591,6 +591,6 @@
   "A game's start-up sound now plays as it starts, on the Wii U and in Cemu.": "Звук запуска игры теперь играет при её старте, на Wii U и в Cemu.",
   "Game menu button": "Кнопка меню игры",
   "The game menu opens with a click of the left stick, so ZL+ZR stays with the game (drifting in Mario Kart 7). ZL+ZR can still be chosen in Settings.": "Меню игры открывается нажатием левого стика, так что ZL+ZR остаются за игрой (дрифт в Mario Kart 7). ZL+ZR по-прежнему можно выбрать в настройках.",
-  "Now on Mac": "Теперь на Mac",
-  "3Dii U Builder runs on Macs with an Apple chip (M1 or newer) now, with the same window and builds. Its download is the .dmg on the releases page.": "3Dii U Builder теперь работает на Mac с чипом Apple (M1 или новее), с тем же окном и сборками. Загрузка — файл .dmg на странице релизов."
+  "Mac source support": "Сборка из исходного кода на Mac",
+  "Build 3Dii U Builder from source on Apple silicon Macs (M1 or newer) with macOS 13 or later. Mac downloads will be listed on the releases page when available.": "3Dii U Builder можно собрать из исходного кода на Mac с чипом Apple (M1 или новее) и macOS 13 или новее. Загрузки для Mac появятся на странице релизов, когда будут готовы."
 }
