@@ -114,6 +114,8 @@ bool menu_open();
 void menu_disable();  // a game built with the Builder's "In-game menu: Off" (content/no_menu)
 int game_speed();  // percent
 bool menu_wants_quit();
+void menu_enable_converter_home();
+bool menu_wants_converter_home();
 bool menu_wants_reset();  // the DS Virtual Console menu's reset, or a restore point loaded: start the title again
 // (input thread) the GamePad as the DS Virtual Console menu reads it: what's held (VPAD_BUTTON_*), the sticks (-1 to 1, y up), a touch
 void menu_pad(u32 held, float lx, float ly, float rx, float ry, bool touch, u16 x, u16 y);

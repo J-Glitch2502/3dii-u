@@ -103,7 +103,7 @@ void cache_append(const Job &j) {
     cache_io_since_ms.store(0, std::memory_order_release);
 }
 
-void cache_load() {
+void cache_load(bool vertex_enabled) {
     wiiu::PhysicalFile f;
     if (!f.open(cache_path(), "r")) return;
     u32 n = 0, head[5];
@@ -115,12 +115,12 @@ void cache_load() {
     while (f.read(head, sizeof head) == sizeof head && head[4] < (1 << 20)) {
         Job j{(head[0] >> 24) != 0, true, (u64)head[2] << 32 | head[3], head[1], std::string(head[4], '\0')};
         if (f.read(j.glsl.data(), head[4]) != head[4]) break;
-        if (known.insert(j.key).second) { jobs.push_back(std::move(j)); n++; }
+        if ((!j.vs || vertex_enabled) && known.insert(j.key).second) { jobs.push_back(std::move(j)); n++; }
     }
     LOG("[glsl] %u shaders from physical SD cache; redirected cache I/O disabled\n", n);
 }
 
-int compile_thread(int, void *) {
+int compile_thread(int vertex_enabled, void *) {
     static char info[4096];
     // Shipped shader packs may cover every draw. Do not initialize cafeglsl
     // or compile its diagnostic shaders until a real missing shader needs it.
@@ -129,7 +129,7 @@ int compile_thread(int, void *) {
     const auto initialize = [&] {
         InitGLSLCompiler();
         LOG("[glsl] compiler %s up\n", GetGLSLCompilerVersion());
-        if (g_verbose >= 2) {  // two known small shaders first: whether compiling works here at all, how long one takes, and that a loop (r600's jump tracker) gets through: in
+        if (vertex_enabled && g_verbose >= 2) {  // two known small shaders first: whether compiling works here at all, how long one takes, and that a loop (r600's jump tracker) gets through: in
             // Cemu it only does with tools/win/patch_cafeglsl_traps.py applied to the library
             const std::string plain = gen_passthrough_vs();
             const std::string with_loop = "#version 450\nlayout(location = 0) in vec4 aPos;\nlayout(binding = 0, std140) uniform VS { vec4 f[96]; vec4 uDraw; ivec4 uInt[4]; };\n"
@@ -193,7 +193,7 @@ int compile_thread(int, void *) {
         busy_since = 0;
         const u32 ms = (u32)(OSTicksToMilliseconds(OSGetSystemTime() - t0));
         const auto failed = [&](const char *why) { LOG("[glsl] %s %016llx failed in %u ms: %.400s\n", j.vs ? "vertex" : "pixel", (unsigned long long)j.key, ms, why); };
-        if (mode == GLSL_SHADER_MODE_ERROR || (!d.vs_shader && !d.ps_shader)) {
+        if (mode == GLSL_SHADER_MODE_ERROR || (j.vs ? !d.vs_shader : !d.ps_shader)) {
             failed(info);
             shader_compile_discard(d);
             continue;
@@ -257,11 +257,16 @@ bool shader_compile_on() { return compiler != nullptr; }
 // Aroma's heap lock with this thread as the owner, since this thread's log and cache writes went through that hook, outside fs_begin. Every file call now goes
 // straight to IOS (fsa_direct.cpp, on consoles since 2026-11-07); this thread writes only its cache, inside fs_begin, and leaves the log to the card thread.
 void shader_compile_init() {
+#ifdef RECOMP_PRECOMPILED_SHADERS_ONLY
+    LOG("[glsl] off: precompiled shaders only\n");
+    return;
+#endif
     wiiu::fs_begin(0xC00A);
     const bool off = wiiu::debug_flag("noglslcompile");
+    const bool vertex_enabled = !wiiu::debug_flag("noglslvs");
     if (!off) {
         OSInitMutex(&mutex);
-        cache_load();
+        cache_load(vertex_enabled);
     }
     wiiu::fs_end();
     if (off) {
@@ -274,7 +279,7 @@ void shader_compile_init() {
     // watchdog, hid, card), which mostly sleep, come first. Not core 2 with the GPU thread: when shaders are missing that thread is at its
     // busiest, shading on the CPU what the missing shaders would, and the compiler below it got no time at all. One compile took 69 s there
     // against under 1 s here, at 7 fps against 57 (NSMB2 with every vertex shader from this compiler, in Cemu, 2026-11-11).
-    if (!t || !stack || !OSCreateThread(t, compile_thread, 0, nullptr, (u8 *)stack + STACK, STACK, 21, OS_THREAD_ATTRIB_AFFINITY_CPU0)) {
+    if (!t || !stack || !OSCreateThread(t, compile_thread, vertex_enabled, nullptr, (u8 *)stack + STACK, STACK, 21, OS_THREAD_ATTRIB_AFFINITY_CPU0)) {
         LOG("[glsl] no compiler thread\n");
         return;
     }

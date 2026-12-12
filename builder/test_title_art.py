@@ -182,6 +182,15 @@ with tempfile.TemporaryDirectory() as tmp:
             middle[tga] = tuple(data[at + 2:at - 1:-1])
         return middle, open(os.path.join(out, 'meta', 'bootSound.btsnd'), 'rb').read()
 
+    probe = os.path.join(tmp, 'probe')
+    archive_name = '0004009b00010202.romfs'
+    with open(os.path.join(archives, archive_name), 'wb') as fixture:
+        fixture.write(b'archive fixture')
+    title.make_title(probe, game, os.path.join(tmp, 'g.rpx'), shaders, '000500003F334455', 'Archive probe', 'WUP-N-ABCD',
+                     archives, embed_system_archives=False)
+    assert not os.path.exists(os.path.join(probe, 'content', archive_name))
+    assert os.path.isfile(os.path.join(probe, 'content', 'fallback-shaders.bin'))
+
     def menu_pixel(x, y):
         data = open(os.path.join(tmp, 'title', 'meta', 'iconTex.tga'), 'rb').read()
         assert struct.unpack_from('<HHBB', data, 12) == (128, 128, 32, 8)
@@ -192,6 +201,7 @@ with tempfile.TemporaryDirectory() as tmp:
         return r, g, b
 
     middle, sound = made('picture')
+    assert os.path.isfile(os.path.join(tmp, 'title', 'content', archive_name))
     assert near(middle['bootTvTex.tga'], (255, 0, 0)) and near(middle['bootDrcTex.tga'], (255, 0, 0)) and sound == every, (middle, sound)
     assert menu_pixel(64, 64) == (0, 255, 0), 'bootscreen art must not replace the default SMDH icon'
     assert 0 < menu_pixel(2, 2)[1] < 255, 'the default menu icon has no VC band'
@@ -214,6 +224,11 @@ with tempfile.TemporaryDirectory() as tmp:
     sound = made('picture', boot_sound=os.path.join(tmp, 'start.wav'))[1]
     assert sound[:4] == struct.pack('>I', 2) and len(sound) > 8 + 4 * 24000 // 2, 'a WAV given as the sound was not made into one'
     assert open(os.path.join(tmp, 'title', 'content', 'fallback-shaders.bin'), 'rb').read() == b'fallback fixture'
+    # System programs such as HOME Menu can have ExeFS code and no SMDH.
+    os.remove(os.path.join(game, 'exefs', 'icon.bin'))
+    middle, _ = made('picture', art=None)
+    assert all(near(pixel, title.BACKGROUND) for pixel in middle.values())
+    assert not os.path.exists(os.path.join(tmp, 'title', 'content', 'exefs_icon.bin'))
     os.remove(os.path.join(shaders, 'fallback-shaders.bin'))
     before = open(os.path.join(tmp, 'title', 'content', 'romfs.bin'), 'rb').read()
     try:

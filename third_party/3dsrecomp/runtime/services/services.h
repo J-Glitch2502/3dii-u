@@ -22,6 +22,13 @@ inline bool mii_id_empty(const u8 *id) {
     for (unsigned i = 0; i < 10; i++) if (id[i]) return false;
     return true;
 }
+// The frontend resolves the program against its installed module library
+// during prepare and queues the validated selection on the start request.
+void configure_home_menu_launch(bool (*prepare)(u64), bool (*start)(u64));
+bool handle_converter_guest_exit();
+void configure_manual_launch(bool (*start)(const u8 *, u32));
+void configure_manual_archive(const std::string &path);
+void set_manual_startup_argument(const u8 *data, u32 size);
 void register_apt();
 void register_fs();
 void register_cfg();
@@ -38,6 +45,9 @@ bool ro_has_modules();  // whether ldr:ro maps a static or dynamic module where 
 
 std::shared_ptr<SharedMem> load_shared_font();
 // a file of a system archive (system_archives/<title id>.romfs), empty if missing
+std::string system_archive_path(u64 tid);
+std::string converter_title_icon(u64 tid);
+std::vector<u64> converter_library_titles();
 std::vector<u8> system_archive_file(u64 tid, const std::string &path);
 // a file of the game's RomFS by path ("/LayoutData/x.szs"), empty if missing
 std::vector<u8> romfs_file(const std::string &path);

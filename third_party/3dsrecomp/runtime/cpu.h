@@ -48,7 +48,14 @@ typedef struct GuestCro {  // named: gcc refuses a weak definition of an anonymo
 } GuestCro;
 
 extern u8 *g_mem;  // 4 GiB host reservation mirroring the guest address space
+#ifdef RECOMP_GAME_MODULE
+extern u8 **module_memory;
+extern volatile u32 *module_preempt_flag, *module_checkpoint_requested;
+extern u32 *module_bulk_copy_enabled;
+#define MEMBASE (*module_memory)
+#else
 #define MEMBASE g_mem
+#endif
 
 typedef u16 __attribute__((aligned(1), may_alias)) u16_u;
 typedef u32 __attribute__((aligned(1), may_alias)) u32_u;
@@ -68,6 +75,11 @@ void rt_svc(CPU *c, u32 imm);
 extern volatile u32 rt_preempt_flag;
 extern volatile u32 rt_checkpoint_requested; // experimental pause barrier; zero in ordinary builds
 extern u32 rt_bulk_copy_enabled;  // accessed with atomic builtins; a live performance trial switch
+#ifdef RECOMP_GAME_MODULE
+#define rt_preempt_flag (*module_preempt_flag)
+#define rt_checkpoint_requested (*module_checkpoint_requested)
+#define rt_bulk_copy_enabled (*module_bulk_copy_enabled)
+#endif
 void rt_preempt(CPU *c);
 void rt_undefined(CPU *c, u32 addr, u32 word);
 

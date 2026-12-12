@@ -13,11 +13,14 @@ Lines starting with @ are for the app: @stage <name>, @progress <0-100>, @done <
 It builds with tools/win/build3ds.py, in folders of its own (builder_work/, build_win_builder/), so it never touches the nine ports' builds."""
 import argparse
 from contextlib import ExitStack, contextmanager
+from datetime import datetime, timezone
 import errno
 import filecmp
+import hashlib
 import io
 import json
 import os
+from pathlib import Path
 import re
 import shutil
 import subprocess
@@ -37,6 +40,8 @@ import decrypt  # noqa: E402
 import dumps  # noqa: E402
 import mods  # noqa: E402
 import shaderlogs  # noqa: E402
+import shared_archives  # noqa: E402
+import launcher_shaders  # noqa: E402
 import homebrew  # noqa: E402
 import wup_update  # noqa: E402
 import user_files  # noqa: E402
@@ -59,6 +64,8 @@ def stages_for(output_format='wup', parts='full'):
     if parts != 'shaders': names += STAGES[3:5]
     if parts != 'binary': names += [STAGES[5]]
     if output_format in ('wup','wup-update'): names += STAGES[6:]
+    elif output_format == 'launcher-shaders': names += [('Exporting launcher shaders', 10)]
+    elif output_format == 'launcher-module': names += [('Exporting launcher module', 10)]
     elif parts == 'full': names += [('Making the title', 2), ('Packing Homebrew', 10), ('Copying', 7)]
     else: names += [('Exporting Homebrew update', 10), ('Copying', 7)]
     return names
@@ -213,18 +220,106 @@ def vc_menu(source, content):
 
 
 def make_title(game_dir, out, info, art=None, icon_art=None, style='picture', released='', case_scan=False, pad_bezel=None, pad_art=None,
-               boot_sound=None, screen_art=None, *, language=None, include_shaders=True):
+               boot_sound=None, screen_art=None, *, language=None, include_shaders=True, embed_system_archives=True):
     """the title every game gets, then its update, DLC and optional Download Play archive"""
     tool('make_game_title').make_title(os.path.join(out, 'title'), game_dir, os.path.join(out, info['slug'] + '.rpx'), os.path.join(out, 'shaders'),
                                        info['title_id'], info['name'], info['product'], ARCHIVES, art, icon_art, style, released, case_scan, pad_bezel,
-                                       pad_art, boot_sound, screen_art, include_shaders=include_shaders)
+                                       pad_art, boot_sound, screen_art, include_shaders=include_shaders, embed_system_archives=embed_system_archives)
     content = os.path.join(out, 'title', 'content')
     if language is not None:
         with open(os.path.join(content, 'language.txt'), 'w', encoding='ascii') as f:
             f.write(f'{LANGUAGES.index(language)}\n')
     for f in os.listdir(game_dir):
-        if f.startswith(('update_', 'dlc_')) or f == 'dlp_child.romfs':
+        if f.startswith(('update_', 'dlc_')) or f in ('dlp_child.romfs', 'manual.romfs'):
             os.link(os.path.join(game_dir, f), os.path.join(content, f))
+
+
+# Stable UUID shared by all Converter library entries. Keep it across releases.
+CONVERTER_LIBRARY_NAMESPACE = launcher_shaders.NAMESPACE
+
+
+def package_conversion_inputs(source, content, inputs, mode, effective_entries):
+    """Stage retained input files in the immutable title content."""
+    destination = content / 'conversion-inputs'
+    shutil.copytree(source, destination)
+    if effective_entries.is_file():
+        shutil.copyfile(effective_entries, destination / 'functions.txt')
+
+    def describe(path):
+        with path.open('rb') as stream:
+            digest = hashlib.file_digest(stream, 'sha256').hexdigest()
+        return {'path': path.relative_to(content).as_posix(), 'size': path.stat().st_size, 'sha256': digest}
+
+    originals = [describe(path) for path in sorted(destination.rglob('*')) if path.is_file()]
+    effective = [
+        describe(path) for path in sorted(content.iterdir())
+        if path.is_file() and (path.name in ('code.bin', 'exheader.bin', 'romfs.bin', 'exefs_icon.bin', 'dlp_child.romfs', 'manual.romfs')
+                               or path.name.startswith(('update_', 'dlc_')))
+    ]
+    record = {'format': 1, 'library_namespace': CONVERTER_LIBRARY_NAMESPACE, 'inputs': inputs, 'mode': mode, 'retained': originals, 'effective': effective}
+    (destination / 'manifest.json').write_text(json.dumps(record, indent=2) + '\n', encoding='utf-8')
+
+
+def export_launcher_shaders(sd_root, shaders, game_dir, inputs, storage=launcher_shaders.DEFAULT_DEVICE):
+    if storage not in launcher_shaders.DEVICES:
+        raise ValueError('Choose USB or SD for the shared shader library.')
+    inbox = sd_root / '3ds-converter' / 'inbox'
+    wup_safety.check_output(inbox)
+    inbox.mkdir(parents=True, exist_ok=True)
+    staging = Path(tempfile.mkdtemp(prefix='.incoming-', dir=inbox))
+    try:
+        files = {}
+        for name in launcher_shaders.FILES:
+            destination = staging / name
+            sha256 = homebrew.copy_digest(shaders / name, destination)
+            files[name] = {'size': destination.stat().st_size, 'sha256': sha256}
+        program = {}
+        for name in ('code.bin', 'exheader.bin'):
+            with (game_dir / name).open('rb') as stream:
+                program[name] = hashlib.file_digest(stream, 'sha256').hexdigest()
+        manifest = {'format': 1, 'kind': 'shaders', 'library_namespace': CONVERTER_LIBRARY_NAMESPACE,
+                    'storage': storage, 'inputs': inputs, 'program_sha256': program, 'shader_contract': wup_update.shader_contract(ROOT),
+                    'built_at': datetime.now(timezone.utc).isoformat(timespec='microseconds'), 'files': files}
+        (staging / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
+        package = inbox / f'shaders-{inputs["program_id"]}-{staging.name.removeprefix(".incoming-")}'
+        os.replace(staging, package)
+        return package
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+
+
+def export_launcher_module(sd_root, module, game_dir, inputs, base):
+    if base['inputs'] != inputs:
+        raise ValueError('The game, update, DLC, or mods differ from the installed base.')
+    program = {}
+    for name in ('code.bin', 'exheader.bin'):
+        with (game_dir / name).open('rb') as stream:
+            program[name] = hashlib.file_digest(stream, 'sha256').hexdigest()
+        if program[name] != base['content'][name]['sha256']:
+            raise ValueError(f'{name} differs from the installed base.')
+    size = module.stat().st_size
+    with module.open('rb') as stream:
+        header = stream.read(20)
+    if not 0 < size <= (64 << 20) or header[:9] != bytes.fromhex('7f454c46010201cafe') or header[16:] != bytes.fromhex('fe010014'):
+        raise ValueError('The replacement is not a supported Wii U module.')
+    inbox = sd_root / '3ds-converter' / 'inbox'
+    wup_safety.check_output(inbox)
+    inbox.mkdir(parents=True, exist_ok=True)
+    staging = Path(tempfile.mkdtemp(prefix='.incoming-', dir=inbox))
+    try:
+        digest = homebrew.copy_digest(module, staging / 'module.rpl')
+        manifest = {'format': 1, 'kind': 'module', 'library_namespace': CONVERTER_LIBRARY_NAMESPACE,
+                    'base_title_id': base['base_title_id'], 'base_identity': base['identity'],
+                    'base_built_at': base.get('built_at'),
+                    'built_at': datetime.now(timezone.utc).isoformat(timespec='microseconds'),
+                    'inputs': inputs, 'program_sha256': program, 'module_abi': 1,
+                    'execution_mode': 'classic', 'files': {'module.rpl': {'size': size, 'sha256': digest}}}
+        (staging / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
+        package = inbox / f'module-{base["base_title_id"]}-{staging.name.removeprefix(".incoming-")}'
+        os.replace(staging, package)
+        return package
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
 
 
 @contextmanager
@@ -320,7 +415,10 @@ def main():
     ap.add_argument('--emulator', help='a 3DS emulator\'s user folder (Azahar, Citra) or the 0004009b folder GodMode9 copies off your 3DS '
                                          '(title, in CTRNAND), for the system archives')
     ap.add_argument('--otp')
-    ap.add_argument('--output-format', choices=('wup','wup-update','homebrew'), default='wup')
+    ap.add_argument('--launcher-shader-storage', choices=launcher_shaders.DEVICES,
+                    default=launcher_shaders.DEFAULT_DEVICE,
+                    help='store shader packs on SD, in the USB launcher save, or in the target game save')
+    ap.add_argument('--output-format', choices=('wup','wup-update','homebrew','launcher-shaders','launcher-module'), default='wup')
     ap.add_argument('--wup-update-parts', choices=wup_update.PARTS, default='both')
     ap.add_argument('--wup-base-version', type=int, default=wup_update.BASE_VERSION)
     ap.add_argument('--wup-update-version', type=int, default=wup_update.UPDATE_VERSION)
@@ -328,6 +426,12 @@ def main():
     ap.add_argument('--homebrew-parts', choices=homebrew.PARTS, default='full')
     ap.add_argument('--card', help='an SD card: WUPs go in install, full Homebrew in wiiu/apps, update exports in wiiu/3dii-u/updates')
     ap.add_argument('--out', help='a folder to put the selected output in instead')
+    ap.add_argument('--preserve-conversion-inputs', action='store_true',
+                    help='retain original base and update program inputs in a full WUP')
+    ap.add_argument('--module-base', action='store_true',
+                    help='build a full WUP with a replaceable game module and a bundled factory copy')
+    ap.add_argument('--shared-archive-probe', action='store_true',
+                    help='build a separate test WUP and put its system archives in shared storage on --card')
     ap.add_argument('--keep', action='store_true', help='keep the work files, for a quicker rebuild')
     ap.add_argument('--art', help="a picture (the cover art, say) for the start-up screens; the game's own icon otherwise")
     ap.add_argument('--icon-art', help="a complete custom Wii U Menu icon; otherwise the game's own icon with a Virtual Console frame")
@@ -339,6 +443,8 @@ def main():
     ap.add_argument('--no-vc-menu', action='store_true', help="leave the DS Virtual Console menu out: the options menu, even with a folder found")
     ap.add_argument('--save', help="a 3DS save to pack in, which the game takes on the console (saves.py): Checkpoint's, JKSM's or an emulator's folder")
     menu = ap.add_mutually_exclusive_group()
+    ap.add_argument('--precompiled-shaders-only', action='store_true',
+                    help='keep PC shader precompilation and disable compilation of misses on the Wii U')
     ap.add_argument('--menu-style', choices=('new', 'classic'), default='new', help='choose the in-game options layout when building code')
     menu.add_argument('--no-menu', action='store_true', help='disable the in-game options menu')
     menu.add_argument('--menu-shortcut', metavar='BUTTON+BUTTON', help='two different buttons to open the in-game menu, for example L+R')
@@ -356,7 +462,7 @@ def main():
         ap.error(f'WUP base version must be between 0 and {wup_update.MAX_UPDATE_VERSION}')
     if a.output_format == 'wup-update' and not 1 <= a.wup_update_version <= wup_update.MAX_UPDATE_VERSION:
         ap.error(f'WUP update version must be between 1 and {wup_update.MAX_UPDATE_VERSION}')
-    if a.output_format == 'wup-update' and not a.wup_base_manifest:
+    if a.output_format in ('wup-update', 'launcher-module') and not a.wup_base_manifest:
         ap.error('WUP updates require --wup-base-manifest with the .base.json from the full WUP installed on the Wii U.')
     if a.menu_shortcut is not None and not valid_menu_shortcut(a.menu_shortcut):
         ap.error('--menu-shortcut requires two different buttons from ' + ', '.join(MENU_BUTTONS))
@@ -426,15 +532,28 @@ def extract_dlp_child(parent, title_id, game_dir, tmp, keys):
 
 
 def build(a):
+    module_base = getattr(a, 'module_base', False)
+    if module_base and (a.output_format != 'wup' or a.download_play_child is not None or a.mixed):
+        fail('A module base requires a full WUP with classic execution.')
+    if module_base and a.shared_archive_probe:
+        fail('A module base bundles its required system archives. Build the shared archive probe separately.')
+    if (a.preserve_conversion_inputs or module_base) and (a.output_format != 'wup' or a.download_play_child is not None):
+        fail('Preserving conversion inputs requires a full WUP for the base game.')
+    if a.shared_archive_probe and (a.output_format != 'wup' or not a.card or a.save or a.download_play_child is not None):
+        fail('The shared archive probe requires a full WUP on --card, without an imported save or a Download Play child.')
     if a.output_format == 'wup' and a.homebrew_parts != 'full':
         fail('Small update exports require Output: Homebrew.')
     partial = a.output_format == 'homebrew' and a.homebrew_parts != 'full'
-    need_code = not partial or a.homebrew_parts != 'shaders'
+    launcher_shaders = a.output_format == 'launcher-shaders'
+    launcher_module = a.output_format == 'launcher-module'
+    if (launcher_shaders or launcher_module) and a.save:
+        fail('Launcher update exports do not include player saves.')
+    need_code = not launcher_shaders and (not partial or a.homebrew_parts != 'shaders')
     is_update = a.output_format == 'wup-update'
     if is_update and a.save:
         fail('WUP updates contain executable/shader changes only. Import saves with a full base build or a save manager.')
-    need_shaders = (not partial or a.homebrew_parts != 'binary') and not (is_update and a.wup_update_parts == 'binary')
-    PROGRESS.stages = stages_for(a.output_format, a.wup_update_parts if is_update else a.homebrew_parts)
+    need_shaders = not launcher_module and (not partial or a.homebrew_parts != 'binary') and not (is_update and a.wup_update_parts == 'binary')
+    PROGRESS.stages = stages_for(a.output_format, a.wup_update_parts if is_update else 'shaders' if launcher_shaders else 'binary' if launcher_module else a.homebrew_parts)
     try:
         for path in (WORK_GAMES, ARCHIVES, a.out):
             if path:
@@ -449,11 +568,12 @@ def build(a):
             fail('A Download Play child index must be between 0 and 255.')
         if os.environ.get('THREEDII_MEASURE') != '1' or a.card or a.update or a.dlc or a.mod or a.save:
             fail('Download Play child checks require a base game and THREEDII_MEASURE=1.')
-    problem = None if cemu_only or a.output_format == 'homebrew' else user_files.check_otp(a.otp or '')
+    problem = None if cemu_only or a.output_format in ('homebrew', 'launcher-shaders', 'launcher-module') else user_files.check_otp(a.otp or '')
     if problem:
         fail(problem)
     if a.card:
-        check_card(a.card, 'wiiu/apps' if a.output_format == 'homebrew' else 'install')
+        card_folder = {'homebrew': 'wiiu/apps', 'launcher-shaders': '3ds-converter/inbox', 'launcher-module': '3ds-converter/inbox'}
+        check_card(a.card, card_folder.get(a.output_format, 'install'))
 
     PROGRESS.stage('Reading your game')
     decrypt.use_keys(a.keys)
@@ -492,13 +612,29 @@ def build(a):
             info['folder'] += '_NativeWUP'
             print(f'Native WUP title ID: {original_id:016X} -> {native_id:016X}. Existing legacy installs remain separate.',flush=True)
 
+    if a.shared_archive_probe:
+        info['title_id'] = f'000500003F{game.unique >> 8:06X}'
+        info['folder'] += '_SharedArchiveProbe'
+        info['name'] += ' (Shared Archive Probe)'
+
     input_summary = dict(program_id=f'{game.title_id:016X}', game_version=getattr(game,'version',0),
                          update=dict(title_id=f'{update.title_id:016X}',version=update.version) if update else None,
                          dlc=dict(title_id=f'{dlc.title_id:016X}',version=dlc.version) if dlc else None)
     selected_manifest = a.wup_base_manifest
+    if launcher_module:
+        try:
+            base = wup_update.read_manifest(selected_manifest, wup_update.native_base_id(int(info['title_id'], 16), game.title_id))
+            if 'converter-factory.rpl' not in base['content']:
+                raise ValueError('Choose the manifest for a full WUP built with --module-base.')
+            if base['inputs'] != input_summary:
+                raise ValueError('Choose the same game inputs used to build the installed WUP.')
+        except (ValueError, OSError) as error:
+            fail(str(error))
     if is_update:
         try:
             base_record = wup_update.read_manifest(selected_manifest, int(info['title_id'],16))
+            if 'converter-factory.rpl' in base_record['content']:
+                fail('Build a launcher-module replacement for this module-based WUP.')
             if input_summary != base_record['inputs']:
                 fail('The game/update/DLC selection differs from the selected base build. Choose its matching inputs or build a new full WUP base.')
             if a.wup_update_parts == 'binary' and wup_update.shader_contract(ROOT) != base_record['shader_contract']:
@@ -521,6 +657,7 @@ def build(a):
 
     game_dir = workspace_child(WORK_GAMES, info['slug'])
     tmp = workspace_child(WORK_GAMES, info['slug'] + '_decrypting')  # plain copies of what came encrypted
+    retained = Path(game_dir) / 'conversion-inputs' if a.preserve_conversion_inputs or module_base else None
     need = required_disk(game, extras, encrypted, cemu_only)
     os.makedirs(WORK_GAMES, exist_ok=True)
     if shutil.disk_usage(WORK_GAMES).free < need:
@@ -541,13 +678,19 @@ def build(a):
         if child_id is not None:
             extract_dlp_child(plain[game], child_id, game_dir, tmp, a.keys)
         else:
-            dumps.extract_program(plain[game], game_dir, lambda d, t: PROGRESS.at(d / t * (0.6 if extras else 1)))
+            preserve = {'preserve_program': retained / 'base'} if retained else {}
+            dumps.extract_program(plain[game], game_dir, lambda d, t: PROGRESS.at(d / t * (0.6 if extras else 1)), **preserve)
             try:
                 dumps.copy_dlp(plain[game], game_dir)
             except (dumps.DumpError, decrypt.DecryptError) as e:
                 print(f'Warning: skipping unreadable optional Download Play data. {e}', flush=True)
+            try:
+                dumps.copy_manual(game, game_dir)
+            except (dumps.DumpError, decrypt.DecryptError) as e:
+                print(f'Warning: skipping unreadable electronic manual. {e}', flush=True)
         if update:
-            info_u = dumps.add_update(update, plain[update], game_dir, lambda d, t: PROGRESS.at(0.6 + d / t * 0.2))
+            preserve = {'preserve_program': retained / 'update'} if retained else {}
+            info_u = dumps.add_update(update, plain[update], game_dir, lambda d, t: PROGRESS.at(0.6 + d / t * 0.2), **preserve)
             print(f'update v{update.version}: its code runs as {info_u["program_id"]}', flush=True)
         if dlc:
             print(f'DLC: {dumps.add_dlc(dlc, sources, game_dir, lambda d, t: PROGRESS.at(0.8 + d / t * 0.2))} contents', flush=True)
@@ -560,10 +703,15 @@ def build(a):
                 fail(f'Could not decrypt the selected 3DS system files. {e}')
             print(f'system archives from your emulator\'s files: {len(got)}', flush=True)
         # mods go on before anything's recompiled, so their code is recompiled with the game's
+        if retained and any(m.romfs for m in mod_list):
+            for role, name in (('base', 'romfs.bin'), ('update', 'update_romfs.bin')):
+                image = Path(game_dir) / name
+                if image.is_file():
+                    shutil.copyfile(image, retained / role / 'romfs.bin')
         mods.apply(mod_list, game_dir, lambda s: print(s, flush=True))
         for m in mod_list:
             m.close()
-    except (dumps.DumpError, decrypt.DecryptError, mods.ModError) as e:
+    except (OSError, dumps.DumpError, decrypt.DecryptError, mods.ModError) as e:
         fail(str(e))
     for d in plain.values():
         d.f.close()
@@ -575,11 +723,11 @@ def build(a):
         if supplied: print('Bundled open-source system archives: ' + ', '.join(supplied), flush=True)
     except (OSError, dumps.DumpError) as e:
         fail(str(e))
-    if not partial and not dumps.have_system_archives(archives):  # a Miitopia built without them stopped on the console with FS "not found" (Nov 9)
+    if not (partial or launcher_shaders or launcher_module) and not dumps.have_system_archives(archives):  # a Miitopia built without them stopped on the console with FS "not found" (Nov 9)
         fail('The 3DS system files are missing: the Mii data, without which Mii games stop, and the shared font. Give --emulator Azahar\'s '
              'user folder (after its File > Set Up System Files) or the 0004009b folder GodMode9 copies off your 3DS (title, in CTRNAND).')
     lacking = [t for t in required_archives if not dumps.have_system_archives(archives, (t,))]
-    if lacking and not partial:
+    if lacking and not (partial or launcher_shaders or launcher_module):
         t = lacking[0]
         fail(f'This game needs {dumps.ARCHIVE_NAMES.get(t, "a font")} to start. Your 3DS system files are missing a readable copy. '
              f'With GodMode9, copy the {t[:8]} folder off your 3DS ([1:] SYSNAND CTRNAND > title), '
@@ -614,12 +762,16 @@ def build(a):
     if not os.path.exists(b3.BIN + 'gcc.exe'):
         fail('The build tools aren\'t installed: see builder/README.md.')
     g = b3.Game(info['slug'], game_dir)  # the recipe every game gets, read from this game's own code (build3ds.py)
+    if launcher_module or module_base:
+        # Match the existing installed-module prototype's execution mode.
+        g.gen, g.mode, g.opt, g.safe_ranges = 'gen_abi', 'abi', ['-O2'], []
+        g.gen_dir = g.dir + '/' + g.gen
     g.observation_slug = (known or derived(game))['slug']
     g.skip_catalog = bool(a.cold or code_mods)
     if a.cold:
         g.twin = derived(game)['slug']  # its own folder in games/ is no other game's: nothing of it is borrowed
     # Cold checks exclude learned data, while testing the same compiler policy as a normal build.
-    if a.mixed or (profile and profile.get('mixed') and not update and not code_mods):
+    if not (launcher_module or module_base) and (a.mixed or (profile and profile.get('mixed') and not update and not code_mods)):
         g.mixed()
     if g.mode == 'safe':
         print('hand-written code that keeps values in any register across its calls (Mobiclip\'s video decoder): every register goes through memory', flush=True)
@@ -651,7 +803,16 @@ def build(a):
                 if r.returncode:
                     fail(f'{tool} failed')
 
-    args = types.SimpleNamespace(jobs=a.jobs, force=False, extra_flags='-DRECOMP_CLASSIC_MENU' if a.menu_style == 'classic' else None, only=None, opt=None)
+    runtime_flags = []
+    if a.menu_style == 'classic':
+        runtime_flags.append('-DRECOMP_CLASSIC_MENU')
+    if a.precompiled_shaders_only:
+        runtime_flags.append('-DRECOMP_PRECOMPILED_SHADERS_ONLY')
+    if module_base:
+        runtime_flags.append('-DRECOMP_MODULES')
+    args = types.SimpleNamespace(jobs=a.jobs, force=False, extra_flags=' '.join(runtime_flags) or None, only=None, opt=None)
+    if module_base:
+        args.module_runtime = True
     original_stdout = sys.stdout
     sys.stdout = held = Held(Watch(original_stdout, PROGRESS), b3.context)
     shader_stop = []
@@ -676,7 +837,10 @@ def build(a):
             PROGRESS.stage('Recompiling')
             if need_shaders: alongside.start()
             try:
-                b3.build_code(g, args)
+                if launcher_module or module_base:
+                    module = b3.build_game_module(g, args)
+                if not launcher_module:
+                    b3.build_code(g, args)
             finally:
                 if need_shaders: alongside.join()
         if need_shaders:
@@ -697,6 +861,32 @@ def build(a):
         gsl = os.path.splitext(dvlb)[0] + '.gsl'  # and its geometry programs, the same way
         if os.path.isfile(gsl):
             shutil.copyfile(gsl, os.path.join(learned, 'dvlb.gsl'))
+
+    if launcher_module:
+        PROGRESS.stage('Exporting launcher module')
+        try:
+            where = export_launcher_module(Path(a.card or a.out), Path(module), Path(game_dir), input_summary, base)
+        except (OSError, ValueError) as error:
+            fail(f'Launcher module export failed: {error}')
+        if not a.keep:
+            shutil.rmtree(game_dir, ignore_errors=True)
+        PROGRESS.done, PROGRESS.share = 100, 0
+        PROGRESS.at(1)
+        print(f'@done {where}', flush=True)
+        return
+
+    if launcher_shaders:
+        PROGRESS.stage('Exporting launcher shaders')
+        try:
+            where = export_launcher_shaders(Path(a.card or a.out), Path(g.shaders), Path(game_dir), input_summary, a.launcher_shader_storage)
+        except (OSError, ValueError) as error:
+            fail(f'Launcher shader export failed: {error}')
+        if not a.keep:
+            shutil.rmtree(game_dir, ignore_errors=True)
+        PROGRESS.done, PROGRESS.share = 100, 0
+        PROGRESS.at(1)
+        print(f'@done {where}', flush=True)
+        return
 
     # Every game and packaging mode uses the same optional SD-root file.
     import multiplayer
@@ -730,7 +920,15 @@ def build(a):
         case_scan = bool(a.art) and covers.is_case_scan(a.art, a.tdb)  # the folder is the covers' own
         title_shot = covers.title_screen(game.product, [game.name] + covers.other_names(game.product, a.tdb), a.tdb)
     make_title(game_dir, out, info, a.art, a.icon_art, a.art_style, released, case_scan, a.pad_bezel, a.pad_art, a.boot_sound, title_shot,
-               language=a.language, include_shaders=need_shaders)
+               language=a.language, include_shaders=need_shaders, embed_system_archives=not a.shared_archive_probe)
+    if module_base:
+        shutil.copyfile(module, Path(out) / 'title' / 'content' / 'converter-factory.rpl')
+    if retained:
+        try:
+            package_conversion_inputs(retained, Path(out) / 'title' / 'content', input_summary, g.mode,
+                                      Path(b3.functions_list(g)))
+        except OSError as error:
+            fail(f'Could not package the preserved conversion inputs: {error}')
     if a.save:
         import saves
         try:
@@ -816,6 +1014,14 @@ def build(a):
             size = sum(os.path.getsize(os.path.join(wup, f)) for f in os.listdir(wup))
             if shutil.disk_usage(install).free < size + (64 << 20):
                 fail(f'The SD card needs {size >> 20} MB free for this game.')
+            if a.shared_archive_probe:
+                store = Path(a.card) / '3ds-converter' / 'system-archives'
+                try:
+                    manifest = shared_archives.import_archives(Path(archives), store)
+                    shared_archives.activate_set(store, manifest)
+                except ValueError as error:
+                    fail(f'Shared archive setup failed: {error}. The game is built: it is in {wup}.')
+                print(f'Shared system archives activated: {manifest.stem}', flush=True)
             where = copy_to(wup, install)
             if not is_update: wup_update.write_manifest(where+'.base.json',base_record)
         except OSError as e:  # the WUP stays in the work folder, as with a folder build

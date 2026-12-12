@@ -1,3 +1,7 @@
+# 3DS to Wii U Converter
+
+Development fork of 3Dii U. See the [shared-runtime and renderer audit](SHARED_RUNTIME_DESIGN.md) for the design and review standards. The existing Builder and standalone WUP workflow are the starting point.
+
 # 3Dii U
 
 3Dii U turns Nintendo 3DS games you own into Wii U games. It recompiles the game's ARM code to C, compiles that for the

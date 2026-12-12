@@ -176,6 +176,19 @@ void load_game(const std::string &dir) {
     g_game.bss_size = rd(0x3C);
     memcpy(&g_game.program_id, &ex[0x200], 8);
     g_game.program_id = le64(g_game.program_id);
+    // The HOME Menu has no SMDH region mask. Its own title ID identifies
+    // the system region and keeps its archive requests on the same NAND set.
+    if (!g_game.regions && g_game.program_id >> 32 == 0x00040030) {
+        u32 region = 0;
+        for (u32 id : {0x00008202u, 0x00008F02u, 0x00009802u, 0u, 0x0000A102u, 0x0000A902u, 0x0000B102u}) {
+            if (id && id == (u32)g_game.program_id) {
+                g_game.regions = 1u << region;
+                g_game.region = region;
+                break;
+            }
+            ++region;
+        }
+    }
     g_game.priority = ex[0x20F];
     // The memory mode the header asks for: 64 MB, or one of the larger ones an old 3DS restarts into. A game that needs one checks what
     // it was given before anything else and stops if it is less.

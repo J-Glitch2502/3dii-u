@@ -290,6 +290,14 @@ struct gs_native {
 extern const gs_native gs_native_table[] __attribute__((weak));
 extern const unsigned gs_native_count __attribute__((weak));
 }
+#if defined(__WIIU__) && defined(RECOMP_MODULES)
+static const gs_native *module_geometry;
+static u32 module_geometry_count;
+void set_module_geometry(const void *table, u32 count) {
+    module_geometry = static_cast<const gs_native *>(table);
+    module_geometry_count = count;
+}
+#endif
 static_assert(sizeof(V4) == 16 && sizeof(bool) == 1, "the generated code takes the register file as floats, and bools as bytes");
 
 namespace {
@@ -304,9 +312,15 @@ const gs_native *gs_native_find(const ShaderProgram *p, const ShaderSetup &s, u3
     for (const auto &k : known)
         if (k.first.first == p && k.first.second == entry) return k.second;
     const gs_native *fn = nullptr;
+#if defined(__WIIU__) && defined(RECOMP_MODULES)
+    const auto *table = module_geometry;
+    const u32 n = module_geometry_count;
+#else
+    const auto *table = gs_native_table;
     const u32 n = &gs_native_count ? gs_native_count : 0;
+#endif
     for (u32 i = 0; i < n && !fn; i++) {
-        const gs_native &t = gs_native_table[i];
+        const gs_native &t = table[i];
         if (t.entry != entry || t.end > s.code_size) continue;
         u64 h = 0xcbf29ce484222325ull;
         for (u32 a = t.entry; a < t.end; a++) h = gs_fnv(h, s.code[a]);

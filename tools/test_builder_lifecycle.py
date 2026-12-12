@@ -139,6 +139,9 @@ def publish_same_title(target):
 class Dump(SimpleNamespace):
     __hash__ = object.__hash__
 
+    def optional_content_source(self, index, label):
+        return None
+
 
 @contextmanager
 def fake_build(root, product='CTR-P-TEST', name='Synthetic Game', args=(), code='pass', shaders='pass', measure=False):
