@@ -304,6 +304,8 @@ def main():
         'homebrew dev publisher': [[py, ROOT + '/tools/test_ftp_homebrew_dev.py']],
         'homebrew packaging': [[py, ROOT + '/builder/test_homebrew.py']],
         'texture packs': tex_pack(),
+        'texture pack runtime': [[py, ROOT + '/tools/test_tex_pack_runtime.py']],
+        'vanilla save lookup': [[py, ROOT + '/tools/test_vanilla_save_lookup.py']],
         'vertex arrays': vertex_arrays(),
         'vertex cache': [[py, ROOT + '/tools/test_vertex_cache.py'], [py, ROOT + '/tools/test_native_immediate.py']],
         'Wii U vertex worker scheduling': [[py, ROOT + '/tools/test_wiiu_pool_idle.py']],
