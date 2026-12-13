@@ -201,6 +201,8 @@ h1 { font-size: clamp(2.4rem, 5.5vw, 4rem); font-weight: 800; margin: 18px 0; }
 .cta p { margin: 0; }
 .dl-list { display: flex; gap: 10px; flex-wrap: wrap; }
 .dl-list .btn small { font-weight: 500; opacity: .75; }
+.btn-off { opacity: .5; cursor: default; }
+.btn-off:hover { transform: none; background: var(--surface); }
 
 /* credits */
 .built { list-style: none; padding: 0; margin: 0 0 20px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }

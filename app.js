@@ -105,10 +105,11 @@ async function loadFaq() {
     .map((e) => `<details><summary>${esc(e.q)}</summary><p>${esc(e.a)}</p></details>`).join('');
 }
 
-// ---- downloads: the latest release's files, the visitor's own system first
+// ---- downloads: a button for each system, from the newest release that has a Builder for it (a release may carry only some),
+// the visitor's own system first
 function platformOf(name) {
   const n = name.toLowerCase();
-  if (n.endsWith('.sha256') || n.endsWith('.sig') || n.endsWith('.txt')) return null;
+  if (!n.startsWith('3dii-u-builder') || n.endsWith('.sha256') || n.endsWith('.sig') || n.endsWith('.txt')) return null;
   if (/mac|darwin|osx|\.dmg$/.test(n)) return 'macOS';
   if (/linux|\.tar\.gz$|\.appimage$/.test(n)) return 'Linux';
   if (/win|\.exe$|\.zip$/.test(n)) return 'Windows';
@@ -123,33 +124,47 @@ function visitorPlatform() {
 }
 const mb = (b) => `${Math.round(b / 1048576)} MB`;
 
-async function loadRelease() {
-  let rel = null;
-  try {
-    const r = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: { Accept: 'application/vnd.github+json' } });
-    if (r.ok) rel = await r.json();
-  } catch (e) { /* the buttons keep pointing at the releases page */ }
-  if (!rel || !Array.isArray(rel.assets)) return;
-  const files = rel.assets.map((a) => ({ ...a, platform: platformOf(a.name) })).filter((a) => a.platform);
-  const order = ['Windows', 'Linux', 'macOS'];
-  files.sort((a, b) => order.indexOf(a.platform) - order.indexOf(b.platform));
-  const version = (rel.name || rel.tag_name || '').replace(/^3Dii U Builder\s*/i, '') || rel.tag_name;
-  const date = rel.published_at ? new Date(rel.published_at).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' }) : '';
-  $('#rel-line').innerHTML = `Version <b>${esc(version)}</b>${date ? `, released ${esc(date)}` : ''}. It updates itself. <a href="${esc(rel.html_url)}" target="_blank" rel="noopener">Release notes</a>`;
+const PLATFORMS = ['Windows', 'Linux', 'macOS'];
+const versionOf = (rel) => (rel.name || rel.tag_name || '').replace(/^3Dii U Builder\s*/i, '') || rel.tag_name;
 
-  const mine = files.find((f) => f.platform === visitorPlatform());
+function renderDownloads(found, latest) {
+  const mine = found[visitorPlatform()];
   if (mine) {
-    $('#dl-main').href = mine.browser_download_url;
+    $('#dl-main').href = mine.url;
     $('#dl-main-label').textContent = `Download for ${mine.platform}`;
-    $('#dl-meta').textContent = `${version} · ${mb(mine.size)} · other systems below`;
+    $('#dl-meta').textContent = `${mine.version} · ${mb(mine.size)} · other systems below`;
   } else {
-    $('#dl-meta').textContent = `${version} · Windows · Linux · macOS`;
+    $('#dl-meta').textContent = `${latest ? versionOf(latest) + ' · ' : ''}Windows · Linux · macOS`;
   }
-  if (files.length) {
-    $('#dl-list').innerHTML = files.map((f) =>
-      `<a class="btn ${f === mine ? 'btn-primary' : 'btn-ghost'}" href="${esc(f.browser_download_url)}">${esc(f.platform)} <small>${mb(f.size)}</small></a>`).join('')
-      + `<a class="btn btn-ghost" href="${RELEASES}" target="_blank" rel="noopener">All files</a>`;
+  $('#dl-list').innerHTML = PLATFORMS.map((p) => {
+    const f = found[p];
+    if (!f) return `<span class="btn btn-ghost btn-off" aria-disabled="true">${p} <small>coming soon</small></span>`;
+    const older = latest && f.version !== versionOf(latest) ? ` · ${esc(f.version)}` : '';
+    return `<a class="btn ${f === mine ? 'btn-primary' : 'btn-ghost'}" href="${esc(f.url)}">${p} <small>${mb(f.size)}${older}</small></a>`;
+  }).join('') + `<a class="btn btn-ghost" href="https://github.com/${REPO}/releases" target="_blank" rel="noopener">All releases</a>`;
+}
+
+async function loadRelease() {
+  let rels = null;
+  try {
+    const r = await fetch(`https://api.github.com/repos/${REPO}/releases?per_page=20`, { headers: { Accept: 'application/vnd.github+json' } });
+    if (r.ok) rels = await r.json();
+  } catch (e) { /* the buttons below still lead to the releases page */ }
+  if (!Array.isArray(rels)) { renderDownloads({}, null); return; }
+  rels = rels.filter((r) => !r.draft && !r.prerelease);
+  const latest = rels[0] || null;
+  const found = {};
+  for (const rel of rels) {  // newest first: each system takes the newest Builder made for it
+    for (const a of rel.assets || []) {
+      const p = platformOf(a.name);
+      if (p && !found[p]) found[p] = { platform: p, url: a.browser_download_url, size: a.size, version: versionOf(rel) };
+    }
   }
+  if (latest) {
+    const date = latest.published_at ? new Date(latest.published_at).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' }) : '';
+    $('#rel-line').innerHTML = `Version <b>${esc(versionOf(latest))}</b>${date ? `, released ${esc(date)}` : ''}. It updates itself. <a href="${esc(latest.html_url)}" target="_blank" rel="noopener">Release notes</a>`;
+  }
+  renderDownloads(found, latest);
 }
 
 loadGames();
