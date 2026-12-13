@@ -114,6 +114,12 @@ p { margin: 0 0 1em; }
 .btn-ghost { background: var(--surface); border-color: var(--line); color: var(--text); }
 .btn-ghost:hover { background: var(--surface-2); }
 .btn-sm { padding: 8px 14px; font-size: .9rem; border-radius: 12px; }
+.btn-discord { background: #5865f2; color: #fff; box-shadow: 0 8px 22px rgba(88, 101, 242, .3); }
+.btn-discord:hover { background: #4752c4; }
+@media (max-width: 760px) { .hide-sm { display: none; } }
+.foot-links { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 10px 0 0; }
+.foot-links a { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-weight: 500; }
+.foot-links a:hover { color: var(--text); }
 .btn-off { opacity: .5; cursor: default; }
 .btn-off:hover { transform: none; background: var(--surface); }
 
