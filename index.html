@@ -20,7 +20,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=3">
+<link rel="stylesheet" href="style.css?v=4">
 </head>
 <body>
 
@@ -32,6 +32,7 @@
     </a>
     <nav class="nav-links" aria-label="Sections">
       <a href="#how">How it works</a>
+      <a href="#builder">The Builder</a>
       <a href="#need">What you need</a>
       <a href="#games">Games</a>
       <a href="#faq">FAQ</a>
@@ -109,7 +110,47 @@
     </div>
   </section>
 
-  <section id="need" class="section alt">
+  <section id="builder" class="section alt">
+    <div class="wrap">
+      <h2>The Builder</h2>
+      <p class="section-lead">One desktop app does it all, on Windows, Linux and macOS. Pick a game, choose what goes in, and build. It keeps your library, your files and itself up to date.</p>
+
+      <div class="gallery">
+        <div class="shot-tabs" role="tablist" aria-label="Builder screens">
+          <button class="shot-tab on" role="tab" aria-selected="true" data-shot="home" data-cap="Pick a dump and the Builder reads its name, art, update and DLC. Then press Build.">Build</button>
+          <button class="shot-tab" role="tab" aria-selected="false" data-shot="mods" data-cap="Add mods as files or folders, or find them on GameBanana without leaving the window.">Mods</button>
+          <button class="shot-tab" role="tab" aria-selected="false" data-shot="compat" data-cap="See how every tested game plays, on a Wii U and in Cemu, kept up to date by itself.">Compatibility</button>
+          <button class="shot-tab" role="tab" aria-selected="false" data-shot="builds" data-cap="Follow each build as it runs, rebuild outdated games, and tell the team how a game played.">Builds</button>
+          <button class="shot-tab" role="tab" aria-selected="false" data-shot="settings" data-cap="Seven colour themes, twelve languages, and a setup wizard for the files a build needs.">Settings</button>
+        </div>
+        <figure class="shot-frame">
+          <div class="window-bar" aria-hidden="true"><i></i><i></i><i></i><span>3Dii U Builder</span></div>
+          <div class="shot-view">
+            <img id="shot-img" src="shots/home.png" alt="The 3Dii U Builder's main window with a game loaded" loading="lazy">
+            <div class="shot-missing" hidden>
+              <img src="logo.png" alt="" width="96" height="96">
+              <span>Screenshot coming soon</span>
+            </div>
+          </div>
+          <figcaption id="shot-cap">Pick a dump and the Builder reads its name, art, update and DLC. Then press Build.</figcaption>
+        </figure>
+      </div>
+
+      <div class="feat-grid">
+        <div class="feat"><span class="fi fi-r">🧩</span><h4>Mods</h4><p>Luma3DS, Azahar and Citra mods, loose files, <code>.xdelta</code> patches and texture packs. A mod's code is recompiled with the game, so it runs at full speed.</p></div>
+        <div class="feat"><span class="fi fi-b">🍌</span><h4>Mods from GameBanana</h4><p>Browse and search a game's mods under "More mods" and download them straight into its list.</p></div>
+        <div class="feat"><span class="fi fi-b">📚</span><h4>Your games</h4><p>A library of everything you built: sort, filter, star favourites, and rebuild every outdated game at once.</p></div>
+        <div class="feat"><span class="fi fi-r">💾</span><h4>Saves</h4><p>Bring a 3DS save from Checkpoint, JKSM or an emulator into the game, and export an edited save back for the 3DS.</p></div>
+        <div class="feat"><span class="fi fi-b">📡</span><h4>Straight to your Wii U</h4><p>Build to the SD card, or send the game over your network to the Wii U.</p></div>
+        <div class="feat"><span class="fi fi-r">🎨</span><h4>Menu styles</h4><p>New, Classic, or the Wii U's own DS Virtual Console menu, with each game's own icon, banner and start-up sound.</p></div>
+        <div class="feat"><span class="fi fi-b">🌍</span><h4>12 languages, 7 themes</h4><p>English, Dutch, French, Spanish, German, Italian, Portuguese, Russian, Polish, Japanese, Chinese and Korean.</p></div>
+        <div class="feat"><span class="fi fi-r">🧭</span><h4>Setup wizard</h4><p>Walks you through the files a build needs, finds them where it can, and checks each one before it's used.</p></div>
+        <div class="feat"><span class="fi fi-b">🔄</span><h4>Updates itself</h4><p>On Windows, a new version is one click away. Linux and macOS downloads are on the releases page.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="need" class="section">
     <div class="wrap">
       <h2>What you need</h2>
       <p class="section-lead">3Dii U ships no game data, no keys and no Nintendo files. You supply these from your own consoles.</p>
@@ -125,7 +166,7 @@
     </div>
   </section>
 
-  <section id="games" class="section">
+  <section id="games" class="section alt">
     <div class="wrap">
       <div class="games-head">
         <div>
@@ -158,7 +199,7 @@
     </div>
   </section>
 
-  <section id="faq" class="section alt">
+  <section id="faq" class="section">
     <div class="wrap narrow">
       <h2>FAQ</h2>
       <div id="faq-list" class="faq"><p class="muted">Loading…</p></div>
@@ -209,6 +250,6 @@
   </div>
 </footer>
 
-<script src="app.js?v=3"></script>
+<script src="app.js?v=4"></script>
 </body>
 </html>

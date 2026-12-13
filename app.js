@@ -167,6 +167,18 @@ async function loadRelease() {
   renderDownloads(found, latest);
 }
 
+// ---- the Builder's screens: a tab each; a screen whose picture isn't there yet shows a placeholder
+const shotImg = $('#shot-img'), shotView = $('.shot-view'), shotMissing = $('.shot-missing');
+shotImg.addEventListener('load', () => { shotView.classList.remove('loading'); shotImg.hidden = false; shotMissing.hidden = true; });
+shotImg.addEventListener('error', () => { shotView.classList.remove('loading'); shotImg.hidden = true; shotMissing.hidden = false; });
+document.querySelectorAll('.shot-tab').forEach((t) => t.addEventListener('click', () => {
+  document.querySelectorAll('.shot-tab').forEach((o) => { o.classList.toggle('on', o === t); o.setAttribute('aria-selected', String(o === t)); });
+  shotView.classList.add('loading');
+  shotImg.alt = `The 3Dii U Builder: ${t.textContent}`;
+  shotImg.src = `shots/${t.dataset.shot}.png`;
+  $('#shot-cap').textContent = t.dataset.cap;
+}));
+
 // ---- light and dark: the system's own until the visitor picks one, remembered on this device
 const media = matchMedia('(prefers-color-scheme: dark)');
 const currentTheme = () => document.documentElement.dataset.theme || (media.matches ? 'dark' : 'light');
