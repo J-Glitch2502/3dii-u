@@ -1,0 +1,157 @@
+// 3Dii U site: the game list and FAQ come live from the repository's main branch, the downloads from its latest release.
+// data/ holds copies, used when GitHub can't be reached (a local preview, or a rate limit).
+const REPO = 'J-Glitch2502/3dii-u';
+const RAW = `https://raw.githubusercontent.com/${REPO}/main/builder/`;
+const RELEASES = `https://github.com/${REPO}/releases/latest`;
+
+const $ = (s, el = document) => el.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+async function getJSON(url, fallback) {
+  for (const u of [url, fallback]) {
+    if (!u) continue;
+    try {
+      const r = await fetch(u, { cache: 'no-cache' });
+      if (r.ok) return await r.json();
+    } catch (e) { /* next */ }
+  }
+  return null;
+}
+
+// ---- games: the same merge the Builder's Compatibility page does (builder/gui.py, build_compat_list)
+function compatRows(compat) {
+  const wiiu = {};
+  for (const [id, g] of Object.entries(compat)) if (!id.startsWith('_') && g && typeof g === 'object') wiiu[id] = g;
+  Object.assign(wiiu, compat._wiiu || {});
+  const cemu = compat._cemu || {};
+  const ids = new Set([...Object.keys(wiiu), ...Object.keys(cemu)]);
+  const rows = [];
+  for (const id of ids) {
+    const c = wiiu[id] || {}, e = cemu[id];
+    let name = c.name || (e && e.name) || (compat[id] && compat[id].name) || id;
+    if (c.edition) name += ` (${c.edition})`;
+    rows.push({
+      id, name,
+      wiiu: c.status || 'Untested', wiiuNote: c.note || '',
+      cemu: e ? (e.status || 'Plays') : 'Untested', cemuNote: (e && e.note) || '',
+    });
+  }
+  return rows.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.id.localeCompare(b.id));
+}
+
+const badge = (s) => `<span class="badge s-${esc(s.toLowerCase())}">${esc(s)}</span>`;
+let ROWS = [], FILTER = 'all';
+
+function renderGames() {
+  const q = $('#q').value.trim().toLowerCase();
+  const list = ROWS.filter((r) => {
+    if (q && !r.name.toLowerCase().includes(q)) return false;
+    const onWiiu = r.wiiu === 'Plays' || r.wiiu === 'Complete';
+    if (FILTER === 'wiiu') return onWiiu;
+    if (FILTER === 'cemu') return !onWiiu && r.wiiu !== 'Limited' && r.cemu !== 'Untested';
+    if (FILTER === 'limited') return r.wiiu === 'Limited' || r.cemu === 'Limited';
+    return true;
+  });
+  const box = $('#games-list');
+  if (!list.length) { box.innerHTML = '<p class="empty">No games match.</p>'; return; }
+  box.innerHTML = list.map((r) => {
+    const long = (r.wiiuNote + r.cemuNote).length > 150;
+    return `<article class="game">
+      <h4>${esc(r.name)}</h4>
+      <div class="rows">
+        <div class="row"><span class="where">Wii U</span>${badge(r.wiiu)}<p class="note">${esc(r.wiiuNote)}</p></div>
+        <div class="row"><span class="where">Cemu</span>${badge(r.cemu)}<p class="note">${esc(r.cemuNote)}</p></div>
+      </div>
+      ${long ? '<button class="more" type="button">Show notes</button>' : ''}
+    </article>`;
+  }).join('');
+}
+
+function renderStats() {
+  const wiiu = ROWS.filter((r) => r.wiiu === 'Plays' || r.wiiu === 'Complete').length;
+  const cemu = ROWS.filter((r) => r.cemu === 'Plays' || r.cemu === 'Complete').length;
+  $('#stats').innerHTML = [[ROWS.length, 'games listed'], [wiiu, 'play on Wii U'], [cemu, 'play in Cemu']]
+    .map(([n, t]) => `<div class="stat"><b>${n}</b><span>${t}</span></div>`).join('');
+}
+
+async function loadGames() {
+  const compat = await getJSON(RAW + 'compat.json', 'data/compat.json');
+  if (!compat) { $('#games-list').innerHTML = `<p class="empty">The list couldn't be loaded. See <a href="https://github.com/${REPO}/blob/main/builder/compat.json">compat.json</a> on GitHub.</p>`; return; }
+  ROWS = compatRows(compat);
+  renderStats();
+  renderGames();
+}
+
+$('#q').addEventListener('input', renderGames);
+document.querySelectorAll('.chip').forEach((b) => b.addEventListener('click', () => {
+  document.querySelectorAll('.chip').forEach((c) => c.classList.toggle('on', c === b));
+  FILTER = b.dataset.f;
+  renderGames();
+}));
+$('#games-list').addEventListener('click', (e) => {
+  const btn = e.target.closest('.more');
+  if (!btn) return;
+  const card = btn.closest('.game');
+  card.classList.toggle('open');
+  btn.textContent = card.classList.contains('open') ? 'Hide notes' : 'Show notes';
+});
+
+// ---- FAQ
+async function loadFaq() {
+  const faq = await getJSON(RAW + 'faq.json', 'data/faq.json');
+  const box = $('#faq-list');
+  if (!Array.isArray(faq)) { box.innerHTML = `<p class="muted">The FAQ couldn't be loaded. It's in the <a href="https://github.com/${REPO}/tree/main/builder">Builder's folder</a> on GitHub.</p>`; return; }
+  box.innerHTML = faq.filter((e) => e && e.q && e.a)
+    .map((e) => `<details><summary>${esc(e.q)}</summary><p>${esc(e.a)}</p></details>`).join('');
+}
+
+// ---- downloads: the latest release's files, the visitor's own system first
+function platformOf(name) {
+  const n = name.toLowerCase();
+  if (n.endsWith('.sha256') || n.endsWith('.sig') || n.endsWith('.txt')) return null;
+  if (/mac|darwin|osx|\.dmg$/.test(n)) return 'macOS';
+  if (/linux|\.tar\.gz$|\.appimage$/.test(n)) return 'Linux';
+  if (/win|\.exe$|\.zip$/.test(n)) return 'Windows';
+  return null;
+}
+function visitorPlatform() {
+  const p = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || navigator.userAgent;
+  if (/mac/i.test(p)) return 'macOS';
+  if (/linux|x11/i.test(p) && !/android/i.test(navigator.userAgent)) return 'Linux';
+  if (/win/i.test(p)) return 'Windows';
+  return null;
+}
+const mb = (b) => `${Math.round(b / 1048576)} MB`;
+
+async function loadRelease() {
+  let rel = null;
+  try {
+    const r = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: { Accept: 'application/vnd.github+json' } });
+    if (r.ok) rel = await r.json();
+  } catch (e) { /* the buttons keep pointing at the releases page */ }
+  if (!rel || !Array.isArray(rel.assets)) return;
+  const files = rel.assets.map((a) => ({ ...a, platform: platformOf(a.name) })).filter((a) => a.platform);
+  const order = ['Windows', 'Linux', 'macOS'];
+  files.sort((a, b) => order.indexOf(a.platform) - order.indexOf(b.platform));
+  const version = (rel.name || rel.tag_name || '').replace(/^3Dii U Builder\s*/i, '') || rel.tag_name;
+  const date = rel.published_at ? new Date(rel.published_at).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' }) : '';
+  $('#rel-line').innerHTML = `Version <b>${esc(version)}</b>${date ? `, released ${esc(date)}` : ''}. It updates itself. <a href="${esc(rel.html_url)}" target="_blank" rel="noopener">Release notes</a>`;
+
+  const mine = files.find((f) => f.platform === visitorPlatform());
+  if (mine) {
+    $('#dl-main').href = mine.browser_download_url;
+    $('#dl-main-label').textContent = `Download for ${mine.platform}`;
+    $('#dl-meta').textContent = `${version} · ${mb(mine.size)} · other systems below`;
+  } else {
+    $('#dl-meta').textContent = `${version} · Windows · Linux · macOS`;
+  }
+  if (files.length) {
+    $('#dl-list').innerHTML = files.map((f) =>
+      `<a class="btn ${f === mine ? 'btn-primary' : 'btn-ghost'}" href="${esc(f.browser_download_url)}">${esc(f.platform)} <small>${mb(f.size)}</small></a>`).join('')
+      + `<a class="btn btn-ghost" href="${RELEASES}" target="_blank" rel="noopener">All files</a>`;
+  }
+}
+
+loadGames();
+loadFaq();
+loadRelease();
