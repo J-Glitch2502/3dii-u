@@ -7,19 +7,27 @@
 <meta name="description" content="3Dii U turns the Nintendo 3DS games you own into Wii U games. Free and open-source.">
 <meta property="og:title" content="3Dii U">
 <meta property="og:description" content="Turn the 3DS games you own into Wii U games. Free and open-source.">
-<meta name="theme-color" content="#0b1220">
-<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#0c1322" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#eef2f7" media="(prefers-color-scheme: light)">
+<meta property="og:image" content="logo.png">
+<link rel="icon" href="favicon.ico" sizes="any">
+<link rel="icon" href="logo-64.png" type="image/png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<script>
+  // the chosen theme before the page draws, so it never flashes the other one
+  try { const t = localStorage.getItem('theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch (e) {}
+</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=2">
+<link rel="stylesheet" href="style.css?v=3">
 </head>
 <body>
 
 <header class="nav">
   <div class="wrap nav-inner">
     <a class="brand" href="#top" aria-label="3Dii U home">
-      <img src="favicon.svg" alt="" width="28" height="28">
+      <img src="logo-64.png" alt="" width="34" height="34">
       <span>3Dii U</span>
     </a>
     <nav class="nav-links" aria-label="Sections">
@@ -28,6 +36,10 @@
       <a href="#games">Games</a>
       <a href="#faq">FAQ</a>
     </nav>
+    <button id="theme" class="theme-btn" type="button" aria-label="Switch between light and dark">
+      <svg class="sun" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="4.5" fill="currentColor"/><g stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></g></svg>
+      <svg class="moon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M20.5 14.2A8.5 8.5 0 019.8 3.5a8.5 8.5 0 1010.7 10.7z"/></svg>
+    </button>
     <a class="btn btn-ghost btn-sm" href="https://github.com/J-Glitch2502/3dii-u" target="_blank" rel="noopener">
       <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
       GitHub
@@ -53,16 +65,12 @@
         <p id="dl-meta" class="muted small">Windows · Linux · macOS</p>
       </div>
       <div class="hero-art" aria-hidden="true">
-        <div class="device ds">
-          <div class="ds-top"><div class="screen s-top"><span>3DS</span></div></div>
-          <div class="ds-bottom"><div class="screen s-bottom"></div></div>
-        </div>
-        <div class="arrow">
-          <svg viewBox="0 0 80 24"><path d="M2 12h70m-10-9 10 9-10 9" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        </div>
-        <div class="device pad">
-          <div class="pad-body"><div class="screen s-pad"><span>Wii U</span></div></div>
-          <i class="stick l"></i><i class="stick r"></i>
+        <div class="orbit">
+          <span class="ring r1"></span><span class="ring r2"></span>
+          <img class="logo-big" src="logo.png" alt="" width="256" height="256">
+          <span class="pill p1">ARM <b>→</b> PowerPC</span>
+          <span class="pill p2">PICA200 <b>→</b> GX2</span>
+          <span class="pill p3">Two screens <b>→</b> TV + GamePad</span>
         </div>
       </div>
     </div>
@@ -194,13 +202,13 @@
 <footer class="foot">
   <div class="wrap foot-inner">
     <div>
-      <a class="brand" href="#top"><img src="favicon.svg" alt="" width="22" height="22"><span>3Dii U</span></a>
+      <a class="brand" href="#top"><img src="logo-64.png" alt="" width="30" height="30"><span>3Dii U</span></a>
       <p class="muted small">© 2026 josiahg2502-glitch and the 3Dii U contributors · <a href="https://github.com/J-Glitch2502/3dii-u/blob/main/LICENSE" target="_blank" rel="noopener">EUPL-1.2</a></p>
     </div>
     <p class="legal small">3Dii U is an independent project, not affiliated with, endorsed by or sponsored by Nintendo. Nintendo 3DS, Wii U and the names of Nintendo's games are trademarks of Nintendo, used here only to say what the software works with. Use it only with games and system files you dumped yourself from consoles and games you own.</p>
   </div>
 </footer>
 
-<script src="app.js?v=2"></script>
+<script src="app.js?v=3"></script>
 </body>
 </html>

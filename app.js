@@ -167,6 +167,23 @@ async function loadRelease() {
   renderDownloads(found, latest);
 }
 
+// ---- light and dark: the system's own until the visitor picks one, remembered on this device
+const media = matchMedia('(prefers-color-scheme: dark)');
+const currentTheme = () => document.documentElement.dataset.theme || (media.matches ? 'dark' : 'light');
+function showTheme() {
+  const dark = currentTheme() === 'dark';
+  $('#theme').setAttribute('aria-pressed', String(dark));
+  $('#theme').title = dark ? 'Switch to light' : 'Switch to dark';
+}
+$('#theme').addEventListener('click', () => {
+  const next = currentTheme() === 'dark' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = next;
+  try { localStorage.setItem('theme', next); } catch (e) { /* stays for this visit */ }
+  showTheme();
+});
+media.addEventListener('change', showTheme);
+showTheme();
+
 loadGames();
 loadFaq();
 loadRelease();
