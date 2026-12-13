@@ -132,10 +132,14 @@ function renderDownloads(found, latest) {
   if (mine) {
     $('#dl-main').href = mine.url;
     $('#dl-main-label').textContent = `Download for ${mine.platform}`;
-    $('#dl-meta').textContent = `${mine.version} · ${mb(mine.size)} · other systems below`;
-  } else {
-    $('#dl-meta').textContent = `${latest ? versionOf(latest) + ' · ' : ''}Windows · Linux · macOS`;
   }
+  // under the big button, every system's own link
+  const version = mine ? mine.version : latest ? versionOf(latest) : '';
+  $('#dl-meta').innerHTML = (version ? `<span>${esc(version)}</span>` : '') + PLATFORMS.map((p) => {
+    const f = found[p];
+    return f ? `<a class="os${f === mine ? ' mine' : ''}" href="${esc(f.url)}">${p} <small>${mb(f.size)}</small></a>`
+             : `<span class="os off">${p} <small>soon</small></span>`;
+  }).join('');
   $('#dl-list').innerHTML = PLATFORMS.map((p) => {
     const f = found[p];
     if (!f) return `<span class="btn btn-ghost btn-off" aria-disabled="true">${p} <small>coming soon</small></span>`;

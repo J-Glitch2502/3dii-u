@@ -129,7 +129,14 @@ p { margin: 0 0 1em; }
 h1 { font-size: clamp(2.5rem, 5.6vw, 4.2rem); font-weight: 800; margin: 20px 0; letter-spacing: -.035em; }
 .grad { background: linear-gradient(90deg, var(--red), var(--blue) 70%); -webkit-background-clip: text; background-clip: text; color: transparent; }
 .lead { font-size: 1.15rem; color: var(--muted); max-width: 560px; }
-.hero-actions { display: flex; flex-wrap: wrap; gap: 12px; margin: 28px 0 10px; }
+.hero-actions { display: flex; flex-wrap: wrap; gap: 12px; margin: 28px 0 12px; }
+#dl-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+#dl-meta > span:first-child { font-weight: 600; color: var(--muted); margin-right: 2px; }
+.os { display: inline-flex; align-items: center; gap: 6px; font-size: .85rem; font-weight: 600; color: var(--text); background: var(--surface); border: 1px solid var(--line); padding: 5px 12px; border-radius: 999px; }
+.os:hover { text-decoration: none; border-color: var(--blue); }
+.os small { font-weight: 500; color: var(--muted); }
+.os.mine { border-color: color-mix(in srgb, var(--blue) 55%, var(--line)); }
+.os.off { opacity: .5; }
 
 /* hero art: the logo in its orbit */
 .hero-art { display: grid; place-items: center; }
