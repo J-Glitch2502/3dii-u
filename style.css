@@ -105,7 +105,8 @@ p { margin: 0 0 1em; }
 .theme-btn .moon { display: none; }
 .theme-btn[aria-pressed="true"] .sun { display: none; }
 .theme-btn[aria-pressed="true"] .moon { display: block; }
-@media (max-width: 760px) { .nav-links { display: none; } }
+.brand, .nav-links a, .nav .btn { white-space: nowrap; }
+@media (max-width: 960px) { .nav-links { display: none; } }
 
 /* buttons */
 .btn { display: inline-flex; align-items: center; gap: 8px; border-radius: 14px; padding: 12px 20px; font-weight: 600; font-size: 1rem; border: 1px solid transparent; cursor: pointer; transition: transform .15s, box-shadow .15s, background .15s; white-space: nowrap; }
