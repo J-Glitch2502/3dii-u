@@ -20,7 +20,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=5">
+<link rel="stylesheet" href="style.css?v=7">
 </head>
 <body>
 
@@ -117,22 +117,22 @@
 
       <div class="gallery">
         <div class="shot-tabs" role="tablist" aria-label="Builder screens">
-          <button class="shot-tab on" role="tab" aria-selected="true" data-shot="home" data-cap="Pick a dump and the Builder reads its name, art, update and DLC. Then press Build.">Build</button>
-          <button class="shot-tab" role="tab" aria-selected="false" data-shot="mods" data-cap="Add mods as files or folders, or find them on GameBanana without leaving the window.">Mods</button>
-          <button class="shot-tab" role="tab" aria-selected="false" data-shot="compat" data-cap="See how every tested game plays, on a Wii U and in Cemu, kept up to date by itself.">Compatibility</button>
-          <button class="shot-tab" role="tab" aria-selected="false" data-shot="builds" data-cap="Follow each build as it runs, rebuild outdated games, and tell the team how a game played.">Builds</button>
-          <button class="shot-tab" role="tab" aria-selected="false" data-shot="settings" data-cap="Seven colour themes, twelve languages, and a setup wizard for the files a build needs.">Settings</button>
+          <button class="shot-tab on" role="tab" aria-selected="true" data-shot="home" data-dark="home-dark" data-cap="Each game gets its own page: its details, the update, DLC and mods that go in, and Build It!">Build</button>
+          <button class="shot-tab" role="tab" aria-selected="false" data-shot="mods" data-cap="Add mods as files or folders, or find them on GameBanana and add them without leaving the window.">Mods</button>
+          <button class="shot-tab" role="tab" aria-selected="false" data-shot="compat" data-cap="How every tested game plays, on a Wii U and in Cemu. New playtests arrive without a new app.">Compatibility</button>
+          <button class="shot-tab" role="tab" aria-selected="false" data-shot="builds" data-cap="Your builds and their statistics. Open the folder, or build a game again in one click. (Example history.)">Builds</button>
+          <button class="shot-tab" role="tab" aria-selected="false" data-shot="builds-report" data-cap="Tell the team how a game played. Approved reports update the list in every Builder.">Feedback</button>
+          <button class="shot-tab" role="tab" aria-selected="false" data-shot="settings" data-cap="Twelve languages, light and dark, seven colour themes, sounds, and sending games to your Wii U over the network.">Settings</button>
         </div>
         <figure class="shot-frame">
-          <div class="window-bar" aria-hidden="true"><i></i><i></i><i></i><span>3Dii U Builder</span></div>
           <div class="shot-view">
-            <img id="shot-img" src="shots/home.png" alt="The 3Dii U Builder's main window with a game loaded" loading="lazy">
+            <img id="shot-img" src="shots/home.webp" alt="The 3Dii U Builder: a game's page" width="1600" height="1000">
             <div class="shot-missing" hidden>
               <img src="logo.png" alt="" width="96" height="96">
               <span>Screenshot coming soon</span>
             </div>
           </div>
-          <figcaption id="shot-cap">Pick a dump and the Builder reads its name, art, update and DLC. Then press Build.</figcaption>
+          <figcaption id="shot-cap">Each game gets its own page: its details, the update, DLC and mods that go in, and Build It!</figcaption>
         </figure>
       </div>
 
@@ -250,6 +250,6 @@
   </div>
 </footer>
 
-<script src="app.js?v=5"></script>
+<script src="app.js?v=6"></script>
 </body>
 </html>

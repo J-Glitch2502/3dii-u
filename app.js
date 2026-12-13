@@ -175,13 +175,22 @@ async function loadRelease() {
 const shotImg = $('#shot-img'), shotView = $('.shot-view'), shotMissing = $('.shot-missing');
 shotImg.addEventListener('load', () => { shotView.classList.remove('loading'); shotImg.hidden = false; shotMissing.hidden = true; });
 shotImg.addEventListener('error', () => { shotView.classList.remove('loading'); shotImg.hidden = true; shotMissing.hidden = false; });
-document.querySelectorAll('.shot-tab').forEach((t) => t.addEventListener('click', () => {
-  document.querySelectorAll('.shot-tab').forEach((o) => { o.classList.toggle('on', o === t); o.setAttribute('aria-selected', String(o === t)); });
+const isDark = () => (document.documentElement.dataset.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')) === 'dark';
+function showShot(t) {  // a screen with a dark picture shows it in the dark theme
+  const name = isDark() && t.dataset.dark ? t.dataset.dark : t.dataset.shot;
+  const src = `shots/${name}.webp`;
+  if (shotImg.getAttribute('src') === src) return;
   shotView.classList.add('loading');
   shotImg.alt = `The 3Dii U Builder: ${t.textContent}`;
-  shotImg.src = `shots/${t.dataset.shot}.png`;
+  shotImg.src = src;
+}
+const shotTab = () => $('.shot-tab.on');
+document.querySelectorAll('.shot-tab').forEach((t) => t.addEventListener('click', () => {
+  document.querySelectorAll('.shot-tab').forEach((o) => { o.classList.toggle('on', o === t); o.setAttribute('aria-selected', String(o === t)); });
+  showShot(t);
   $('#shot-cap').textContent = t.dataset.cap;
 }));
+showShot(shotTab());
 
 // ---- light and dark: the system's own until the visitor picks one, remembered on this device
 const media = matchMedia('(prefers-color-scheme: dark)');
@@ -190,6 +199,7 @@ function showTheme() {
   const dark = currentTheme() === 'dark';
   $('#theme').setAttribute('aria-pressed', String(dark));
   $('#theme').title = dark ? 'Switch to light' : 'Switch to dark';
+  showShot(shotTab());
 }
 $('#theme').addEventListener('click', () => {
   const next = currentTheme() === 'dark' ? 'light' : 'dark';
