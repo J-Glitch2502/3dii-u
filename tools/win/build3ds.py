@@ -246,12 +246,21 @@ def cached_compile(src, obj, argv, timeout, fallback, hits, force=False):
 
 def compile_all(items, n, what, force=False, timeout=None, fallback=None):
     """items: (label, source, object, argv without the output or dependency file)"""
-    jobs, hits = [], []
+    stale_items, hits = [], []
     for label, src, obj, argv in items:
         if stale(obj, src, argv, force):
-            def remember(r, obj=obj, argv=argv):
-                open(obj + '.cmd', 'w').write(' '.join(argv))
-            jobs.append((label, lambda src=src, obj=obj, argv=argv: cached_compile(src, obj, argv, timeout, fallback or [], hits, force), None, remember))
+            try:
+                sz = os.path.getsize(src)
+            except OSError:
+                sz = 0
+            stale_items.append((sz, label, src, obj, argv))
+    # Longest Processing Time (LPT) first: start largest .c/.cpp files immediately to avoid single-core tail waits
+    stale_items.sort(key=lambda t: t[0], reverse=True)
+    jobs = []
+    for _, label, src, obj, argv in stale_items:
+        def remember(r, obj=obj, argv=argv):
+            open(obj + '.cmd', 'w').write(' '.join(argv))
+        jobs.append((label, lambda src=src, obj=obj, argv=argv: cached_compile(src, obj, argv, timeout, fallback or [], hits, force), None, remember))
     print(f'{what}: {len(items) - len(jobs)} of {len(items)} up to date', flush=True)
     if run_jobs(jobs, n, what, timeout, fallback):
         sys.exit(f'{what}: compile errors above')
@@ -949,11 +958,12 @@ def compile_shaders(out, jobs, force=False):
     os.makedirs(tmp)
     cache, tool_id = obj_cache(), shader_compiler_id()
     order, batches, cacheable = [], [], []
+    SHADER_BATCH_SIZE = 32  # finer parallelism across CPU cores and smaller retry scope on compiler crashes
     for flag, files in (('-vs', vs), ('-ps', ps)):
-        for i in range(0, len(files), 100):
+        for i in range(0, len(files), SHADER_BATCH_SIZE):
             o = f'{tmp}/{len(order):05}.gsh'
             order.append(o)
-            batch_names = files[i:i + 100]
+            batch_names = files[i:i + SHADER_BATCH_SIZE]
             key = shader_batch_key(tool_id, flag, glsl, batch_names) if tool_id else None
             validate = functools.partial(whole_shader_batch, flag=flag, count=len(batch_names))
             if key and not force and objcache.fetch(cache, key, o, suffix='.gsh', validate=validate):
