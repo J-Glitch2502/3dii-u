@@ -8,7 +8,7 @@
 <meta property="og:title" content="3Dii U">
 <meta property="og:description" content="3DS games you own, rebuilt as Wii U games. Free and open-source.">
 <meta property="og:image" content="logo.png">
-<meta name="theme-color" content="#131a26">
+<meta name="theme-color" content="#17191e">
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="icon" href="logo-64.png" type="image/png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -17,8 +17,8 @@
 </script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=52">
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=M+PLUS+Rounded+1c:wght@500;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css?v=60">
 </head>
 <body>
 
@@ -55,8 +55,8 @@
   <section class="hero">
     <div class="wrap hero-in">
       <div class="hero-copy">
-        <p class="kicker">3DS games</p>
-        <h1>Rebuilt<span class="dot">.</span></h1>
+        <p class="kicker">From your 3DS to your Wii U</p>
+        <h1>Your 3DS games, on the big screen.</h1>
         <p class="hero-text">3Dii U is a free and open-source tool that turns the 3DS games you own into real Wii U titles. The code is recompiled for the Wii U, the top screen plays on your TV and the bottom screen on the GamePad.</p>
         <div class="hero-actions">
           <a id="dl-main" class="btn" href="https://github.com/J-Glitch2502/3dii-u/releases/latest" target="_blank" rel="noopener"><svg width="18" height="18" aria-hidden="true"><use href="#i-down"/></svg><span id="dl-main-label">Download the Builder</span></a>
@@ -66,13 +66,9 @@
         <p id="dl-meta" class="hero-meta">Windows, Linux and macOS.</p>
       </div>
       <div class="hero-art" aria-hidden="true">
-        <span class="shape ring r-blue"></span>
-        <span class="shape ring r-red"></span>
-        <span class="shape ring r-silver"></span>
-        <span class="shape disc d-blue"></span>
-        <span class="shape disc d-red"></span>
-        <span class="shape dot-s s1"></span><span class="shape dot-s s2"></span><span class="shape dot-s s3"></span>
-        <span class="blob"></span>
+        <span class="scr scr-top"></span>
+        <span class="scr scr-bottom"></span>
+        <span class="arrows"></span>
         <img class="hero-logo" src="logo.png" alt="" width="256" height="256">
       </div>
     </div>
@@ -81,14 +77,14 @@
   <section class="section" id="about">
     <div class="wrap about">
       <div>
-        <h2>About 3Dii U<span class="dot">.</span></h2>
+        <h2>About 3Dii U</h2>
         <p>3Dii U is an open-source project that recompiles Nintendo 3DS games, ahead of time, into native Wii U titles. There is no emulator running on the console: the game's ARM code becomes PowerPC code, and its graphics run on the Wii U's own GPU.</p>
         <p>It ships no game data, keys or Nintendo files. Everything comes from the games and consoles you own, and the games you build are for your own Wii U only.</p>
         <p class="muted small">Every result in the list comes from a playtest on a real Wii U, sent in from the Builder.</p>
       </div>
       <div class="progress">
         <div class="progress-head">
-          <div class="donut" id="donut" style="--p: 0"><span id="donut-n">0%</span></div>
+          <div class="big-n"><span id="donut-n">0%</span><span class="bar"><i id="donut" style="--p: 0"></i></span></div>
           <div>
             <b>Play on a Wii U</b>
             <p id="stats">Loading the list…</p>
@@ -102,7 +98,7 @@
 
   <section class="section" id="builder">
     <div class="wrap">
-      <h2>What it does<span class="dot">.</span></h2>
+      <h2>What it does</h2>
       <p class="lead">One desktop app, the Builder, does the whole job.</p>
       <div class="cards">
         <article class="card">
@@ -142,7 +138,7 @@
 
   <section class="section" id="start">
     <div class="wrap">
-      <h2>Getting started<span class="dot">.</span></h2>
+      <h2>Getting started</h2>
       <p class="lead">3Dii U ships no game data, no keys and no Nintendo files. Gather these from your own consoles, then four steps take a game from your 3DS to your Wii U.</p>
       <div class="start">
         <div class="need-box">
@@ -169,7 +165,7 @@
 
   <section class="section" id="games">
     <div class="wrap">
-      <h2>Games<span class="dot">.</span></h2>
+      <h2>Games</h2>
       <p class="lead">Results from playtests on real Wii U consoles and in Cemu, read live from the project's <a href="https://github.com/J-Glitch2502/3dii-u/blob/main/builder/compat.json" target="_blank" rel="noopener">compatibility list</a>. Any game not listed builds as untested.</p>
       <div class="filters">
         <input id="q" class="search" type="search" placeholder="Find a game" autocomplete="off" aria-label="Find a game">
@@ -191,7 +187,7 @@
 
   <section class="section" id="faq">
     <div class="wrap">
-      <h2>Frequently asked questions<span class="dot">.</span></h2>
+      <h2>Frequently asked questions</h2>
       <p class="lead">Here are the questions people ask most.</p>
       <div id="faq-list" class="faq"><p class="muted">Loading…</p></div>
     </div>
@@ -199,42 +195,30 @@
 
   <section class="section" id="team">
     <div class="wrap">
-      <h2 class="center">The team<span class="dot">.</span></h2>
-      <p class="lead center">The people building 3Dii U, from their commits on GitHub.</p>
+      <h2 class="center">The team</h2>
+      <p class="lead center">Everyone with code in 3Dii U, most commits first, straight from GitHub.</p>
       <div id="team-list" class="team"><p class="muted center">Loading…</p></div>
     </div>
   </section>
 
   <section class="thanks" aria-labelledby="thanks-h">
-    <div class="wrap"><h2 id="thanks-h">Special thanks<span class="dot">.</span></h2><p class="lead">3Dii U wouldn't exist without these open-source projects.</p></div>
-    <div class="marquee">
-      <div class="row"><div class="track">
+    <div class="wrap"><h2 id="thanks-h">Built on</h2><p class="lead">3Dii U stands on these open-source projects.</p></div>
+    <div class="wrap"><div class="credits">
         <a href="https://github.com/nathsou/3dsrecomp" target="_blank" rel="noopener"><b>3dsrecomp</b> by nathsou, the recompiler and runtime</a>
         <a href="https://devkitpro.org/" target="_blank" rel="noopener"><b>devkitPro</b> devkitPPC, wut and wut-tools</a>
         <a href="https://github.com/Exzap/CafeGLSL" target="_blank" rel="noopener"><b>CafeGLSL</b> by Exzap, the shader compiler</a>
         <a href="https://ffmpeg.org/" target="_blank" rel="noopener"><b>FFmpeg</b> for AAC music</a>
-        <a href="https://github.com/nathsou/3dsrecomp" target="_blank" rel="noopener" aria-hidden="true" tabindex="-1"><b>3dsrecomp</b> by nathsou, the recompiler and runtime</a>
-        <a href="https://devkitpro.org/" target="_blank" rel="noopener" aria-hidden="true" tabindex="-1"><b>devkitPro</b> devkitPPC, wut and wut-tools</a>
-        <a href="https://github.com/Exzap/CafeGLSL" target="_blank" rel="noopener" aria-hidden="true" tabindex="-1"><b>CafeGLSL</b> by Exzap, the shader compiler</a>
-        <a href="https://ffmpeg.org/" target="_blank" rel="noopener" aria-hidden="true" tabindex="-1"><b>FFmpeg</b> for AAC music</a>
-      </div></div>
-      <div class="row rev"><div class="track">
         <a href="https://github.com/3DSGuy/Project_CTR" target="_blank" rel="noopener"><b>makerom</b> by 3DSGuy, applestash and Jakcron</a>
         <a href="https://github.com/ihaveamac/pyctr" target="_blank" rel="noopener"><b>pyctr</b> by ihaveamac</a>
         <a href="https://github.com/shinyquagsire23/woominstaller" target="_blank" rel="noopener"><b>woomïnstaller</b> by shinyquagsire23</a>
         <a href="https://www.3dbrew.org/" target="_blank" rel="noopener"><b>3dbrew</b> and <b>WiiUBrew</b> documentation</a>
-        <a href="https://github.com/3DSGuy/Project_CTR" target="_blank" rel="noopener" aria-hidden="true" tabindex="-1"><b>makerom</b> by 3DSGuy, applestash and Jakcron</a>
-        <a href="https://github.com/ihaveamac/pyctr" target="_blank" rel="noopener" aria-hidden="true" tabindex="-1"><b>pyctr</b> by ihaveamac</a>
-        <a href="https://github.com/shinyquagsire23/woominstaller" target="_blank" rel="noopener" aria-hidden="true" tabindex="-1"><b>woomïnstaller</b> by shinyquagsire23</a>
-        <a href="https://www.3dbrew.org/" target="_blank" rel="noopener" aria-hidden="true" tabindex="-1"><b>3dbrew</b> and <b>WiiUBrew</b> documentation</a>
-      </div></div>
-    </div>
+    </div></div>
   </section>
 
   <section class="section" id="download">
     <div class="wrap get">
       <div>
-        <h2>Get the Builder<span class="dot">.</span></h2>
+        <h2>Get the Builder</h2>
         <p id="rel-line" class="lead">The latest release, for Windows, Linux and macOS.</p>
         <p class="muted small">You need your own game dumps, your Wii U's <code>otp.bin</code>, your 3DS's system files and, for encrypted dumps, <code>boot9.bin</code>. <a href="#start">Getting started</a> says where each comes from.</p>
       </div>
@@ -266,14 +250,14 @@
       <a href="https://github.com/J-Glitch2502/3dii-u#readme" target="_blank" rel="noopener">README</a>
     </div>
     <a class="join" href="https://discord.gg/KEgkjWJh6" target="_blank" rel="noopener">
-      <b>Want to stay up to date?</b>
-      <span>Join our Discord server.</span>
-      <em>Join now</em>
+      <b>Talk to the team</b>
+      <span>Questions, playtests and what's being worked on, on the 3Dii U Discord.</span>
+      <em>Open the Discord</em>
     </a>
   </div>
   <div class="wrap"><p class="legal">3Dii U is an independent project, not affiliated with, endorsed by or sponsored by Nintendo. Nintendo 3DS, Wii U and the names of Nintendo's games are trademarks of Nintendo, used only to say what the software works with. Use it only with games and system files you dumped yourself from consoles and games you own.</p></div>
 </footer>
 
-<script src="app.js?v=50"></script>
+<script src="app.js?v=60"></script>
 </body>
 </html>
