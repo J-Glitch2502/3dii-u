@@ -63,9 +63,13 @@ function renderGames() {
 }
 
 function renderStats() {
-  const wiiu = ROWS.filter((r) => r.wiiu === 'Plays' || r.wiiu === 'Complete').length;
+  const plays = ROWS.filter((r) => r.wiiu === 'Plays' || r.wiiu === 'Complete').length;
+  const limited = ROWS.filter((r) => r.wiiu === 'Limited').length;
   const cemu = ROWS.filter((r) => r.cemu === 'Plays' || r.cemu === 'Complete').length;
-  $('#stats').innerHTML = `<b>${wiiu}</b> of ${ROWS.length} listed games play on a Wii U, <b>${cemu}</b> in Cemu.`;
+  const rest = ROWS.length - plays - limited;
+  $('#stats').innerHTML = `<b>${plays}</b> of ${ROWS.length} listed games play on a Wii U, and ${cemu} in Cemu.`;
+  const pct = (n) => (ROWS.length ? (100 * n / ROWS.length).toFixed(2) : 0) + '%';
+  $('#meter').innerHTML = `<span class="m-plays" style="width:${pct(plays)}"></span><span class="m-limited" style="width:${pct(limited)}"></span><span class="m-untested" style="width:${pct(rest)}"></span>`;
 }
 
 async function loadGames() {
@@ -183,6 +187,25 @@ document.querySelectorAll('.shot-tab').forEach((t) => t.addEventListener('click'
   $('#shot-cap').textContent = t.dataset.cap;
 }));
 showShot(shotTab());
+
+// ---- what you need: ticks kept on this device, so a visitor can come back to their list
+const NEED_KEY = 'need';
+let needDone = {};
+try { needDone = JSON.parse(localStorage.getItem(NEED_KEY) || '{}') || {}; } catch (e) { needDone = {}; }
+const needBoxes = [...document.querySelectorAll('[data-need]')];
+function showNeed() {
+  const n = needBoxes.filter((b) => b.checked).length;
+  $('#need-count').innerHTML = n === needBoxes.length ? '<b>All set.</b> You have everything.' : `<b>${n}</b> of ${needBoxes.length} ready`;
+}
+needBoxes.forEach((b) => {
+  b.checked = !!needDone[b.dataset.need];
+  b.addEventListener('change', () => {
+    needDone[b.dataset.need] = b.checked;
+    try { localStorage.setItem(NEED_KEY, JSON.stringify(needDone)); } catch (e) { /* kept for this visit */ }
+    showNeed();
+  });
+});
+showNeed();
 
 // ---- light and dark: the system's own until the visitor picks one, remembered on this device
 const media = matchMedia('(prefers-color-scheme: dark)');

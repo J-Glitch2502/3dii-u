@@ -20,7 +20,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&family=M+PLUS+Rounded+1c:wght@500;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=14">
+<link rel="stylesheet" href="style.css?v=20">
 </head>
 <body>
 
@@ -102,89 +102,113 @@
 
   <section class="facts" aria-label="In short">
     <div class="wrap facts-in">
-      <p><strong>Recompiled ahead of time.</strong> Each game's ARM code becomes PowerPC code for the Wii U's own CPU, and its graphics run on the Wii U's GPU.</p>
-      <p><strong>Only what you own.</strong> No game data, keys or Nintendo files come with it. Everything comes from your own games and consoles.</p>
-      <p><strong>Free, for good.</strong> Open-source under the EUPL-1.2. No paid builds, no paid betas, nothing locked.</p>
+      <p><svg class="fx" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6l-6 6 6 6M16 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><strong>Recompiled, not emulated.</strong> Each game's ARM code becomes PowerPC code for the Wii U's own CPU, and its graphics run on the Wii U's GPU.</p>
+      <p><svg class="fx" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6l8-3z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg><strong>Only what you own.</strong> No game data, keys or Nintendo files come with it. Everything comes from your own games and consoles.</p>
+      <p><svg class="fx" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20s-7-4.3-9-8.6C1.6 8.3 3.4 5 6.6 5c2 0 3.3 1.1 4 2.2h2.8C14.1 6.1 15.4 5 17.4 5c3.2 0 5 3.3 3.6 6.4C19 15.7 12 20 12 20z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg><strong>Free, for good.</strong> Open-source under the EUPL-1.2. No paid builds, no paid betas, nothing locked.</p>
     </div>
   </section>
 
   <section id="how" class="block">
     <div class="wrap">
       <h2>How it works</h2>
-      <ol class="steps">
-        <li><h3>Dump your game</h3><p>Copy a 3DS game you own off its cartridge or console with GodMode9, with its update and DLC if you have them.</p></li>
-        <li><h3>Build it</h3><p>Open the Builder, choose the dump and press Build It. It recompiles the game and packs a Wii U title, icon and banner included.</p></li>
-        <li><h3>Install it</h3><p>The Builder puts it on your SD card or sends it over your network. Install it with WUP Installer GX2 under Aroma.</p></li>
-        <li><h3>Play</h3><p>Click the left stick in for the game's menu: what the TV and GamePad show, speed, volume and language.</p></li>
+      <p class="intro">From the cartridge in your 3DS to the GamePad in your hands, in four steps.</p>
+      <ol class="pipeline">
+        <li>
+          <div class="pic" aria-hidden="true"><span class="cart"><i></i></span></div>
+          <h3>Dump your game</h3>
+          <p>Copy a 3DS game you own off its cartridge or console with GodMode9, with its update and DLC if you have them.</p>
+        </li>
+        <li>
+          <div class="pic" aria-hidden="true"><span class="laptop"><i></i></span></div>
+          <h3>Build it</h3>
+          <p>Open the Builder, choose the dump and press Build It. It recompiles the game and packs a Wii U title, icon and banner included.</p>
+        </li>
+        <li>
+          <div class="pic" aria-hidden="true"><span class="sd"><i></i></span></div>
+          <h3>Install it</h3>
+          <p>The Builder puts it on your SD card or sends it over your network. Install it with WUP Installer GX2 under Aroma.</p>
+        </li>
+        <li>
+          <div class="pic" aria-hidden="true"><span class="mini-pad"><i></i></span></div>
+          <h3>Play</h3>
+          <p>Click the left stick in for the game's menu: what the TV and GamePad show, speed, volume and language.</p>
+        </li>
       </ol>
     </div>
   </section>
 
   <section id="builder" class="block tint">
     <div class="wrap">
-      <h2>The Builder</h2>
-      <p class="intro">One app does the whole job. Pick a game, choose what goes in, and build. It keeps your library, your files and itself up to date.</p>
-
-      <div class="gallery">
-        <div class="shot-tabs" role="tablist" aria-label="Builder screens">
-          <button class="shot-tab on" role="tab" aria-selected="true" data-shot="home" data-dark="home-dark" data-cap="Each game gets its own page: its details, the update, DLC and mods that go in, and Build It.">Build</button>
-          <button class="shot-tab" role="tab" aria-selected="false" data-shot="mods" data-cap="Add mods as files or folders, or find them on GameBanana and add them without leaving the window.">Mods</button>
-          <button class="shot-tab" role="tab" aria-selected="false" data-shot="compat" data-cap="How every tested game plays, on a Wii U and in Cemu. New playtests arrive without a new app.">Compatibility</button>
-          <button class="shot-tab" role="tab" aria-selected="false" data-shot="builds" data-cap="Your builds and their statistics. Open the folder, or build a game again in one click. The history shown is an example.">Builds</button>
-          <button class="shot-tab" role="tab" aria-selected="false" data-shot="builds-report" data-cap="Tell the team how a game played. Approved reports update the list in every Builder.">Feedback</button>
-          <button class="shot-tab" role="tab" aria-selected="false" data-shot="settings" data-cap="Twelve languages, light and dark, seven colour themes, sounds, and sending games to your Wii U over the network.">Settings</button>
+      <div class="split-head">
+        <div>
+          <h2>The Builder</h2>
+          <p class="intro">One app does the whole job. Pick a game, choose what goes in, and build. It keeps your library, your files and itself up to date.</p>
         </div>
-        <figure class="monitor">
+      </div>
+
+      <div class="shot-tabs" role="tablist" aria-label="Builder screens">
+        <button class="shot-tab on" role="tab" aria-selected="true" data-shot="home" data-dark="home-dark" data-cap="Each game gets its own page: its details, the update, DLC and mods that go in, and Build It.">Build</button>
+        <button class="shot-tab" role="tab" aria-selected="false" data-shot="mods" data-cap="Add mods as files or folders, or find them on GameBanana and add them without leaving the window.">Mods</button>
+        <button class="shot-tab" role="tab" aria-selected="false" data-shot="compat" data-cap="How every tested game plays, on a Wii U and in Cemu. New playtests arrive without a new app.">Compatibility</button>
+        <button class="shot-tab" role="tab" aria-selected="false" data-shot="builds" data-cap="Your builds and their statistics. Open the folder, or build a game again in one click. The history shown is an example.">Builds</button>
+        <button class="shot-tab" role="tab" aria-selected="false" data-shot="builds-report" data-cap="Tell the team how a game played. Approved reports update the list in every Builder.">Feedback</button>
+        <button class="shot-tab" role="tab" aria-selected="false" data-shot="settings" data-cap="Twelve languages, light and dark, seven colour themes, sounds, and sending games to your Wii U over the network.">Settings</button>
+      </div>
+      <figure class="laptop-big">
+        <div class="lid">
           <div class="shot-view">
             <img id="shot-img" src="shots/home.webp" alt="The 3Dii U Builder: a game's page" width="1600" height="1000">
             <div class="shot-missing" hidden><img src="logo.png" alt="" width="96" height="96"><span>This screenshot isn't here yet.</span></div>
           </div>
-          <figcaption id="shot-cap">Each game gets its own page: its details, the update, DLC and mods that go in, and Build It.</figcaption>
-        </figure>
-      </div>
+        </div>
+        <div class="base" aria-hidden="true"></div>
+        <figcaption id="shot-cap">Each game gets its own page: its details, the update, DLC and mods that go in, and Build It.</figcaption>
+      </figure>
 
-      <dl class="features">
-        <div><dt>Mods</dt><dd>Luma3DS, Azahar and Citra mods, loose files, <code>.xdelta</code> patches and texture packs. A mod's code is recompiled with the game, so it runs at full speed.</dd></div>
-        <div><dt>Mods from GameBanana</dt><dd>Browse a game's mods under More mods and download them straight into its list.</dd></div>
-        <div><dt>Your games</dt><dd>Everything you built in one library. Sort, filter, star favourites, and rebuild every outdated game at once.</dd></div>
-        <div><dt>Saves</dt><dd>Bring a 3DS save from Checkpoint, JKSM or an emulator into the game, and export an edited save back for the 3DS.</dd></div>
-        <div><dt>Straight to your Wii U</dt><dd>Build to the SD card, or send the game to the Wii U over your network.</dd></div>
-        <div><dt>Menu styles</dt><dd>New, Classic, or the Wii U's own DS Virtual Console menu, with each game's icon, banner and start-up sound.</dd></div>
-        <div><dt>Your language</dt><dd>English, Dutch, French, Spanish, German, Italian, Portuguese, Russian, Polish, Japanese, Chinese and Korean, in light or dark and seven colour themes.</dd></div>
-        <div><dt>Setup wizard</dt><dd>Walks you through the files a build needs, finds them where it can, and checks each one before it's used.</dd></div>
-        <div><dt>Updates</dt><dd>On Windows a new version installs in one click. On Linux and macOS, download it from the releases page.</dd></div>
-      </dl>
+      <ul class="features">
+        <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6v4a2 2 0 104 0h2v6h-4a2 2 0 100 4h4v4H9v-4a2 2 0 10-4 0H3V9h4a2 2 0 100-4H3V3h6z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg><h3>Mods</h3><p>Luma3DS, Azahar and Citra mods, loose files, <code>.xdelta</code> patches and texture packs, recompiled with the game so they run at full speed.</p></li>
+        <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H4zM8 20h8M12 16v4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 8v5m-2.5-2.5L12 13l2.5-2.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><h3>Mods from GameBanana</h3><p>Browse a game's mods under More mods and download them straight into its list.</p></li>
+        <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h5v16H4zM10 4h5v16h-5zM16.5 5l4 .8-3 15-4-.8z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg><h3>Your games</h3><p>Everything you built in one library. Sort, filter, star favourites, and rebuild every outdated game at once.</p></li>
+        <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h11l3 3v15H5zM8 3v5h7V3M8 21v-7h8v7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg><h3>Saves</h3><p>Bring a 3DS save from Checkpoint, JKSM or an emulator into the game, and export an edited save back for the 3DS.</p></li>
+        <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5a10 10 0 0114 0M8 15.5a5.5 5.5 0 018 0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="18.5" r="1.5" fill="currentColor"/></svg><h3>Straight to your Wii U</h3><p>Build to the SD card, or send the game to the Wii U over your network.</p></li>
+        <li><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="13" y="3" width="8" height="8" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="3" y="13" width="8" height="8" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="13" y="13" width="8" height="8" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/></svg><h3>Menu styles</h3><p>New, Classic, or the Wii U's DS Virtual Console menu, with each game's icon, banner and start-up sound.</p></li>
+        <li><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M3 12h18M12 3c2.8 3 2.8 15 0 18M12 3c-2.8 3-2.8 15 0 18" fill="none" stroke="currentColor" stroke-width="1.8"/></svg><h3>Your language</h3><p>Twelve languages, from Dutch to Korean, in light or dark and seven colour themes.</p></li>
+        <li><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M15.5 8.5l-2 5-5 2 2-5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg><h3>Setup wizard</h3><p>Walks you through the files a build needs, finds them where it can, and checks each one before it's used.</p></li>
+        <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 00-14.6-4.5M4 13a8 8 0 0014.6 4.5M5 3v4h4M19 21v-4h-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><h3>Updates</h3><p>On Windows a new version installs in one click. On Linux and macOS, download it from the releases page.</p></li>
+      </ul>
     </div>
   </section>
 
   <section id="need" class="block">
     <div class="wrap">
-      <h2>What you need</h2>
-      <p class="intro">3Dii U ships no game data, no keys and no Nintendo files. You bring these from your own consoles.</p>
-      <div class="table-wrap">
-        <table class="need">
-          <thead><tr><th scope="col">File or thing</th><th scope="col">What it is</th><th scope="col">Where it comes from</th></tr></thead>
-          <tbody>
-            <tr><th scope="row">Your game dumps</th><td>The 3DS games you own, with updates and DLC if you have them</td><td>GodMode9 on your 3DS</td></tr>
-            <tr><th scope="row"><code>otp.bin</code></th><td>Your Wii U's one-time-programmable memory. Your games are packed with its key</td><td>Your Wii U's NAND backup</td></tr>
-            <tr><th scope="row"><code>boot9.bin</code></th><td>Your 3DS's ARM9 boot ROM, for encrypted dumps only</td><td>GodMode9 on your 3DS</td></tr>
-            <tr><th scope="row"><code>seeddb.bin</code></th><td>Your 3DS's seed database, which some digital games need</td><td>GodMode9 on your 3DS</td></tr>
-            <tr><th scope="row">3DS system files</th><td>The font, Mii parts and bad-word list games load from the console</td><td>GodMode9, or Azahar's Set Up System Files</td></tr>
-            <tr><th scope="row">A modded Wii U</th><td><a href="https://aroma.foryour.cafe/" target="_blank" rel="noopener">Aroma</a> with its sigpatches module, and <a href="https://github.com/Fangal-Airbag/wup-installer-gx2" target="_blank" rel="noopener">WUP Installer GX2</a></td><td><a href="https://wiiu.hacks.guide/" target="_blank" rel="noopener">wiiu.hacks.guide</a></td></tr>
-          </tbody>
-        </table>
+      <div class="split-head">
+        <div>
+          <h2>What you need</h2>
+          <p class="intro">3Dii U ships no game data, no keys and no Nintendo files. You bring these from your own consoles. Tick them off as you get them: this page remembers.</p>
+        </div>
+        <p id="need-count" class="need-count" aria-live="polite"></p>
       </div>
+      <ul class="checklist">
+        <li><label><input type="checkbox" data-need="dumps"><span class="box" aria-hidden="true"></span><span class="what"><b>Your game dumps</b><span>The 3DS games you own, with updates and DLC if you have them.</span></span><span class="from">GodMode9 on your 3DS</span></label></li>
+        <li><label><input type="checkbox" data-need="otp"><span class="box" aria-hidden="true"></span><span class="what"><b><code>otp.bin</code></b><span>Your Wii U's one-time-programmable memory. Your games are packed with its key.</span></span><span class="from">Your Wii U's NAND backup</span></label></li>
+        <li><label><input type="checkbox" data-need="boot9"><span class="box" aria-hidden="true"></span><span class="what"><b><code>boot9.bin</code></b><span>Your 3DS's ARM9 boot ROM, for encrypted dumps only.</span></span><span class="from">GodMode9 on your 3DS</span></label></li>
+        <li><label><input type="checkbox" data-need="seeddb"><span class="box" aria-hidden="true"></span><span class="what"><b><code>seeddb.bin</code></b><span>Your 3DS's seed database, which some digital games need.</span></span><span class="from">GodMode9 on your 3DS</span></label></li>
+        <li><label><input type="checkbox" data-need="system"><span class="box" aria-hidden="true"></span><span class="what"><b>3DS system files</b><span>The font, Mii parts and bad-word list games load from the console.</span></span><span class="from">GodMode9, or Azahar's Set Up System Files</span></label></li>
+        <li><label><input type="checkbox" data-need="wiiu"><span class="box" aria-hidden="true"></span><span class="what"><b>A modded Wii U</b><span><a href="https://aroma.foryour.cafe/" target="_blank" rel="noopener">Aroma</a> with its sigpatches module, and <a href="https://github.com/Fangal-Airbag/wup-installer-gx2" target="_blank" rel="noopener">WUP Installer GX2</a>.</span></span><span class="from"><a href="https://wiiu.hacks.guide/" target="_blank" rel="noopener">wiiu.hacks.guide</a></span></label></li>
+      </ul>
       <p class="warn">The Builder checks each file before a build uses it, and never prints, stores, uploads or bundles what's in them. Don't share these files or the games you build: they're for your own console.</p>
     </div>
   </section>
 
   <section id="games" class="block tint">
     <div class="wrap">
-      <div class="games-head">
-        <h2>Games</h2>
-        <p id="stats" class="stats"></p>
-      </div>
+      <h2>Games</h2>
       <p class="intro">Results from playtests on real Wii U consoles and in Cemu, read live from the project's <a href="https://github.com/J-Glitch2502/3dii-u/blob/main/builder/compat.json" target="_blank" rel="noopener">compatibility list</a>. Any game that isn't listed builds as untested.</p>
+      <div class="meter-box">
+        <p id="stats" class="stats">Counting the games…</p>
+        <div id="meter" class="meter" aria-hidden="true"></div>
+        <p class="legend"><span class="st st-plays">Plays</span> <span class="st st-limited">Limited</span> <span class="st st-untested">Cemu only or untested on a Wii U</span></p>
+      </div>
       <div class="filters">
         <label class="search">
           <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="M20 20l-3.5-3.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
@@ -203,27 +227,30 @@
           <tbody id="games-list"><tr><td colspan="4" class="empty">Loading the list…</td></tr></tbody>
         </table>
       </div>
-      <p class="legend"><span class="st st-complete">Complete</span> finished on a Wii U <span class="st st-plays">Plays</span> tested, and it plays <span class="st st-limited">Limited</span> runs with known problems, or only a short test <span class="st st-untested">Untested</span></p>
     </div>
   </section>
 
   <section id="faq" class="block">
-    <div class="wrap narrow">
-      <h2>Questions</h2>
+    <div class="wrap faq-grid">
+      <div>
+        <h2>Questions</h2>
+        <p class="intro">The ones people ask most. More help is on the <a href="https://discord.gg/KEgkjWJh6" target="_blank" rel="noopener">Discord</a>.</p>
+      </div>
       <div id="faq-list" class="faq"><p class="quiet">Loading…</p></div>
     </div>
   </section>
 
-  <section id="download" class="block get">
+  <section id="download" class="get">
     <div class="wrap get-in">
-      <div>
+      <img class="get-logo" src="logo.png" alt="" width="256" height="256">
+      <div class="get-copy">
         <h2>Get the Builder</h2>
         <p id="rel-line" class="quiet">The latest release, for Windows, Linux and macOS.</p>
-      </div>
-      <div id="dl-list" class="dl-list">
-        <a class="touch" href="https://github.com/J-Glitch2502/3dii-u/releases" target="_blank" rel="noopener">Windows</a>
-        <a class="touch" href="https://github.com/J-Glitch2502/3dii-u/releases" target="_blank" rel="noopener">Linux</a>
-        <a class="touch" href="https://github.com/J-Glitch2502/3dii-u/releases" target="_blank" rel="noopener">macOS</a>
+        <div id="dl-list" class="dl-list">
+          <a class="touch" href="https://github.com/J-Glitch2502/3dii-u/releases" target="_blank" rel="noopener">Windows</a>
+          <a class="touch" href="https://github.com/J-Glitch2502/3dii-u/releases" target="_blank" rel="noopener">Linux</a>
+          <a class="touch" href="https://github.com/J-Glitch2502/3dii-u/releases" target="_blank" rel="noopener">macOS</a>
+        </div>
       </div>
     </div>
   </section>
@@ -262,6 +289,6 @@
   </div>
 </footer>
 
-<script src="app.js?v=13"></script>
+<script src="app.js?v=20"></script>
 </body>
 </html>
