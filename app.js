@@ -1,15 +1,15 @@
-// 3Dii U site. Everything that changes is read live: the games and the FAQ from main, the downloads and news from the releases,
-// game pictures from shots/games/list.json. data/ keeps copies for when GitHub can't be reached.
+// 3Dii U site. Everything that changes is read live: the games and the FAQ from main, the downloads from the releases, the team
+// from the contributors. data/ keeps copies of the games and FAQ for when GitHub can't be reached.
 const REPO = 'J-Glitch2502/3dii-u';
 const RAW = `https://raw.githubusercontent.com/${REPO}/main/builder/`;
+const API = `https://api.github.com/repos/${REPO}`;
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const day = (iso) => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
 
 async function getJSON(...urls) {
   for (const u of urls) {
     try {
-      const r = await fetch(u, { cache: 'no-cache' });
+      const r = await fetch(u, { cache: 'no-cache', headers: u.startsWith(API) ? { Accept: 'application/vnd.github+json' } : {} });
       if (r.ok) return await r.json();
     } catch (e) { /* the next one */ }
   }
@@ -50,28 +50,24 @@ function renderGames() {
   }).join('') : '<tr><td colspan="4" class="empty">No game matches. Try fewer letters, or another filter.</td></tr>';
 }
 
-async function loadGames() {
-  const compat = await getJSON(RAW + 'compat.json', 'data/compat.json');
-  if (!compat) { $('#stats').innerHTML = `The list didn't load. It's in <a href="https://github.com/${REPO}/blob/main/builder/compat.json">compat.json</a> on GitHub.`; return; }
-  ROWS = compatRows(compat);
-  const cemu = ROWS.filter((r) => r.cemu === 'Plays' || r.cemu === 'Complete').length;
-  $('#stats').textContent = `${ROWS.filter(playsOnWiiU).length} of the ${ROWS.length} games in the list play on a Wii U, and ${cemu} in Cemu.`;
-  renderGames();
-  renderTiles();
+// the progress box: how many listed games play on a Wii U, and those that do or nearly do
+function renderProgress() {
+  const plays = ROWS.filter(playsOnWiiU), limited = ROWS.filter((r) => r.wiiu === 'Limited');
+  const pct = ROWS.length ? Math.round(100 * plays.length / ROWS.length) : 0;
+  $('#donut').style.setProperty('--p', pct);
+  $('#donut-n').textContent = `${pct}%`;
+  $('#stats').textContent = `${plays.length} of the ${ROWS.length} games tested so far, ${limited.length} more with known problems.`;
+  const seen = new Set();
+  $('#progress-list').innerHTML = [...plays, ...limited].filter((r) => !seen.has(r.name) && seen.add(r.name)).map((r) =>
+    `<li><span class="mark ${playsOnWiiU(r) ? 'ok' : 'part'}" aria-hidden="true">${playsOnWiiU(r) ? '✓' : '!'}</span>${esc(r.name)}${playsOnWiiU(r) ? '' : ' <small>(limited)</small>'}</li>`).join('');
 }
 
-// the hero: a menu of tiles, a different handful of the games that play on a Wii U at each visit
-const TILE_COLOURS = ['#1aa4d8', '#3fb36b', '#f29b38', '#e8536b', '#8b6fd6', '#26b8b0', '#e3c23a', '#5b8def'];
-function renderTiles() {
-  const seen = new Set();
-  const playable = ROWS.filter((r) => playsOnWiiU(r) && !seen.has(r.name) && seen.add(r.name));
-  for (let i = playable.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [playable[i], playable[j]] = [playable[j], playable[i]]; }
-  const shown = playable.slice(0, 11);
-  const hue = (name) => TILE_COLOURS[[...name].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % TILE_COLOURS.length];
-  const initials = (name) => name.replace(/^the\s+/i, '').split(/[\s:&+\-]+/).filter((w) => /^[A-Za-z0-9]/.test(w)).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
-  $('#hero-tiles').innerHTML = shown.map((r) => `<a class="tile" href="#games" style="--c:${hue(r.name)}" title="${esc(r.name)}">
-      <span class="tile-mark" aria-hidden="true">${esc(initials(r.name))}</span><span class="tile-name">${esc(r.name)}</span></a>`).join('')
-    + `<a class="tile tile-more" href="#games"><span class="tile-mark" aria-hidden="true">+${playable.length - shown.length}</span><span class="tile-name">more that play on a Wii U</span></a>`;
+async function loadGames() {
+  const compat = await getJSON(RAW + 'compat.json', 'data/compat.json');
+  if (!compat) { $('#stats').innerHTML = `The list didn't load. It's in <a href="https://github.com/${REPO}/blob/main/builder/compat.json">compat.json</a>.`; return; }
+  ROWS = compatRows(compat);
+  renderProgress();
+  renderGames();
 }
 $('#q').addEventListener('input', renderGames);
 document.querySelectorAll('.chip').forEach((b) => b.addEventListener('click', () => {
@@ -92,10 +88,20 @@ async function loadFaq() {
   const faq = await getJSON(RAW + 'faq.json', 'data/faq.json');
   $('#faq-list').innerHTML = Array.isArray(faq)
     ? faq.filter((e) => e && e.q && e.a).map((e) => `<details><summary>${esc(e.q)}</summary><p>${esc(e.a)}</p></details>`).join('')
-    : `<p class="muted">The questions didn't load. They're in the <a href="https://github.com/${REPO}/tree/main/builder">Builder's folder</a> on GitHub.</p>`;
+    : `<p class="muted">The questions didn't load. They're in the <a href="https://github.com/${REPO}/tree/main/builder">Builder's folder</a>.</p>`;
 }
 
-// ---- releases: the download button for the visitor's system, the other systems beside it, and the news
+// ---- the team: the project's contributors on GitHub, most commits first
+async function loadTeam() {
+  const people = await getJSON(`${API}/contributors?per_page=30`);
+  if (!Array.isArray(people)) { $('#team-list').innerHTML = `<p class="muted center">See the <a href="https://github.com/${REPO}/graphs/contributors">contributors on GitHub</a>.</p>`; return; }
+  $('#team-list').innerHTML = people.filter((p) => p.type !== 'Bot' && !/\[bot\]$/.test(p.login)).slice(0, 10).map((p) =>
+    `<a class="member" href="${esc(p.html_url)}" target="_blank" rel="noopener"><img src="${esc(p.avatar_url)}&s=168" alt="" width="84" height="84" loading="lazy">
+      <div><b>${esc(p.login)}</b><span>${p.contributions} commit${p.contributions === 1 ? '' : 's'}</span></div>
+      <svg width="20" height="20" aria-hidden="true"><use href="#i-github"/></svg></a>`).join('');
+}
+
+// ---- downloads: each system takes the newest release that has a Builder for it; the visitor's own system first
 function platformOf(name) {
   const n = name.toLowerCase();
   if (!n.startsWith('3dii-u-builder') || /\.(sha256|sig|txt)$/.test(n)) return null;
@@ -113,26 +119,13 @@ function visitorPlatform() {
 }
 const versionOf = (rel) => (rel.name || rel.tag_name || '').replace(/^3Dii U Builder\s*/i, '') || rel.tag_name;
 const mb = (b) => `${Math.round(b / 1048576)} MB`;
-// the first paragraph of a release's notes, as plain text
-function summary(body) {
-  const para = (body || '').split(/\r?\n\s*\r?\n/).map((p) => p.trim()).find((p) => p && !p.startsWith('#') && !p.startsWith('-') && !p.startsWith('*'));
-  const text = (para || '').replace(/[*_`]/g, '').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1');
-  if (text.length <= 300) return text;
-  const cut = text.slice(0, 300), end = cut.lastIndexOf('. ');
-  return end > 80 ? cut.slice(0, end + 1) : cut.slice(0, cut.lastIndexOf(' ')) + '…';
-}
+const day = (iso) => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
 
 async function loadReleases() {
-  let rels = null;
-  try {
-    const r = await fetch(`https://api.github.com/repos/${REPO}/releases?per_page=20`, { headers: { Accept: 'application/vnd.github+json' } });
-    if (r.ok) rels = await r.json();
-  } catch (e) { /* the links keep pointing at the releases page */ }
-  if (!Array.isArray(rels)) {
-    $('#news-list').innerHTML = `<li class="muted">The releases didn't load. They're all on <a href="https://github.com/${REPO}/releases">GitHub</a>.</li>`;
-    return;
-  }
+  let rels = await getJSON(`${API}/releases?per_page=20`);
+  if (!Array.isArray(rels)) return;
   rels = rels.filter((r) => !r.draft && !r.prerelease);
+  const latest = rels[0];
   const found = {};
   for (const rel of rels) for (const a of rel.assets || []) {
     const p = platformOf(a.name);
@@ -141,32 +134,24 @@ async function loadReleases() {
   const mine = found[visitorPlatform()];
   if (mine) {
     $('#dl-main').href = mine.url;
-    $('#dl-main-label').textContent = `Download ${mine.version} for ${mine.platform} (${mb(mine.size)})`;
+    $('#dl-main-label').textContent = `Download for ${mine.platform}`;
   }
   const others = ['Windows', 'Linux', 'macOS'].filter((p) => p !== (mine && mine.platform));
-  const links = others.map((p) => found[p] ? `<a href="${esc(found[p].url)}">${p}</a>` : `${p} (coming soon)`);
-  $('#dl-meta').innerHTML = `Also for ${links.join(' and ')}.`;
-
-  $('#news-list').innerHTML = rels.slice(0, 5).map((rel) => `<li>
-      <time datetime="${esc(rel.published_at)}">${esc(day(rel.published_at))}</time>
-      <h3><a href="${esc(rel.html_url)}" target="_blank" rel="noopener">${esc(rel.name || rel.tag_name)}</a></h3>
-      <p>${esc(summary(rel.body))}</p>
-    </li>`).join('') + `<li><a href="https://github.com/${REPO}/releases" target="_blank" rel="noopener">All releases</a></li>`;
-}
-
-// ---- pictures of games running, when shots/games/list.json names some: [{"file": "mk7.webp", "caption": "Mario Kart 7 on a Wii U"}]
-async function loadGallery() {
-  const list = await getJSON('shots/games/list.json');
-  if (!Array.isArray(list) || !list.length) return;
-  $('#gallery').innerHTML = list.map((g) => `<figure><img src="shots/games/${esc(g.file)}" alt="${esc(g.caption)}" loading="lazy"><figcaption>${esc(g.caption)}</figcaption></figure>`).join('');
-  $('#gallery-section').hidden = false;
+  $('#dl-meta').innerHTML = `${mine ? `Version ${esc(mine.version)}, ${mb(mine.size)}. ` : ''}Also for ${others.map((p) => found[p] ? `<a href="${esc(found[p].url)}">${p}</a>` : `${p} (soon)`).join(' and ')}.`;
+  if (latest) $('#rel-line').innerHTML = `Version ${esc(versionOf(latest))}, out since ${esc(day(latest.published_at))}. <a href="${esc(latest.html_url)}" target="_blank" rel="noopener">See what's new</a>.`;
+  $('#dl-list').innerHTML = ['Windows', 'Linux', 'macOS'].map((p) => {
+    const f = found[p];
+    return f ? `<a class="btn${f === mine ? '' : ' ghost'}" href="${esc(f.url)}">${p} <small>${mb(f.size)}</small></a>`
+             : `<span class="btn ghost off">${p} <small>soon</small></span>`;
+  }).join('');
 }
 
 // ---- the Builder's screens
 const shotImg = $('#shot-img'), shotMissing = $('.shot-missing');
 shotImg.addEventListener('load', () => { shotImg.hidden = false; shotMissing.hidden = true; });
 shotImg.addEventListener('error', () => { shotImg.hidden = true; shotMissing.hidden = false; });
-const isDark = () => (document.documentElement.dataset.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')) === 'dark';
+const media = matchMedia('(prefers-color-scheme: light)');
+const isDark = () => (document.documentElement.dataset.theme || (media.matches ? 'light' : 'dark')) === 'dark';  // dark unless chosen or asked otherwise
 function showShot(t) {
   const src = `shots/${isDark() && t.dataset.dark ? t.dataset.dark : t.dataset.shot}.webp`;
   if (shotImg.getAttribute('src') !== src) { shotImg.src = src; shotImg.alt = `The 3Dii U Builder: ${t.textContent}`; }
@@ -177,8 +162,7 @@ document.querySelectorAll('.shot-tab').forEach((t) => t.addEventListener('click'
   $('#shot-cap').textContent = t.dataset.cap;
 }));
 
-// ---- light and dark: the system's until the visitor picks one
-const media = matchMedia('(prefers-color-scheme: dark)');
+// ---- light and dark
 function showTheme() {
   $('#theme').setAttribute('aria-pressed', String(isDark()));
   showShot($('.shot-tab.on'));
@@ -195,4 +179,4 @@ showTheme();
 loadGames();
 loadFaq();
 loadReleases();
-loadGallery();
+loadTeam();

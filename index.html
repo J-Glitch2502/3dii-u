@@ -8,7 +8,7 @@
 <meta property="og:title" content="3Dii U">
 <meta property="og:description" content="3DS games you own, rebuilt as Wii U games. Free and open-source.">
 <meta property="og:image" content="logo.png">
-<meta name="theme-color" content="#eef1f5">
+<meta name="theme-color" content="#131a26">
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="icon" href="logo-64.png" type="image/png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -17,119 +17,110 @@
 </script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@400;500;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=41">
+<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css?v=51">
 </head>
 <body>
 
-<header class="top">
-  <div class="wrap top-in">
-    <a class="brand" href="#" aria-label="3Dii U home"><img src="logo-64.png" alt="" width="32" height="32"><span>3Dii U</span></a>
-    <nav class="nav" aria-label="Site">
-      <a href="#download">Download</a>
-      <a href="#news">News</a>
-      <a href="#games">Games</a>
-      <a href="#start">Getting started</a>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-discord" viewBox="0 0 24 24"><path fill="currentColor" d="M20.317 4.37a19.791 19.791 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.864-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.736 19.736 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028c.462-.63.874-1.295 1.226-1.994a.076.076 0 0 0-.041-.106 13.107 13.107 0 0 1-1.872-.892.077.077 0 0 1-.008-.128 10.2 10.2 0 0 0 .372-.292.074.074 0 0 1 .077-.01c3.928 1.793 8.18 1.793 12.062 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127 12.299 12.299 0 0 1-1.873.892.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.839 19.839 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.03zM8.02 15.33c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418z"/></symbol>
+  <symbol id="i-github" viewBox="0 0 16 16"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path fill="currentColor" d="M12 3a1 1 0 011 1v9.59l3.3-3.3a1 1 0 111.4 1.42l-5 5a1 1 0 01-1.4 0l-5-5a1 1 0 111.4-1.42l3.3 3.3V4a1 1 0 011-1zM5 19a1 1 0 100 2h14a1 1 0 100-2H5z"/></symbol>
+</svg>
+
+<header class="nav">
+  <div class="wrap nav-in">
+    <a class="brand" href="#" aria-label="3Dii U home"><img src="logo-64.png" alt="" width="34" height="34"><span>3Dii U</span></a>
+    <nav class="links" aria-label="Site">
+      <a href="#about">About</a>
+      <a href="#builder">The Builder</a>
       <a href="#faq">FAQ</a>
+      <a href="#team">Team</a>
+      <a class="pill" href="#download">Download</a>
     </nav>
-    <div class="top-end">
-      <a href="https://discord.gg/KEgkjWJh6" target="_blank" rel="noopener">Discord</a>
-      <a href="https://github.com/J-Glitch2502/3dii-u" target="_blank" rel="noopener">GitHub</a>
-      <button id="theme" class="theme" type="button" aria-label="Switch between light and dark"><span class="sun">Dark mode</span><span class="moon">Light mode</span></button>
+    <div class="nav-end">
+      <a class="icon" href="https://discord.gg/KEgkjWJh6" target="_blank" rel="noopener" aria-label="Discord"><svg width="20" height="20"><use href="#i-discord"/></svg></a>
+      <a class="icon" href="https://github.com/J-Glitch2502/3dii-u" target="_blank" rel="noopener" aria-label="GitHub"><svg width="19" height="19"><use href="#i-github"/></svg></a>
+      <button id="theme" class="icon" type="button" aria-label="Switch between light and dark">
+        <svg class="sun" viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><circle cx="12" cy="12" r="4.5" fill="currentColor"/><g stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></g></svg>
+        <svg class="moon" viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><path fill="currentColor" d="M20.5 14.2A8.5 8.5 0 019.8 3.5a8.5 8.5 0 1010.7 10.7z"/></svg>
+      </button>
     </div>
   </div>
 </header>
 
 <main>
 
-  <section class="intro-band" id="download">
-    <div class="wrap intro-grid">
+  <section class="hero">
+    <div class="wrap hero-in">
+      <div class="hero-copy">
+        <p class="kicker">3DS games</p>
+        <h1>Rebuilt<span class="dot">.</span></h1>
+        <p class="hero-text">3Dii U is a free and open-source tool that turns the 3DS games you own into real Wii U titles. The code is recompiled for the Wii U, the top screen plays on your TV and the bottom screen on the GamePad.</p>
+        <div class="hero-actions">
+          <a id="dl-main" class="btn" href="https://github.com/J-Glitch2502/3dii-u/releases/latest" target="_blank" rel="noopener"><svg width="18" height="18" aria-hidden="true"><use href="#i-down"/></svg><span id="dl-main-label">Download the Builder</span></a>
+          <a class="square" href="https://discord.gg/KEgkjWJh6" target="_blank" rel="noopener" aria-label="Discord"><svg width="22" height="22"><use href="#i-discord"/></svg></a>
+          <a class="square" href="https://github.com/J-Glitch2502/3dii-u" target="_blank" rel="noopener" aria-label="GitHub"><svg width="21" height="21"><use href="#i-github"/></svg></a>
+        </div>
+        <p id="dl-meta" class="hero-meta">Windows, Linux and macOS.</p>
+      </div>
+      <div class="hero-art" aria-hidden="true">
+        <span class="shape ring r-blue"></span>
+        <span class="shape ring r-red"></span>
+        <span class="shape ring r-silver"></span>
+        <span class="shape disc d-blue"></span>
+        <span class="shape disc d-red"></span>
+        <span class="shape dot-s s1"></span><span class="shape dot-s s2"></span><span class="shape dot-s s3"></span>
+        <span class="blob"></span>
+        <img class="hero-logo" src="logo.png" alt="" width="256" height="256">
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="about">
+    <div class="wrap about">
       <div>
-        <h1>3DS games, rebuilt for the Wii U.</h1>
-        <p class="lead">3Dii U turns the 3DS games you own into Wii U titles. The game's code is recompiled for the Wii U's own processor, the top screen goes to your TV and the bottom screen to the GamePad.</p>
-        <p class="dl">
-          <a id="dl-main" class="button" href="https://github.com/J-Glitch2502/3dii-u/releases/latest" target="_blank" rel="noopener"><span id="dl-main-label">Download the Builder</span></a>
-          <span id="dl-meta" class="dl-meta">Also for Linux and macOS.</span>
-        </p>
-        <p class="small muted">Free and open-source under the EUPL-1.2. You supply your own games and keys.</p>
+        <h2>About 3Dii U<span class="dot">.</span></h2>
+        <p>3Dii U is an open-source project that recompiles Nintendo 3DS games, ahead of time, into native Wii U titles. There is no emulator running on the console: the game's ARM code becomes PowerPC code, and its graphics run on the Wii U's own GPU.</p>
+        <p>It ships no game data, keys or Nintendo files. Everything comes from the games and consoles you own, and the games you build are for your own Wii U only.</p>
+        <p class="muted small">Every result in the list comes from a playtest on a real Wii U, sent in from the Builder.</p>
       </div>
-      <div class="menu" aria-label="Games that play on a Wii U">
-        <div id="hero-tiles" class="tiles"></div>
-        <p class="menu-foot"><a href="#games">See every game</a></p>
-      </div>
-    </div>
-  </section>
-
-  <section class="section" id="gallery-section" hidden>
-    <div class="wrap">
-      <h2>On a Wii U</h2>
-      <div id="gallery" class="gallery"></div>
-    </div>
-  </section>
-
-  <section class="section" id="news">
-    <div class="wrap two">
-      <div>
-        <h2>News</h2>
-        <p class="muted">Every release of the Builder, newest first. The full notes are on GitHub.</p>
-      </div>
-      <ol id="news-list" class="news"><li class="muted">Loading the releases…</li></ol>
-    </div>
-  </section>
-
-  <section class="section alt" id="games">
-    <div class="wrap">
-      <h2>Games</h2>
-      <p id="stats" class="muted">Loading the compatibility list…</p>
-      <div class="filters">
-        <input id="q" class="search" type="search" placeholder="Find a game" autocomplete="off" aria-label="Find a game">
-        <div class="chips" role="group" aria-label="Show">
-          <button class="chip on" data-f="all" aria-pressed="true">All</button>
-          <button class="chip" data-f="wiiu" aria-pressed="false">Plays on Wii U</button>
-          <button class="chip" data-f="cemu" aria-pressed="false">Cemu only</button>
-          <button class="chip" data-f="limited" aria-pressed="false">Limited</button>
+      <div class="progress">
+        <div class="progress-head">
+          <div class="donut" id="donut" style="--p: 0"><span id="donut-n">0%</span></div>
+          <div>
+            <b>Play on a Wii U</b>
+            <p id="stats">Loading the list…</p>
+          </div>
         </div>
+        <ul id="progress-list" class="progress-list"></ul>
+        <a class="progress-all" href="#games">See every game and its notes</a>
       </div>
-      <div class="table-wrap">
-        <table class="games">
-          <thead><tr><th scope="col">Game</th><th scope="col">Wii U</th><th scope="col">Cemu</th><th scope="col" class="col-notes">Notes</th></tr></thead>
-          <tbody id="games-list"><tr><td colspan="4" class="empty">Loading…</td></tr></tbody>
-        </table>
-      </div>
-      <p class="small muted">Complete: finished on a Wii U. Plays: tested and playable. Limited: runs with known problems, or only briefly tested. Any game not listed builds as untested. The list is read from <a href="https://github.com/J-Glitch2502/3dii-u/blob/main/builder/compat.json" target="_blank" rel="noopener">compat.json</a>, and you can add your own result from the Builder.</p>
     </div>
   </section>
 
-  <section class="section" id="start">
+  <section class="section" id="builder">
     <div class="wrap">
-      <h2>Getting started</h2>
-      <div class="two">
-        <div>
-          <h3>What you need</h3>
-          <table class="need">
-            <tbody>
-              <tr><th scope="row">Your game dumps</th><td>The 3DS games you own, with updates and DLC, dumped with GodMode9.</td></tr>
-              <tr><th scope="row"><code>otp.bin</code></th><td>From your Wii U's NAND backup. Games are packed with its key.</td></tr>
-              <tr><th scope="row"><code>boot9.bin</code></th><td>From your 3DS, for encrypted dumps only.</td></tr>
-              <tr><th scope="row"><code>seeddb.bin</code></th><td>From your 3DS, for some digital games.</td></tr>
-              <tr><th scope="row">3DS system files</th><td>The font, Mii parts and bad-word list, from GodMode9 or Azahar's Set Up System Files.</td></tr>
-              <tr><th scope="row">A Wii U</th><td>With <a href="https://aroma.foryour.cafe/" target="_blank" rel="noopener">Aroma</a>, its sigpatches module and <a href="https://github.com/Fangal-Airbag/wup-installer-gx2" target="_blank" rel="noopener">WUP Installer GX2</a>. See <a href="https://wiiu.hacks.guide/" target="_blank" rel="noopener">wiiu.hacks.guide</a>.</td></tr>
-            </tbody>
-          </table>
-          <p class="small muted">No game data, keys or Nintendo files come with 3Dii U. The Builder checks your files before using them and never uploads or bundles them. Don't share them, or the games you build.</p>
-        </div>
-        <div>
-          <h3>Steps</h3>
-          <ol class="steps">
-            <li><b>Dump your game</b> from its cartridge or your 3DS with GodMode9.</li>
-            <li><b>Open the Builder</b>, choose the dump and press Build It. It recompiles the game and packs a Wii U title with its icon and banner.</li>
-            <li><b>Install it.</b> The Builder copies it to your SD card or sends it over the network; install it with WUP Installer GX2.</li>
-            <li><b>Play.</b> Click the left stick in for the game's menu: screens, speed, volume and language.</li>
-          </ol>
-        </div>
+      <h2>What it does<span class="dot">.</span></h2>
+      <p class="lead">One desktop app, the Builder, does the whole job.</p>
+      <div class="cards">
+        <article class="card">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6l-6 6 6 6M16 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <h3>Native Wii U games</h3>
+          <p>Each game is recompiled for the Wii U and packed as a title with its own icon, banner and start-up sound.</p>
+        </article>
+        <article class="card">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6v4a2 2 0 104 0h2v6h-4a2 2 0 100 4h4v4H9v-4a2 2 0 10-4 0H3V9h4a2 2 0 100-4H3V3h6z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
+          <h3>Mods and saves</h3>
+          <p>Mods from Luma3DS, Azahar, Citra or GameBanana are recompiled with the game. Your 3DS saves come along.</p>
+        </article>
+        <article class="card">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5a10 10 0 0114 0M8 15.5a5.5 5.5 0 018 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="18.5" r="1.5" fill="currentColor"/></svg>
+          <h3>Straight to your Wii U</h3>
+          <p>Build to the SD card or send the game over your network, then install it with WUP Installer GX2.</p>
+        </article>
       </div>
 
-      <h3 class="builder-h">The Builder</h3>
       <div class="shot-tabs" role="tablist" aria-label="Builder screens">
         <button class="shot-tab on" role="tab" aria-selected="true" data-shot="home" data-dark="home-dark" data-cap="A game's page: its details, the update, DLC and mods that go in, and Build It.">Build</button>
         <button class="shot-tab" role="tab" aria-selected="false" data-shot="mods" data-cap="Mods as files or folders, or from GameBanana without leaving the window.">Mods</button>
@@ -145,35 +136,116 @@
         </div>
         <figcaption id="shot-cap">A game's page: its details, the update, DLC and mods that go in, and Build It.</figcaption>
       </figure>
-      <ul class="feature-list">
-        <li><b>Mods</b> for Luma3DS, Azahar and Citra, <code>.xdelta</code> patches and texture packs, recompiled with the game. Browse GameBanana from the Builder.</li>
-        <li><b>Your library</b> of built games: sort, filter, favourites, and rebuild everything outdated at once.</li>
-        <li><b>Saves</b> from Checkpoint, JKSM or an emulator go into the game; edited saves can go back to a 3DS.</li>
-        <li><b>Install over the network</b>, or to the SD card.</li>
-        <li><b>Menu styles</b>: New, Classic, or the DS Virtual Console menu, with each game's icon, banner and sound.</li>
-        <li><b>Twelve languages</b>, light and dark, seven colour themes, and a setup wizard for your files.</li>
-      </ul>
     </div>
   </section>
 
-  <section class="section alt" id="faq">
-    <div class="wrap narrow">
-      <h2>FAQ</h2>
+  <section class="section" id="games">
+    <div class="wrap">
+      <h2>Games<span class="dot">.</span></h2>
+      <p class="lead">Results from playtests on real Wii U consoles and in Cemu, read live from the project's <a href="https://github.com/J-Glitch2502/3dii-u/blob/main/builder/compat.json" target="_blank" rel="noopener">compatibility list</a>. Any game not listed builds as untested.</p>
+      <div class="filters">
+        <input id="q" class="search" type="search" placeholder="Find a game" autocomplete="off" aria-label="Find a game">
+        <div class="chips" role="group" aria-label="Show">
+          <button class="chip on" data-f="all" aria-pressed="true">All</button>
+          <button class="chip" data-f="wiiu" aria-pressed="false">Plays on Wii U</button>
+          <button class="chip" data-f="cemu" aria-pressed="false">Cemu only</button>
+          <button class="chip" data-f="limited" aria-pressed="false">Limited</button>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table class="games">
+          <thead><tr><th scope="col">Game</th><th scope="col">Wii U</th><th scope="col">Cemu</th><th scope="col" class="col-notes">Notes</th></tr></thead>
+          <tbody id="games-list"><tr><td colspan="4" class="empty">Loading…</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="faq">
+    <div class="wrap">
+      <h2>Frequently asked questions<span class="dot">.</span></h2>
+      <p class="lead">Here are the questions people ask most.</p>
       <div id="faq-list" class="faq"><p class="muted">Loading…</p></div>
-      <p class="muted">Still stuck? Ask on the <a href="https://discord.gg/KEgkjWJh6" target="_blank" rel="noopener">Discord</a> or <a href="https://github.com/J-Glitch2502/3dii-u/issues" target="_blank" rel="noopener">open an issue</a>.</p>
+    </div>
+  </section>
+
+  <section class="section" id="team">
+    <div class="wrap">
+      <h2 class="center">The team<span class="dot">.</span></h2>
+      <p class="lead center">The people building 3Dii U, from their commits on GitHub.</p>
+      <div id="team-list" class="team"><p class="muted center">Loading…</p></div>
+    </div>
+  </section>
+
+  <section class="thanks" aria-labelledby="thanks-h">
+    <div class="wrap"><h2 id="thanks-h">Special thanks<span class="dot">.</span></h2><p class="lead">3Dii U wouldn't exist without these open-source projects.</p></div>
+    <div class="marquee">
+      <div class="row"><div class="track">
+        <a href="https://github.com/nathsou/3dsrecomp" target="_blank" rel="noopener"><b>3dsrecomp</b> by nathsou, the recompiler and runtime</a>
+        <a href="https://devkitpro.org/" target="_blank" rel="noopener"><b>devkitPro</b> devkitPPC, wut and wut-tools</a>
+        <a href="https://github.com/Exzap/CafeGLSL" target="_blank" rel="noopener"><b>CafeGLSL</b> by Exzap, the shader compiler</a>
+        <a href="https://ffmpeg.org/" target="_blank" rel="noopener"><b>FFmpeg</b> for AAC music</a>
+        <a href="https://github.com/nathsou/3dsrecomp" target="_blank" rel="noopener" aria-hidden="true" tabindex="-1"><b>3dsrecomp</b> by nathsou, the recompiler and runtime</a>
+        <a href="https://devkitpro.org/" target="_blank" rel="noopener" aria-hidden="true" tabindex="-1"><b>devkitPro</b> devkitPPC, wut and wut-tools</a>
+        <a href="https://github.com/Exzap/CafeGLSL" target="_blank" rel="noopener" aria-hidden="true" tabindex="-1"><b>CafeGLSL</b> by Exzap, the shader compiler</a>
+        <a href="https://ffmpeg.org/" target="_blank" rel="noopener" aria-hidden="true" tabindex="-1"><b>FFmpeg</b> for AAC music</a>
+      </div></div>
+      <div class="row rev"><div class="track">
+        <a href="https://github.com/3DSGuy/Project_CTR" target="_blank" rel="noopener"><b>makerom</b> by 3DSGuy, applestash and Jakcron</a>
+        <a href="https://github.com/ihaveamac/pyctr" target="_blank" rel="noopener"><b>pyctr</b> by ihaveamac</a>
+        <a href="https://github.com/shinyquagsire23/woominstaller" target="_blank" rel="noopener"><b>woomïnstaller</b> by shinyquagsire23</a>
+        <a href="https://www.3dbrew.org/" target="_blank" rel="noopener"><b>3dbrew</b> and <b>WiiUBrew</b> documentation</a>
+        <a href="https://github.com/3DSGuy/Project_CTR" target="_blank" rel="noopener" aria-hidden="true" tabindex="-1"><b>makerom</b> by 3DSGuy, applestash and Jakcron</a>
+        <a href="https://github.com/ihaveamac/pyctr" target="_blank" rel="noopener" aria-hidden="true" tabindex="-1"><b>pyctr</b> by ihaveamac</a>
+        <a href="https://github.com/shinyquagsire23/woominstaller" target="_blank" rel="noopener" aria-hidden="true" tabindex="-1"><b>woomïnstaller</b> by shinyquagsire23</a>
+        <a href="https://www.3dbrew.org/" target="_blank" rel="noopener" aria-hidden="true" tabindex="-1"><b>3dbrew</b> and <b>WiiUBrew</b> documentation</a>
+      </div></div>
+    </div>
+  </section>
+
+  <section class="section" id="download">
+    <div class="wrap get">
+      <div>
+        <h2>Get the Builder<span class="dot">.</span></h2>
+        <p id="rel-line" class="lead">The latest release, for Windows, Linux and macOS.</p>
+        <p class="muted small">You need your own game dumps, your Wii U's <code>otp.bin</code>, your 3DS's system files and, for encrypted dumps, <code>boot9.bin</code>. The <a href="#faq">FAQ</a> says where each comes from.</p>
+      </div>
+      <div id="dl-list" class="dl-list">
+        <a class="btn ghost" href="https://github.com/J-Glitch2502/3dii-u/releases" target="_blank" rel="noopener">All releases</a>
+      </div>
     </div>
   </section>
 
 </main>
 
 <footer class="foot">
-  <div class="wrap">
-    <p><b>3Dii U</b> is built on <a href="https://github.com/nathsou/3dsrecomp" target="_blank" rel="noopener">3dsrecomp</a> by nathsou, <a href="https://devkitpro.org/" target="_blank" rel="noopener">devkitPro</a>, <a href="https://github.com/Exzap/CafeGLSL" target="_blank" rel="noopener">CafeGLSL</a> by Exzap, <a href="https://ffmpeg.org/" target="_blank" rel="noopener">FFmpeg</a>, <a href="https://github.com/3DSGuy/Project_CTR" target="_blank" rel="noopener">makerom</a>, <a href="https://github.com/ihaveamac/pyctr" target="_blank" rel="noopener">pyctr</a> and <a href="https://github.com/shinyquagsire23/woominstaller" target="_blank" rel="noopener">woomïnstaller</a>, with documentation from <a href="https://www.3dbrew.org/" target="_blank" rel="noopener">3dbrew</a> and <a href="https://wiiubrew.org/" target="_blank" rel="noopener">WiiUBrew</a>. Contributors are listed in the <a href="https://github.com/J-Glitch2502/3dii-u#readme" target="_blank" rel="noopener">README</a>.</p>
-    <p>© 2026 josiahg2502-glitch and the 3Dii U contributors. <a href="https://github.com/J-Glitch2502/3dii-u/blob/main/LICENSE" target="_blank" rel="noopener">EUPL-1.2</a>.</p>
-    <p class="muted">3Dii U is an independent project, not affiliated with, endorsed by or sponsored by Nintendo. Nintendo 3DS, Wii U and the names of Nintendo's games are trademarks of Nintendo, used only to say what the software works with. Use it only with games and system files you dumped yourself from consoles and games you own.</p>
+  <div class="wrap foot-in">
+    <div>
+      <a class="brand" href="#"><img src="logo-64.png" alt="" width="34" height="34"><span>3Dii U</span></a>
+      <p class="muted small">© 2026 josiahg2502-glitch and the 3Dii U contributors.<br>Licensed under the <a href="https://github.com/J-Glitch2502/3dii-u/blob/main/LICENSE" target="_blank" rel="noopener">EUPL-1.2</a>.</p>
+    </div>
+    <div>
+      <h4>Community</h4>
+      <a href="https://discord.gg/KEgkjWJh6" target="_blank" rel="noopener">Discord</a>
+      <a href="https://github.com/J-Glitch2502/3dii-u" target="_blank" rel="noopener">GitHub</a>
+      <a href="https://github.com/J-Glitch2502/3dii-u/issues" target="_blank" rel="noopener">Report a problem</a>
+    </div>
+    <div>
+      <h4>Useful links</h4>
+      <a href="https://github.com/J-Glitch2502/3dii-u/releases" target="_blank" rel="noopener">Releases</a>
+      <a href="#games">Games</a>
+      <a href="#faq">FAQ</a>
+      <a href="https://github.com/J-Glitch2502/3dii-u#readme" target="_blank" rel="noopener">README</a>
+    </div>
+    <a class="join" href="https://discord.gg/KEgkjWJh6" target="_blank" rel="noopener">
+      <b>Want to stay up to date?</b>
+      <span>Join our Discord server.</span>
+      <em>Join now</em>
+    </a>
   </div>
+  <div class="wrap"><p class="legal">3Dii U is an independent project, not affiliated with, endorsed by or sponsored by Nintendo. Nintendo 3DS, Wii U and the names of Nintendo's games are trademarks of Nintendo, used only to say what the software works with. Use it only with games and system files you dumped yourself from consoles and games you own.</p></div>
 </footer>
 
-<script src="app.js?v=40"></script>
+<script src="app.js?v=50"></script>
 </body>
 </html>
