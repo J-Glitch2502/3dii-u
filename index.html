@@ -20,7 +20,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&family=M+PLUS+Rounded+1c:wght@500;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=12">
+<link rel="stylesheet" href="style.css?v=14">
 </head>
 <body>
 
@@ -60,34 +60,42 @@
 
   <!-- The hero is what 3Dii U does: the 3DS's top screen goes to the TV, its bottom screen to the GamePad. -->
   <section class="stage" aria-labelledby="title">
-    <div class="wrap">
-      <div class="tv">
-        <div class="tv-screen screen">
-          <img class="tv-logo" src="logo.png" alt="" width="256" height="256">
-          <div class="tv-copy">
-            <h1 id="title">Your 3DS games, running on your Wii U.</h1>
-            <p class="lede">3Dii U rebuilds the 3DS games you own as real Wii U titles. The top screen plays on your TV, the bottom screen on the GamePad, and the game runs on the Wii U itself, not in an emulator.</p>
-          </div>
+    <div class="wrap stage-grid">
+      <div class="stage-copy">
+        <h1 id="title">Your 3DS games, running on your Wii U.</h1>
+        <p class="lede">3Dii U rebuilds the 3DS games you own as real Wii U titles. The top screen plays on your TV, the bottom screen on the GamePad, and the game runs on the Wii U itself, not in an emulator.</p>
+        <a id="dl-main" class="touch touch-main" href="https://github.com/J-Glitch2502/3dii-u/releases/latest" target="_blank" rel="noopener">
+          <svg width="22" height="22" aria-hidden="true"><use href="#i-down"/></svg>
+          <span id="dl-main-label">Download the Builder</span>
+        </a>
+        <div id="dl-meta" class="touch-row">
+          <a class="touch" href="https://github.com/J-Glitch2502/3dii-u/releases/latest">Windows</a>
+          <a class="touch" href="https://github.com/J-Glitch2502/3dii-u/releases/latest">Linux</a>
+          <a class="touch" href="https://github.com/J-Glitch2502/3dii-u/releases/latest">macOS</a>
         </div>
-        <span class="tv-tag">On your TV: the top screen</span>
+        <p class="stage-note">Free and open-source. Your games and keys stay on your own PC.</p>
       </div>
-      <div class="cable" aria-hidden="true"></div>
-      <div class="gamepad">
-        <span class="stick" aria-hidden="true"></span>
-        <div class="pad-screen screen">
-          <a id="dl-main" class="touch touch-main" href="https://github.com/J-Glitch2502/3dii-u/releases/latest" target="_blank" rel="noopener">
-            <svg width="22" height="22" aria-hidden="true"><use href="#i-down"/></svg>
-            <span id="dl-main-label">Download the Builder</span>
-          </a>
-          <div id="dl-meta" class="touch-row">
-            <a class="touch" href="https://github.com/J-Glitch2502/3dii-u/releases/latest">Windows</a>
-            <a class="touch" href="https://github.com/J-Glitch2502/3dii-u/releases/latest">Linux</a>
-            <a class="touch" href="https://github.com/J-Glitch2502/3dii-u/releases/latest">macOS</a>
+
+      <div class="scene" aria-hidden="true">
+        <div class="tv">
+          <div class="tv-screen screen">
+            <span class="halo"></span>
+            <img class="tv-logo" src="logo.png" alt="" width="256" height="256">
+            <span class="osd">Top screen</span>
           </div>
-          <p class="pad-note">Free and open-source, for Windows, Linux and macOS.</p>
+          <span class="tv-foot"></span>
         </div>
-        <span class="stick" aria-hidden="true"></span>
-        <span class="pad-tag">On the GamePad: the bottom screen, touch included</span>
+        <div class="gamepad">
+          <span class="stick"></span>
+          <div class="pad-screen screen">
+            <div class="tiles"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+            <span class="tap"></span>
+            <span class="osd">Bottom screen</span>
+          </div>
+          <span class="stick"></span>
+          <span class="abxy"><i></i><i></i><i></i><i></i></span>
+        </div>
+        <span class="floor"></span>
       </div>
     </div>
   </section>
@@ -254,6 +262,6 @@
   </div>
 </footer>
 
-<script src="app.js?v=11"></script>
+<script src="app.js?v=13"></script>
 </body>
 </html>
