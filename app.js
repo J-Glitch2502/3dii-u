@@ -39,7 +39,7 @@ function compatRows(compat) {
   return rows.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.id.localeCompare(b.id));
 }
 
-const badge = (s) => `<span class="badge s-${esc(s.toLowerCase())}">${esc(s)}</span>`;
+const badge = (s) => `<span class="st st-${esc(s.toLowerCase())}">${esc(s)}</span>`;
 let ROWS = [], FILTER = 'all';
 
 function renderGames() {
@@ -53,30 +53,24 @@ function renderGames() {
     return true;
   });
   const box = $('#games-list');
-  if (!list.length) { box.innerHTML = '<p class="empty">No games match.</p>'; return; }
+  if (!list.length) { box.innerHTML = '<tr><td colspan="4" class="empty">No game matches. Try fewer letters, or another filter.</td></tr>'; return; }
   box.innerHTML = list.map((r) => {
-    const long = (r.wiiuNote + r.cemuNote).length > 150;
-    return `<article class="game">
-      <h4>${esc(r.name)}</h4>
-      <div class="rows">
-        <div class="row"><span class="where">Wii U</span>${badge(r.wiiu)}<p class="note">${esc(r.wiiuNote)}</p></div>
-        <div class="row"><span class="where">Cemu</span>${badge(r.cemu)}<p class="note">${esc(r.cemuNote)}</p></div>
-      </div>
-      ${long ? '<button class="more" type="button">Show notes</button>' : ''}
-    </article>`;
+    const notes = [r.wiiuNote && `<p><b>Wii U:</b> ${esc(r.wiiuNote)}</p>`, r.cemuNote && `<p><b>Cemu:</b> ${esc(r.cemuNote)}</p>`].filter(Boolean);
+    const long = (r.wiiuNote + r.cemuNote).length > 140 || notes.length > 1;
+    return `<tr><td>${esc(r.name)}</td><td data-where="Wii U">${badge(r.wiiu)}</td><td data-where="Cemu">${badge(r.cemu)}</td>
+      <td class="note">${notes.join('')}${long ? '<button class="more" type="button">Read all</button>' : ''}</td></tr>`;
   }).join('');
 }
 
 function renderStats() {
   const wiiu = ROWS.filter((r) => r.wiiu === 'Plays' || r.wiiu === 'Complete').length;
   const cemu = ROWS.filter((r) => r.cemu === 'Plays' || r.cemu === 'Complete').length;
-  $('#stats').innerHTML = [[ROWS.length, 'games listed'], [wiiu, 'play on Wii U'], [cemu, 'play in Cemu']]
-    .map(([n, t]) => `<div class="stat"><b>${n}</b><span>${t}</span></div>`).join('');
+  $('#stats').innerHTML = `<b>${wiiu}</b> of ${ROWS.length} listed games play on a Wii U, <b>${cemu}</b> in Cemu.`;
 }
 
 async function loadGames() {
   const compat = await getJSON(RAW + 'compat.json', 'data/compat.json');
-  if (!compat) { $('#games-list').innerHTML = `<p class="empty">The list couldn't be loaded. See <a href="https://github.com/${REPO}/blob/main/builder/compat.json">compat.json</a> on GitHub.</p>`; return; }
+  if (!compat) { $('#games-list').innerHTML = `<tr><td colspan="4" class="empty">The list didn't load. It's also in <a href="https://github.com/${REPO}/blob/main/builder/compat.json">compat.json</a> on GitHub.</td></tr>`; return; }
   ROWS = compatRows(compat);
   renderStats();
   renderGames();
@@ -84,23 +78,23 @@ async function loadGames() {
 
 $('#q').addEventListener('input', renderGames);
 document.querySelectorAll('.chip').forEach((b) => b.addEventListener('click', () => {
-  document.querySelectorAll('.chip').forEach((c) => c.classList.toggle('on', c === b));
+  document.querySelectorAll('.chip').forEach((c) => { c.classList.toggle('on', c === b); c.setAttribute('aria-pressed', String(c === b)); });
   FILTER = b.dataset.f;
   renderGames();
 }));
 $('#games-list').addEventListener('click', (e) => {
   const btn = e.target.closest('.more');
   if (!btn) return;
-  const card = btn.closest('.game');
-  card.classList.toggle('open');
-  btn.textContent = card.classList.contains('open') ? 'Hide notes' : 'Show notes';
+  const row = btn.closest('tr');
+  row.classList.toggle('open');
+  btn.textContent = row.classList.contains('open') ? 'Show less' : 'Read all';
 });
 
 // ---- FAQ
 async function loadFaq() {
   const faq = await getJSON(RAW + 'faq.json', 'data/faq.json');
   const box = $('#faq-list');
-  if (!Array.isArray(faq)) { box.innerHTML = `<p class="muted">The FAQ couldn't be loaded. It's in the <a href="https://github.com/${REPO}/tree/main/builder">Builder's folder</a> on GitHub.</p>`; return; }
+  if (!Array.isArray(faq)) { box.innerHTML = `<p class="quiet">The questions didn't load. It's in the <a href="https://github.com/${REPO}/tree/main/builder">Builder's folder</a> on GitHub.</p>`; return; }
   box.innerHTML = faq.filter((e) => e && e.q && e.a)
     .map((e) => `<details><summary>${esc(e.q)}</summary><p>${esc(e.a)}</p></details>`).join('');
 }
@@ -133,19 +127,17 @@ function renderDownloads(found, latest) {
     $('#dl-main').href = mine.url;
     $('#dl-main-label').textContent = `Download for ${mine.platform}`;
   }
-  // under the big button, every system's own link
-  const version = mine ? mine.version : latest ? versionOf(latest) : '';
-  $('#dl-meta').innerHTML = (version ? `<span>${esc(version)}</span>` : '') + PLATFORMS.map((p) => {
-    const f = found[p];
-    return f ? `<a class="os${f === mine ? ' mine' : ''}" href="${esc(f.url)}">${p} <small>${mb(f.size)}</small></a>`
-             : `<span class="os off">${p} <small>soon</small></span>`;
-  }).join('');
+  // on the GamePad's screen, every system's own download
+  const button = (p, f) => f
+    ? `<a class="touch${f === mine ? ' mine' : ''}" href="${esc(f.url)}">${p} <small>${mb(f.size)}</small></a>`
+    : `<span class="touch off" aria-disabled="true">${p} <small>soon</small></span>`;
+  $('#dl-meta').innerHTML = PLATFORMS.map((p) => button(p, found[p])).join('');
   $('#dl-list').innerHTML = PLATFORMS.map((p) => {
     const f = found[p];
-    if (!f) return `<span class="btn btn-ghost btn-off" aria-disabled="true">${p} <small>coming soon</small></span>`;
-    const older = latest && f.version !== versionOf(latest) ? ` · ${esc(f.version)}` : '';
-    return `<a class="btn ${f === mine ? 'btn-primary' : 'btn-ghost'}" href="${esc(f.url)}">${p} <small>${mb(f.size)}${older}</small></a>`;
-  }).join('') + `<a class="btn btn-ghost" href="https://github.com/${REPO}/releases" target="_blank" rel="noopener">All releases</a>`;
+    if (!f) return `<span class="touch off" aria-disabled="true">${p} <small>coming soon</small></span>`;
+    const older = latest && f.version !== versionOf(latest) ? `, ${esc(f.version)}` : '';
+    return `<a class="touch${f === mine ? ' mine' : ''}" href="${esc(f.url)}">${p} <small>${mb(f.size)}${older}</small></a>`;
+  }).join('') + `<a class="touch" href="https://github.com/${REPO}/releases" target="_blank" rel="noopener">All releases</a>`;
 }
 
 async function loadRelease() {
@@ -165,8 +157,8 @@ async function loadRelease() {
     }
   }
   if (latest) {
-    const date = latest.published_at ? new Date(latest.published_at).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' }) : '';
-    $('#rel-line').innerHTML = `Version <b>${esc(versionOf(latest))}</b>${date ? `, released ${esc(date)}` : ''}. It updates itself. <a href="${esc(latest.html_url)}" target="_blank" rel="noopener">Release notes</a>`;
+    const date = latest.published_at ? new Date(latest.published_at).toLocaleDateString('en-GB', { year: 'numeric', month: 'long', day: 'numeric' }) : '';
+    $('#rel-line').innerHTML = `Version ${esc(versionOf(latest))}${date ? `, out since ${esc(date)}` : ''}. <a href="${esc(latest.html_url)}" target="_blank" rel="noopener">See what's new</a>`;
   }
   renderDownloads(found, latest);
 }
