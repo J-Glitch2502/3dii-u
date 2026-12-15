@@ -18,7 +18,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=51">
+<link rel="stylesheet" href="style.css?v=52">
 </head>
 <body>
 
@@ -34,6 +34,7 @@
     <nav class="links" aria-label="Site">
       <a href="#about">About</a>
       <a href="#builder">The Builder</a>
+      <a href="#start">Getting started</a>
       <a href="#faq">FAQ</a>
       <a href="#team">Team</a>
       <a class="pill" href="#download">Download</a>
@@ -139,6 +140,33 @@
     </div>
   </section>
 
+  <section class="section" id="start">
+    <div class="wrap">
+      <h2>Getting started<span class="dot">.</span></h2>
+      <p class="lead">3Dii U ships no game data, no keys and no Nintendo files. Gather these from your own consoles, then four steps take a game from your 3DS to your Wii U.</p>
+      <div class="start">
+        <div class="need-box">
+          <h3>What you need</h3>
+          <ul class="need">
+            <li><span class="n-ic" aria-hidden="true"></span><div><b>Your game dumps</b><span>The 3DS games you own, with updates and DLC. Dump them with GodMode9 on your 3DS.</span></div></li>
+            <li><span class="n-ic" aria-hidden="true"></span><div><b><code>otp.bin</code></b><span>From your Wii U's NAND backup. Your games are packed with its key.</span></div></li>
+            <li><span class="n-ic" aria-hidden="true"></span><div><b><code>boot9.bin</code></b><span>From your 3DS with GodMode9. Only needed for encrypted dumps.</span></div></li>
+            <li><span class="n-ic" aria-hidden="true"></span><div><b><code>seeddb.bin</code></b><span>From your 3DS with GodMode9. Only some digital games need it.</span></div></li>
+            <li><span class="n-ic" aria-hidden="true"></span><div><b>3DS system files</b><span>The font, Mii parts and bad-word list. From GodMode9, or Azahar's Set Up System Files.</span></div></li>
+            <li><span class="n-ic" aria-hidden="true"></span><div><b>A modded Wii U</b><span><a href="https://aroma.foryour.cafe/" target="_blank" rel="noopener">Aroma</a> with its sigpatches module, and <a href="https://github.com/Fangal-Airbag/wup-installer-gx2" target="_blank" rel="noopener">WUP Installer GX2</a>. The <a href="https://wiiu.hacks.guide/" target="_blank" rel="noopener">Wii U Hacks Guide</a> sets it up.</span></div></li>
+          </ul>
+          <p class="note">The Builder checks each file before a build uses it, and never uploads or bundles them. Don't share these files, or the games you build: they're for your own console.</p>
+        </div>
+        <ol class="steps">
+          <li><h3>Dump your game</h3><p>Copy a 3DS game you own off its cartridge or your 3DS with GodMode9, with its update and DLC if you have them.</p></li>
+          <li><h3>Build it</h3><p>Open the Builder and point it at your files once. Choose the dump and press Build It: it recompiles the game and packs a Wii U title.</p></li>
+          <li><h3>Install it</h3><p>The Builder puts the game on your SD card, or sends it to your Wii U over the network. Install it with WUP Installer GX2.</p></li>
+          <li><h3>Play</h3><p>Start it from the Wii U Menu. Click the left stick in for the game's menu: what the TV and GamePad show, speed, volume and language.</p></li>
+        </ol>
+      </div>
+    </div>
+  </section>
+
   <section class="section" id="games">
     <div class="wrap">
       <h2>Games<span class="dot">.</span></h2>
@@ -208,7 +236,7 @@
       <div>
         <h2>Get the Builder<span class="dot">.</span></h2>
         <p id="rel-line" class="lead">The latest release, for Windows, Linux and macOS.</p>
-        <p class="muted small">You need your own game dumps, your Wii U's <code>otp.bin</code>, your 3DS's system files and, for encrypted dumps, <code>boot9.bin</code>. The <a href="#faq">FAQ</a> says where each comes from.</p>
+        <p class="muted small">You need your own game dumps, your Wii U's <code>otp.bin</code>, your 3DS's system files and, for encrypted dumps, <code>boot9.bin</code>. <a href="#start">Getting started</a> says where each comes from.</p>
       </div>
       <div id="dl-list" class="dl-list">
         <a class="btn ghost" href="https://github.com/J-Glitch2502/3dii-u/releases" target="_blank" rel="noopener">All releases</a>
