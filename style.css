@@ -228,15 +228,15 @@ thead th { font-size: .85rem; font-weight: 600; color: var(--muted); }
 @media (max-width: 900px) { .start { grid-template-columns: 1fr; } }
 @media (max-width: 480px) { .steps li { padding: 70px 18px 18px; } .steps li::before { left: 18px; top: 18px; } .need-box { padding: 20px; } }
 
-/* the background: circuit traces, as on a console's board, clearest at the top of the page and faint below */
+/* the background: controller doodles (d-pad, A/B/X/Y, circle pad, screen, play), clearest at the top and faint below */
 html { background: var(--bg); }
 body { position: relative; background: transparent; isolation: isolate; }
 body::before { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
-  background: url(traces-dark.svg) 0 0 / 240px 240px repeat;
+  background: url(doodles-dark.svg) 0 0 / 260px 260px repeat;
   -webkit-mask-image: linear-gradient(180deg, #000 0, rgba(0, 0, 0, .9) 500px, rgba(0, 0, 0, .3) 1300px, rgba(0, 0, 0, .3) 100%);
           mask-image: linear-gradient(180deg, #000 0, rgba(0, 0, 0, .9) 500px, rgba(0, 0, 0, .3) 1300px, rgba(0, 0, 0, .3) 100%); }
-:root[data-theme="light"] body::before { background-image: url(traces-light.svg); }
-@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) body::before { background-image: url(traces-light.svg); } }
+:root[data-theme="light"] body::before { background-image: url(doodles-light.svg); }
+@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) body::before { background-image: url(doodles-light.svg); } }
 /* the bar and the footer keep their own solid ground */
 .nav { background: color-mix(in srgb, var(--bg) 92%, transparent); }
 .foot { position: relative; }
