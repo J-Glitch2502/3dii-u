@@ -218,7 +218,7 @@ thead th { font-size: .85rem; font-weight: 600; color: var(--muted); }
 .n-ic::after { content: ""; position: absolute; left: 9px; top: 5px; width: 6px; height: 11px; border: solid var(--blue); border-width: 0 2.5px 2.5px 0; transform: rotate(45deg); }
 .need b { display: block; font-weight: 600; }
 .need span { color: var(--muted); font-size: .92rem; }
-.note { margin: 0; padding: 14px 16px; border-radius: 10px; font-size: .88rem; color: var(--muted); background: color-mix(in srgb, var(--red) 10%, transparent); border-left: 3px solid var(--red); }
+.need-note { margin: 0; padding: 14px 16px; border-radius: 10px; font-size: .88rem; color: var(--muted); background: color-mix(in srgb, var(--red) 10%, transparent); border-left: 3px solid var(--red); }
 .steps { list-style: none; counter-reset: step; margin: 0; padding: 0; display: grid; gap: 14px; }
 .steps li { counter-increment: step; position: relative; padding: 22px 22px 22px 84px; border-radius: 16px; background: var(--card); }
 .steps li::before { content: counter(step); position: absolute; left: 22px; top: 22px; width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; font-weight: 800; font-size: 1.2rem; color: #fff; background: var(--blue-2); }
@@ -227,3 +227,16 @@ thead th { font-size: .85rem; font-weight: 600; color: var(--muted); }
 .steps p { margin: 0; color: var(--muted); font-size: .95rem; }
 @media (max-width: 900px) { .start { grid-template-columns: 1fr; } }
 @media (max-width: 480px) { .steps li { padding: 70px 18px 18px; } .steps li::before { left: 18px; top: 18px; } .need-box { padding: 20px; } }
+
+/* the background: circuit traces, as on a console's board, clearest at the top of the page and faint below */
+html { background: var(--bg); }
+body { position: relative; background: transparent; isolation: isolate; }
+body::before { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background: url(traces-dark.svg) 0 0 / 240px 240px repeat;
+  -webkit-mask-image: linear-gradient(180deg, #000 0, rgba(0, 0, 0, .9) 500px, rgba(0, 0, 0, .3) 1300px, rgba(0, 0, 0, .3) 100%);
+          mask-image: linear-gradient(180deg, #000 0, rgba(0, 0, 0, .9) 500px, rgba(0, 0, 0, .3) 1300px, rgba(0, 0, 0, .3) 100%); }
+:root[data-theme="light"] body::before { background-image: url(traces-light.svg); }
+@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) body::before { background-image: url(traces-light.svg); } }
+/* the bar and the footer keep their own solid ground */
+.nav { background: color-mix(in srgb, var(--bg) 92%, transparent); }
+.foot { position: relative; }
