@@ -273,6 +273,7 @@ def main():
             'state_archive', 'recomp_resumable', 'state_overlay_scanout')],
         'Wii U guest stack reuse': [[py, ROOT + '/tools/test_guest_host_cache.py']],
         'save scheduling and cache': [[py, ROOT + '/tools/test_fs_save.py']],
+        'quit storage deadlines': [[py, ROOT + '/tools/test_card_sync.py']],
         'shader compiler recipe': [[py, ROOT + '/tools/test_cafeglsl_recipe.py']],
         'dependency setup': [[py, ROOT + '/tools/test_setup_deps.py']],
         'SDK paths': [[py, ROOT + '/tools/test_sdk_path.py']],

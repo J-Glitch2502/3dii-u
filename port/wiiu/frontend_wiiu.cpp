@@ -63,8 +63,9 @@
 
 static const char *const CONTENT_DIR = "fs:/vol/content";
 void rt_log_sync();
-static volatile bool want_log_sync, want_dump, crash_pending;
-static volatile u32 want_hang_dump, card_passes;  // want_hang_dump: seconds without drawing, plus one
+static volatile bool want_dump, crash_pending;
+static volatile u32 want_hang_dump;  // seconds without drawing, plus one
+static std::atomic<u32> card_sync_requested{0}, card_sync_completed{0};
 static volatile u32 idle_samples, all_samples;
 static char crash_msg[512];
 
@@ -880,6 +881,22 @@ static std::string log_path() {
 }
 
 // Slow work for later, at the lowest priority on its core: flushing saves, and the log, which only reaches storage when the game ends: the PC and the report on the screen don't need it.
+static void sync_card(u32 request) {
+    wiiu::fs_begin(0xC001);
+    rt_log_sync();
+    wiiu::fs_end();
+    wiiu::fs_begin(0xC004);
+    wiiu::gfx_write_misses();
+    wiiu::fs_end();
+    if (request) {
+        wiiu::save_flush(true);
+        wiiu::fs_begin(0xC001);
+        fflush(nullptr);
+        wiiu::fs_end();
+        if (!wiiu::save_pending()) card_sync_completed.store(request, std::memory_order_release);
+    }
+}
+
 static int card_thread(int, void *) {
     for (u32 pass = 1;; pass++) {
         OSSleepTicks(OSMillisecondsToTicks(200));
@@ -922,17 +939,11 @@ static int card_thread(int, void *) {
         }
         wiiu::save_flush(false);
         // a live.txt means a test run, likely in Cemu, which gets killed rather than quit
-        if (want_log_sync || wiiu::log_soon || (kernel::g_live_path && pass % 150 == 0) || (kMeasure && pass % 50 == 0)) {
-            const bool leaving = want_log_sync;
-            want_log_sync = wiiu::log_soon = false;
-            wiiu::fs_begin(0xC001);
-            rt_log_sync();
-            wiiu::fs_end();
-            wiiu::fs_begin(0xC004);
-            wiiu::gfx_write_misses();
-            wiiu::fs_end();
-            if (leaving) wiiu::save_flush(true);
-            card_passes = card_passes + 1;
+        const u32 request = card_sync_requested.load(std::memory_order_acquire);
+        const bool leaving = request != card_sync_completed.load(std::memory_order_acquire);
+        if (leaving || wiiu::log_soon || (kernel::g_live_path && pass % 150 == 0) || (kMeasure && pass % 50 == 0)) {
+            wiiu::log_soon = false;
+            sync_card(leaving ? request : 0);
         }
         if (pass % 300 == 0) {
             wiiu::fs_begin(0xC005);
@@ -1050,10 +1061,13 @@ static int recovery_thread(int, void*) {
 // the last of the saves and what led up to the end are still in memory: give the card thread a moment, but the screen comes first. A save the game made that isn't
 // in storage yet gets as long as it takes, up to 30 s: the game showed the player it saved.
 static void let_card_catch_up() {
-    const u32 seen = card_passes;
-    want_log_sync = true;
     const u32 ms = wiiu::save_pending() ? 30000 : 3000;
-    for (const OSTime until = OSGetSystemTime() + OSMillisecondsToTicks(ms); card_passes == seen && OSGetSystemTime() < until;) OSSleepTicks(OSMillisecondsToTicks(5));
+    const u32 request = card_sync_requested.fetch_add(1, std::memory_order_acq_rel) + 1;
+    for (const OSTime until = OSGetSystemTime() + OSMillisecondsToTicks(ms);
+         card_sync_completed.load(std::memory_order_acquire) != request && OSGetSystemTime() < until;)
+        OSSleepTicks(OSMillisecondsToTicks(5));
+    if (card_sync_completed.load(std::memory_order_acquire) != request)
+        OSReport("[3dii-u quit] storage sync %u timed out after %u ms; pending saves: %s\n", request, ms, wiiu::save_pending() ? "yes" : "no");
 }
 
 // Whether what a database slot held, as a 3DS game would read it, is a Mii: a name of printable characters, an author's name of them, the
@@ -1234,13 +1248,11 @@ void frontend_run() {
     audio::shutdown();
     wiiu::camera_shutdown();
     LOG("[quit] sound system shut down\n");
-    OSReport("[3dii-u quit] entering final log sync\n");
-    wiiu::fs_begin(0xC001);
-    rt_log_sync();  // the lines since the card thread's last look, these [quit] ones among them: they never reached the file before
-    wiiu::fs_end();
-    OSReport("[3dii-u quit] final log sync complete; flushing streams\n");
-    fflush(nullptr);
-    OSReport("[3dii-u quit] streams flushed; returning from frontend\n");
+    // The storage worker owns all final I/O too: a plugin or device stalled in
+    // a filesystem call must not turn the earlier bounded wait into a hang.
+    OSReport("[3dii-u quit] requesting final storage sync\n");
+    let_card_catch_up();
+    OSReport("[3dii-u quit] returning from frontend\n");
     quit_complete = true;
 }
 
