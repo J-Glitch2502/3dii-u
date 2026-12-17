@@ -297,6 +297,7 @@ def main():
         'multiply wrap': [[py, ROOT + '/tools/test_multiply_wrap.py']],
         'object cache safety': [[py, ROOT + '/tools/test_objcache_safety.py']],
         'shader batch cache': [[py, ROOT + '/tools/test_shader_batch_cache.py']],
+        'compile scheduling': [[py, ROOT + '/tools/win/test_build_scheduling.py']],
         'generated object cache': [[py, ROOT + '/tools/test_generated_objects.py']],
         'camera': camera(),
         'compiler policy': [[py, ROOT + '/builder/test_compiler_policy.py']],

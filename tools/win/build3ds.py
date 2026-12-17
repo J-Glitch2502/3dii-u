@@ -246,12 +246,20 @@ def cached_compile(src, obj, argv, timeout, fallback, hits, force=False):
 
 def compile_all(items, n, what, force=False, timeout=None, fallback=None):
     """items: (label, source, object, argv without the output or dependency file)"""
-    jobs, hits = [], []
+    pending, jobs, hits = [], [], []
     for label, src, obj, argv in items:
         if stale(obj, src, argv, force):
-            def remember(r, obj=obj, argv=argv):
-                open(obj + '.cmd', 'w').write(' '.join(argv))
-            jobs.append((label, lambda src=src, obj=obj, argv=argv: cached_compile(src, obj, argv, timeout, fallback or [], hits, force), None, remember))
+            try:
+                size = os.path.getsize(src)
+            except OSError:
+                size = 0  # let the compiler report an unreadable source as usual
+            pending.append((size, label, src, obj, argv))
+    # Larger units often take longer. Give them a head start while more workers are free.
+    pending.sort(key=lambda item: item[0], reverse=True)
+    for _, label, src, obj, argv in pending:
+        def remember(r, obj=obj, argv=argv):
+            Path(obj + '.cmd').write_text(' '.join(argv))
+        jobs.append((label, lambda src=src, obj=obj, argv=argv: cached_compile(src, obj, argv, timeout, fallback or [], hits, force), None, remember))
     print(f'{what}: {len(items) - len(jobs)} of {len(items)} up to date', flush=True)
     if run_jobs(jobs, n, what, timeout, fallback):
         sys.exit(f'{what}: compile errors above')
