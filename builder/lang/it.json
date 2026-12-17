@@ -592,5 +592,13 @@
   "Game menu button": "Tasto del menu di gioco",
   "The game menu opens with a click of the left stick, so ZL+ZR stays with the game (drifting in Mario Kart 7). ZL+ZR can still be chosen in Settings.": "Il menu di gioco si apre con un clic dello stick sinistro, così ZL+ZR resta al gioco (la derapata in Mario Kart 7). ZL+ZR si può ancora scegliere nelle Impostazioni.",
   "Mac source support": "Compilazione da sorgente su Mac",
-  "Build 3Dii U Builder from source on Apple silicon Macs (M1 or newer) with macOS 13 or later. Mac downloads will be listed on the releases page when available.": "Puoi compilare 3Dii U Builder dal codice sorgente su un Mac con chip Apple (M1 o successivo) e macOS 13 o successivo. I download per Mac saranno elencati nella pagina delle versioni quando disponibili."
+  "Build 3Dii U Builder from source on Apple silicon Macs (M1 or newer) with macOS 13 or later. Mac downloads will be listed on the releases page when available.": "Puoi compilare 3Dii U Builder dal codice sorgente su un Mac con chip Apple (M1 o successivo) e macOS 13 o successivo. I download per Mac saranno elencati nella pagina delle versioni quando disponibili.",
+  "Get logs": "Recupera i log",
+  "Fetch the games' logs and crash reports from the Wii U": "Recupera dalla Wii U i log e i rapporti di crash dei giochi",
+  "Looking for crash reports...": "Ricerca dei rapporti di crash...",
+  "Looking for game logs...": "Ricerca dei log dei giochi...",
+  "Fetched {logs} game logs and {reports} crash reports.": "Recuperati {logs} log dei giochi e {reports} rapporti di crash.",
+  "No game logs or crash reports were found on the Wii U.": "Sulla Wii U non sono stati trovati log dei giochi né rapporti di crash.",
+  "Game logs are kept in the Wii U's own storage: turn on \"Allow access to system files\" in ftpiiu's settings to fetch them too.": "I log dei giochi sono nella memoria interna della Wii U: attiva \"Allow access to system files\" nelle impostazioni di ftpiiu per recuperare anche quelli.",
+  "The logs couldn't be fetched: {error}": "Impossibile recuperare i log: {error}"
 }

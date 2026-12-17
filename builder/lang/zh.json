@@ -592,5 +592,13 @@
   "Game menu button": "游戏菜单按键",
   "The game menu opens with a click of the left stick, so ZL+ZR stays with the game (drifting in Mario Kart 7). ZL+ZR can still be chosen in Settings.": "按下左摇杆即可打开游戏菜单，ZL+ZR 留给游戏使用（马力欧卡丁车7 中的漂移）。仍可在设置中选择 ZL+ZR。",
   "Mac source support": "支持在 Mac 上从源码构建",
-  "Build 3Dii U Builder from source on Apple silicon Macs (M1 or newer) with macOS 13 or later. Mac downloads will be listed on the releases page when available.": "可以在搭载 Apple 芯片（M1 或更新型号）且运行 macOS 13 或更高版本的 Mac 上从源码构建 3Dii U Builder。Mac 版安装包可用后会在发布页面列出。"
+  "Build 3Dii U Builder from source on Apple silicon Macs (M1 or newer) with macOS 13 or later. Mac downloads will be listed on the releases page when available.": "可以在搭载 Apple 芯片（M1 或更新型号）且运行 macOS 13 或更高版本的 Mac 上从源码构建 3Dii U Builder。Mac 版安装包可用后会在发布页面列出。",
+  "Get logs": "获取日志",
+  "Fetch the games' logs and crash reports from the Wii U": "从 Wii U 获取游戏日志和崩溃报告",
+  "Looking for crash reports...": "正在查找崩溃报告...",
+  "Looking for game logs...": "正在查找游戏日志...",
+  "Fetched {logs} game logs and {reports} crash reports.": "已获取 {logs} 个游戏日志和 {reports} 个崩溃报告。",
+  "No game logs or crash reports were found on the Wii U.": "在 Wii U 上没有找到游戏日志或崩溃报告。",
+  "Game logs are kept in the Wii U's own storage: turn on \"Allow access to system files\" in ftpiiu's settings to fetch them too.": "游戏日志保存在 Wii U 主机存储中：在 ftpiiu 的设置中打开“Allow access to system files”即可一并获取。",
+  "The logs couldn't be fetched: {error}": "无法获取日志：{error}"
 }

@@ -592,5 +592,13 @@
   "Game menu button": "Przycisk menu gry",
   "The game menu opens with a click of the left stick, so ZL+ZR stays with the game (drifting in Mario Kart 7). ZL+ZR can still be chosen in Settings.": "Menu gry otwiera się kliknięciem lewej gałki, więc ZL+ZR zostaje dla gry (drift w Mario Kart 7). ZL+ZR wciąż można wybrać w Ustawieniach.",
   "Mac source support": "Kompilacja ze źródeł na Macu",
-  "Build 3Dii U Builder from source on Apple silicon Macs (M1 or newer) with macOS 13 or later. Mac downloads will be listed on the releases page when available.": "3Dii U Builder można skompilować z kodu źródłowego na Macu z procesorem Apple (M1 lub nowszym) i systemem macOS 13 lub nowszym. Pliki do pobrania na Maca pojawią się na stronie wydań, gdy będą dostępne."
+  "Build 3Dii U Builder from source on Apple silicon Macs (M1 or newer) with macOS 13 or later. Mac downloads will be listed on the releases page when available.": "3Dii U Builder można skompilować z kodu źródłowego na Macu z procesorem Apple (M1 lub nowszym) i systemem macOS 13 lub nowszym. Pliki do pobrania na Maca pojawią się na stronie wydań, gdy będą dostępne.",
+  "Get logs": "Pobierz logi",
+  "Fetch the games' logs and crash reports from the Wii U": "Pobierz z Wii U logi gier i raporty awarii",
+  "Looking for crash reports...": "Szukanie raportów awarii...",
+  "Looking for game logs...": "Szukanie logów gier...",
+  "Fetched {logs} game logs and {reports} crash reports.": "Pobrano logi gier: {logs}, raporty awarii: {reports}.",
+  "No game logs or crash reports were found on the Wii U.": "Na Wii U nie znaleziono logów gier ani raportów awarii.",
+  "Game logs are kept in the Wii U's own storage: turn on \"Allow access to system files\" in ftpiiu's settings to fetch them too.": "Logi gier są w pamięci wewnętrznej Wii U: włącz \"Allow access to system files\" w ustawieniach ftpiiu, aby je też pobrać.",
+  "The logs couldn't be fetched: {error}": "Nie udało się pobrać logów: {error}"
 }

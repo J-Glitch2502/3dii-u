@@ -592,5 +592,13 @@
   "Game menu button": "게임 메뉴 버튼",
   "The game menu opens with a click of the left stick, so ZL+ZR stays with the game (drifting in Mario Kart 7). ZL+ZR can still be chosen in Settings.": "게임 메뉴는 왼쪽 스틱을 눌러 열리므로 ZL+ZR은 게임이 씁니다(마리오 카트 7의 드리프트). ZL+ZR은 설정에서 계속 선택할 수 있습니다.",
   "Mac source support": "Mac 소스 빌드 지원",
-  "Build 3Dii U Builder from source on Apple silicon Macs (M1 or newer) with macOS 13 or later. Mac downloads will be listed on the releases page when available.": "Apple 실리콘(M1 이상)과 macOS 13 이상을 사용하는 Mac에서 3Dii U Builder를 소스 코드로 빌드할 수 있습니다. Mac용 다운로드는 준비되는 대로 릴리스 페이지에 게시됩니다."
+  "Build 3Dii U Builder from source on Apple silicon Macs (M1 or newer) with macOS 13 or later. Mac downloads will be listed on the releases page when available.": "Apple 실리콘(M1 이상)과 macOS 13 이상을 사용하는 Mac에서 3Dii U Builder를 소스 코드로 빌드할 수 있습니다. Mac용 다운로드는 준비되는 대로 릴리스 페이지에 게시됩니다.",
+  "Get logs": "로그 가져오기",
+  "Fetch the games' logs and crash reports from the Wii U": "Wii U에서 게임 로그와 충돌 보고서를 가져옵니다",
+  "Looking for crash reports...": "충돌 보고서를 찾는 중...",
+  "Looking for game logs...": "게임 로그를 찾는 중...",
+  "Fetched {logs} game logs and {reports} crash reports.": "게임 로그 {logs}개와 충돌 보고서 {reports}개를 가져왔습니다.",
+  "No game logs or crash reports were found on the Wii U.": "Wii U에서 게임 로그나 충돌 보고서를 찾지 못했습니다.",
+  "Game logs are kept in the Wii U's own storage: turn on \"Allow access to system files\" in ftpiiu's settings to fetch them too.": "게임 로그는 Wii U 본체 저장소에 있습니다. 함께 가져오려면 ftpiiu 설정에서 \"Allow access to system files\"를 켜세요.",
+  "The logs couldn't be fetched: {error}": "로그를 가져오지 못했습니다: {error}"
 }
