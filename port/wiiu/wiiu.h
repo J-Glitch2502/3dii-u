@@ -1,5 +1,6 @@
 // What the Wii U frontend and its graphics backend share.
 #pragma once
+#include <atomic>
 #include <string>
 #include <vector>
 
@@ -92,6 +93,12 @@ void gfx_vblank();
 // log timing and memory statistics; returns draws per flip since the last report
 float gfx_report();
 u64 gfx_flips();  // frames shown so far, from any thread
+// The C++ heap shares the console's memory with the renderer's caches, which grow to fill it: a long session ran out in operator new while the
+// caches held the room (Kirby: Planet Robobot, 2026-12-17). frontend_wiiu.cpp's new handler then spends a reserve and sets heap_low; the GPU
+// thread empties the caches at its next picture (gfx_relieve_heap) and calls heap_relieved, which takes the reserve back.
+extern std::atomic<bool> heap_low;
+void heap_relieved();
+void gfx_relieve_heap();  // (GPU thread only) empty the caches now
 bool tv_shot(u32 step, std::vector<u8> &ppm, u32 addr = 0);  // (net thread) the TV or a target or texture at a guest address, at 1/step size, by the next present
 bool gfx_set(const char *name, u32 v);  // (net thread) a renderer switch: uberall, uberfb, cpuvs, trace
 void gfx_list();  // (net thread) every target, in the log
