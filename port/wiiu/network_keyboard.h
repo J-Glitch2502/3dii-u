@@ -1,9 +1,10 @@
 #pragma once
 #include <string>
 #include <vpad/input.h>
+namespace swkbd { struct Request; }
 namespace wiiu::network_keyboard {
-// unicode: the text is UTF-8 both ways (a game's), else only printable ASCII comes back (the network menu's)
-void request(const std::string &label,const std::string &initial,unsigned limit,bool secret=false,bool numeric=false,bool unicode=false);
+void request(const std::string &label,const std::string &initial,unsigned limit,bool secret=false,bool numeric=false);
+void request(const swkbd::Request &guest);
 void input(const VPADStatus &);
 bool active();
 bool take(std::string &text,bool &accepted);

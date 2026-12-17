@@ -6608,30 +6608,16 @@ static constexpr int kb_numeric_columns[] = {0, 3, 6, KB_COLS};
 // row 4's keys, by column
 static int kb_special(int col) { return col < 2 ? 0 : col < 6 ? 1 : col < 7 ? 2 : col < 8 ? 3 : 4; }
 
-static int kb_units(const std::string &text) {
-    int units = 0;
-    for (unsigned char c : text)
-        if ((c & 0xc0) != 0x80) units += c >= 0xf0 ? 2 : 1;
-    return units;
-}
-
-static bool kb_confirmable(const swkbd::Request &request, const std::string &text) {
-    switch (request.valid) {
-    case 1: return !text.empty();
-    case 2:
-    case 3: return text.find_first_not_of(' ') != std::string::npos;
-    case 4: return kb_units(text) == request.max_len;
-    default: return true;
-    }
-}
-
 static bool kb_accepts(const swkbd::Request &request, const std::string &text, char c) {
-    if (text.size() >= (kb_network ? network_keyboard::limit() : 63) || (request.max_len > 0 && kb_units(text) >= request.max_len)) return false;
+    const int limit = kb_network && !kb_native ? network_keyboard::limit() :
+                      request.max_len > 0 ? request.max_len : 63;
+    if (swkbd::utf16_units(text) >= limit) return false;
     if (c >= '0' && c <= '9') {
         const auto digits = std::count_if(text.begin(), text.end(), [](char d) { return d >= '0' && d <= '9'; });
         return !request.digits_limited || digits < request.max_digits;
     }
-    return !request.numpad && !(c == '%' && request.no_percent);
+    return !request.numpad && !(c == '@' && request.no_at) &&
+           !(c == '%' && request.no_percent) && !(c == '\\' && request.no_backslash);
 }
 
 static int kb_press(int row, int col) {
@@ -6654,7 +6640,7 @@ static int kb_press(int row, int col) {
         }
         break;
     case 3: return kb_req.can_cancel ? -1 : 0;
-    default: return kb_confirmable(kb_req, kb_text) ? 1 : 0;
+    default: return swkbd::confirmable(kb_req, kb_text) ? 1 : 0;
     }
     return 0;
 }
@@ -6677,23 +6663,22 @@ void keyboard_input(u32 pressed, bool touch_began, u16 x, u16 y) {
         std::lock_guard<std::mutex> lock(kb_m);
         if (!kb_active) {
             if (network_keyboard::fallback_pending()) {
-                kb_req={};kb_req.hint=network_keyboard::label();kb_req.initial=network_keyboard::initial();
-                kb_req.max_len=network_keyboard::limit();kb_req.password=network_keyboard::secret();kb_req.numpad=network_keyboard::numeric();kb_req.can_cancel=true;
+                if (!kb_native) {
+                    kb_req={};kb_req.hint=network_keyboard::label();kb_req.initial=network_keyboard::initial();
+                    kb_req.max_len=network_keyboard::limit();kb_req.password=network_keyboard::secret();kb_req.numpad=network_keyboard::numeric();kb_req.can_cancel=true;
+                }
                 kb_text=kb_req.initial;kb_network=true;kb_active=true;kb_row=kb_req.numpad?0:1;kb_col=0;kb_shift=false;
             } else if (!kb_native && swkbd::pending(&kb_req)) {
                 kb_network=false;
                 const int mode = g_settings.keyboard;
-                if (mode == 2 && kb_confirmable(kb_req, kb_req.initial)) {
+                if (mode == 2 && swkbd::confirmable(kb_req, kb_req.initial)) {
                     result = kb_req.initial;  // (finished below, out of the lock)
                     skip = true;
                 } else if (mode == 1) {
-                    network_keyboard::request(kb_req.hint, kb_req.initial, kb_req.max_len > 0 ? kb_req.max_len : 63, kb_req.password,
-                                              kb_req.numpad, true);
+                    network_keyboard::request(kb_req);
                     kb_native = true;
                 } else {
-                    size_t n = std::min<size_t>(kb_req.initial.size(), 63);
-                    while (n && ((unsigned char)kb_req.initial[n] & 0xc0) == 0x80) --n;
-                    kb_text.assign(kb_req.initial, 0, n);
+                    kb_text = kb_req.initial;
                     kb_row = kb_req.numpad ? 0 : 1;
                     kb_col = 0;
                     kb_shift = !kb_req.numpad;
@@ -6731,7 +6716,7 @@ void keyboard_input(u32 pressed, bool touch_began, u16 x, u16 y) {
                 else kb_col = kb_columns[(kb_special(kb_col) + 5 + dx) % 5];
             }
             if (pressed & VPAD_BUTTON_A) choice = kb_press(kb_row, kb_col);
-            else if (pressed & VPAD_BUTTON_B) choice = kb_network ? -1 : kb_press(4, 6);    // delete
+            else if (pressed & VPAD_BUTTON_B) choice = kb_network && kb_req.can_cancel ? -1 : kb_press(4, 6);
             else if (pressed & VPAD_BUTTON_Y) choice = kb_press(4, 0);    // shift
             else if (pressed & VPAD_BUTTON_X) choice = kb_press(4, 2);    // space
             else if (pressed & VPAD_BUTTON_PLUS) choice = kb_press(4, 8); // OK
@@ -6765,11 +6750,11 @@ static bool draw_keyboard() {
         std::lock_guard<std::mutex> lock(kb_m);
         if (!kb_active) return false;
         request = kb_req;
-        value = request.password ? std::string(kb_units(kb_text), '*') : kb_text;
+        value = request.password ? std::string(swkbd::utf16_units(kb_text), '*') : kb_text;
         row = kb_row;
         col = kb_col;
         shifted = kb_shift;
-        confirm = kb_confirmable(request, kb_text);
+        confirm = swkbd::confirmable(request, kb_text);
     }
     const u32 w = drc_cb->surface.width, h = drc_cb->surface.height;
     GX2SetColorBuffer(drc_cb, GX2_RENDER_TARGET_0);

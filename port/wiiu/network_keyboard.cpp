@@ -1,12 +1,14 @@
 #include "network_keyboard.h"
 #include "wiiu.h"
 #include "rt.h"
+#include "swkbd.h"
 #include <nn/swkbd.h>
 #include <coreinit/filesystem.h>
 #include <coreinit/dynload.h>
 #include <gx2/event.h>
 #include <malloc.h>
 #include <mutex>
+#include <optional>
 #include <algorithm>
 #include <cstring>
 namespace wiiu::network_keyboard {
@@ -15,7 +17,8 @@ std::mutex mutex;
 bool requested,opened,fallback,finished,ok,native_created;
 std::string heading,text,original;
 unsigned maximum=128;
-bool password,numpad,wide;
+bool password,numpad;
+std::optional<swkbd::Request> guest_request;
 VPADStatus pad{};
 void *memory;
 FSClient *client;
@@ -44,7 +47,7 @@ void widen(const std::string &in,char16_t *out,unsigned limit) {
 // UTF-16 to UTF-8, control characters left out
 std::string narrow(const char16_t *p,unsigned limit) {
     std::string s;
-    for(unsigned i=0;p&&p[i]&&i<limit;i++){
+    for(unsigned i=0;p&&i<limit&&p[i];i++){
         unsigned cp=p[i];
         if(cp>=0xd800&&cp<0xdc00&&i+1<limit&&p[i+1]>=0xdc00&&p[i+1]<0xe000)cp=0x10000+((cp-0xd800)<<10)+(p[++i]-0xdc00);
         if(cp<32||cp==127)continue;
@@ -56,10 +59,19 @@ std::string narrow(const char16_t *p,unsigned limit) {
     return s;
 }
 }
-void request(const std::string &title,const std::string &value,unsigned length,bool hidden,bool digits,bool unicode) {
+static void queue(const std::string &title,const std::string &value,unsigned length,bool hidden,bool digits,
+                  const swkbd::Request *guest) {
     std::lock_guard lock(mutex);if(requested||opened)return;
-    heading=title;original=value;maximum=std::min(512u,length);password=hidden;numpad=digits;wide=unicode;
+    heading=title;original=value;maximum=std::min(512u,length);password=hidden;numpad=digits;
+    if(guest)guest_request=*guest;
+    else guest_request.reset();
     requested=true;fallback=false;finished=false;ok=false;pad={};
+}
+void request(const std::string &title,const std::string &value,unsigned length,bool hidden,bool digits) {
+    queue(title,value,length,hidden,digits,nullptr);
+}
+void request(const swkbd::Request &guest) {
+    queue(guest.hint,guest.initial,guest.max_len>0?guest.max_len:63,guest.password,guest.numpad,&guest);
 }
 void input(const VPADStatus &p){std::lock_guard lock(mutex);const auto trigger=pad.trigger;pad=p;pad.trigger|=trigger;}
 bool active(){std::lock_guard lock(mutex);return requested||opened;}
@@ -70,6 +82,10 @@ bool draw(void (*target)(bool)){
     if(fallback)return false;
     if(requested){
         requested=false;
+        if(guest_request && guest_request->valid==4 && guest_request->max_len>static_cast<int>(maximum)){
+            fallback=opened=true;
+            return false;
+        }
         // WUT dynamically loads swkbd.rpl and restores its temporary allocator.
         // Cemu and consoles without that system module use the existing overlay.
         OSDynLoad_Module module{};void *entry=nullptr;
@@ -95,22 +111,36 @@ bool draw(void (*target)(bool)){
         appear.inputFormArg.passwordMode=password?nn::swkbd::PasswordMode::Hide:nn::swkbd::PasswordMode::Clear;
         appear.inputFormArg.higlightInitialText=true;
         std::fill(std::begin(initial_text),std::end(initial_text),0);
-        if(wide)widen(original,initial_text,maximum);
+        if(guest_request)widen(original,initial_text,maximum);
         else for(size_t i=0;i<std::min<size_t>(original.size(),maximum);i++)initial_text[i]=static_cast<unsigned char>(original[i]);
         appear.inputFormArg.initialText=initial_text;
         if(!nn::swkbd::AppearInputForm(appear)){wiiu::log_soon=true;LOG("[keyboard] the Wii U keyboard didn't appear: the overlay\n");release_native();fallback=opened=true;return false;}
         wiiu::log_soon=true;LOG("[keyboard] the Wii U keyboard\n");
         opened=true;
+        if(guest_request)nn::swkbd::SetEnableOkButton(swkbd::confirmable(*guest_request,narrow(initial_text,maximum)));
     }
     nn::swkbd::ControllerInfo info;info.vpad=&pad;
     nn::swkbd::Calc(info);pad.trigger=0;
     if(nn::swkbd::IsNeedCalcSubThreadFont())nn::swkbd::CalcSubThreadFont();
     if(nn::swkbd::IsNeedCalcSubThreadPredict())nn::swkbd::CalcSubThreadPredict();
-    const bool accept=nn::swkbd::IsDecideOkButton(nullptr);
-    if(accept||nn::swkbd::IsDecideCancelButton(nullptr)){
-        text.clear();
-        if(accept&&wide)text=narrow(nn::swkbd::GetInputFormString(),maximum);
-        else if(accept){const char16_t *p=nn::swkbd::GetInputFormString();for(unsigned i=0;p&&p[i]&&i<maximum;i++){unsigned c=p[i];if(c>=32&&c<127)text+=char(c);}}
+    bool accept=nn::swkbd::IsDecideOkButton(nullptr);
+    const bool cancel=nn::swkbd::IsDecideCancelButton(nullptr) && (!guest_request || guest_request->can_cancel);
+    std::string submitted;
+    if(guest_request){
+        const char16_t *p=nn::swkbd::GetInputFormString();
+        const bool fits=p && std::char_traits<char16_t>::length(p)<=maximum;
+        if(fits)submitted=narrow(p,maximum);
+        const bool valid=fits && swkbd::confirmable(*guest_request,submitted);
+        nn::swkbd::SetEnableOkButton(valid);
+        accept=accept && valid;
+    }else if(accept){
+        const char16_t *p=nn::swkbd::GetInputFormString();
+        for(unsigned i=0;p&&i<maximum&&p[i];i++){
+            unsigned c=p[i];if(c>=32&&c<127)submitted+=char(c);
+        }
+    }
+    if(accept||cancel){
+        text=accept?std::move(submitted):std::string{};
         ok=accept;nn::swkbd::DisappearInputForm();release_native();opened=false;finished=true;return true;
     }
     if(target)target(true);

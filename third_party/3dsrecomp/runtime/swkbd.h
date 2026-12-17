@@ -2,7 +2,9 @@
 // until the player confirms or cancels; menu.mm draws the text field and takes the keys (no kernel types here,
 // so Objective-C++ files can include it).
 #pragma once
+#include <algorithm>
 #include <string>
+#include <string_view>
 
 namespace swkbd {
 struct Request {
@@ -15,6 +17,31 @@ struct Request {
     int valid = 0;              // 0 anything, 1 not empty, 2 not empty or blank, 3 not blank, 4 fixed length
     unsigned serial = 0;        // changes with every request
 };
+inline int utf16_units(std::string_view text) {
+    int units = 0;
+    for (unsigned char c : text)
+        if ((c & 0xc0) != 0x80) units += c >= 0xf0 ? 2 : 1;
+    return units;
+}
+
+inline bool confirmable(const Request &request, std::string_view text) {
+    const int units = utf16_units(text);
+    if (request.max_len > 0 && units > request.max_len) return false;
+    if ((request.no_at && text.find('@') != text.npos) ||
+        (request.no_percent && text.find('%') != text.npos) ||
+        (request.no_backslash && text.find('\\') != text.npos)) return false;
+    if (request.digits_limited && std::count_if(text.begin(), text.end(), [](char c) {
+        return c >= '0' && c <= '9';
+    }) > request.max_digits) return false;
+    switch (request.valid) {
+    case 1: return !text.empty();
+    case 2: return text.find_first_not_of(" \t\n\v\f\r") != text.npos;
+    case 3: return text.empty() || text.find_first_not_of(" \t\n\v\f\r") != text.npos;
+    case 4: return units == request.max_len;
+    default: return true;
+    }
+}
+
 bool pending(Request *out);                       // (any thread) a request waits for the player
 void finish(const std::string &text, bool ok);    // (host thread, kernel lock not held) confirm or cancel
 }  // namespace swkbd

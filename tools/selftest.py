@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 import types
+from pathlib import Path
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))).replace('\\', '/')
 sys.path.insert(0, ROOT + '/tools/win')
@@ -20,6 +21,31 @@ def vertex_arrays():
     return [build3ds.HOST_CXX + ['-std=c++20', '-w', '-D__WIIU__', f'-I{build3ds.PORT}/wiiu', f'-I{build3ds.PORT}/pc/win', f'-I{build3ds.PORT}/pc', f'-I{build3ds.RT}',
                                  f'-I{build3ds.RT}/gpu', '-include', f'{build3ds.PORT}/pc/shim.h', '-static', ROOT + '/tools/test_vertex_arrays.cpp', '-lpthread',
                                  '-o', exe], [exe]]
+
+
+def wiiu_keyboard():
+    """Build the Wii U keyboard handlers on the host with the WUT functions mocked."""
+    work = Path(build3ds.WORK) / 'selftest' / 'keyboard'
+    work.mkdir(parents=True, exist_ok=True)
+    sdk = Path(build3ds.WUT) / 'include'
+    (work / 'wut.h').write_text(
+        f'#pragma once\n#include "{(sdk / "wut.h").as_posix()}"\n'
+        '#undef WUT_CHECK_SIZE\n#undef WUT_CHECK_OFFSET\n'
+        '#define WUT_CHECK_SIZE(...)\n#define WUT_CHECK_OFFSET(...)\n', encoding='utf-8')
+    # WUT's filesystem header casts pointers to the console's 32-bit addresses.
+    (work / 'coreinit').mkdir(exist_ok=True)
+    (work / 'coreinit' / 'filesystem.h').write_text(
+        '#pragma once\nstruct FSClient {};\nusing FSStatus = int;\nusing FSErrorFlag = int;\n'
+        'constexpr int FS_STATUS_OK = 0, FS_ERROR_FLAG_NONE = 0;\n'
+        'FSStatus FSAddClient(FSClient *, FSErrorFlag);\n'
+        'FSStatus FSDelClient(FSClient *, FSErrorFlag);\n', encoding='utf-8')
+    source = Path(build3ds.PORT, 'wiiu', 'gx2_backend.cpp').read_text(encoding='utf-8')
+    start = source.index('// ---- the software keyboard')
+    end = source.index('static void native_keyboard_target', start)
+    (work / 'keyboard_overlay.inc').write_text(source[start:end], encoding='utf-8')
+    exe = str(work / 'test_wiiu_keyboard.exe')
+    return [build3ds.HOST_CXX + ['-std=c++20', '-O1', '-static', f'-I{work}', f'-I{sdk}',
+                                f'-I{build3ds.RT}', ROOT + '/tools/test_wiiu_keyboard.cpp', '-lpthread', '-o', exe], [exe]]
 
 
 def present_rule():
@@ -312,6 +338,7 @@ def main():
         'vertex cache': [[py, ROOT + '/tools/test_vertex_cache.py'], [py, ROOT + '/tools/test_native_immediate.py']],
         'Wii U vertex worker scheduling': [[py, ROOT + '/tools/test_wiiu_pool_idle.py']],
         'GX2 lookup texture allocation': [[py, ROOT + '/tools/test_gx2_lut_alloc.py']],
+        'Wii U keyboard': wiiu_keyboard(),
         'present rule': present_rule(),
         'screen layouts': screen_layouts(),
         'depth viewport': depth_viewport(),
