@@ -389,6 +389,52 @@ static u32 map_pro(u32 h, bool z_too) {
     return b;
 }
 
+// A Wii Remote, with a Nunchuk or a Classic Controller or alone, as the Pro Controller it stands in for (players asked, 2026-12-17): its
+// buttons in a Pro Controller's bits and its sticks, so map_pro, the menu and the rest take it as they take one. False for a controller
+// that isn't one of these (a Pro Controller, a Balance Board, a guitar).
+// - With a Nunchuk, held upright: the Nunchuk's stick is the Circle Pad, A and B are A and B, 1 and 2 are X and Y, Z and C are L and R.
+// - With a Classic Controller (Pro): its buttons are a Pro Controller's, which share their bits.
+// - Alone, held sideways as for an NES game: the D-pad turned with it, 2 and 1 are A and B, A and B are X and Y.
+// + and - are START and SELECT. Holding both opens the options menu (the left stick's click on the others), which a Wii Remote has no other
+// button for: HOME is the console's.
+static bool remote_as_pro(const KPADStatus &ks, u32 &hold, float &x, float &y, float &rx, float &ry) {
+    const u32 h = ks.hold;
+    hold = 0;
+    x = y = rx = ry = 0;
+    auto map = [&](u32 from, u32 to) { if (h & from) hold |= to; };
+    switch (ks.extensionType) {
+    case WPAD_EXT_NUNCHUK:
+    case WPAD_EXT_MPLUS_NUNCHUK:
+        map(WPAD_BUTTON_UP, WPAD_PRO_BUTTON_UP), map(WPAD_BUTTON_DOWN, WPAD_PRO_BUTTON_DOWN);
+        map(WPAD_BUTTON_LEFT, WPAD_PRO_BUTTON_LEFT), map(WPAD_BUTTON_RIGHT, WPAD_PRO_BUTTON_RIGHT);
+        map(WPAD_BUTTON_A, WPAD_PRO_BUTTON_A), map(WPAD_BUTTON_B, WPAD_PRO_BUTTON_B);
+        map(WPAD_BUTTON_1, WPAD_PRO_BUTTON_X), map(WPAD_BUTTON_2, WPAD_PRO_BUTTON_Y);
+        map(WPAD_BUTTON_Z, WPAD_PRO_BUTTON_L), map(WPAD_BUTTON_C, WPAD_PRO_BUTTON_R);
+        x = ks.nunchuk.stick.x, y = ks.nunchuk.stick.y;
+        break;
+    case WPAD_EXT_CLASSIC:
+    case WPAD_EXT_MPLUS_CLASSIC:
+        hold = ks.classic.hold & ~(u32)WPAD_CLASSIC_BUTTON_HOME;
+        x = ks.classic.leftStick.x, y = ks.classic.leftStick.y;
+        rx = ks.classic.rightStick.x, ry = ks.classic.rightStick.y;
+        break;
+    case WPAD_EXT_CORE:
+    case WPAD_EXT_MPLUS:
+        map(WPAD_BUTTON_UP, WPAD_PRO_BUTTON_LEFT), map(WPAD_BUTTON_DOWN, WPAD_PRO_BUTTON_RIGHT);  // sideways, the D-pad on the left
+        map(WPAD_BUTTON_LEFT, WPAD_PRO_BUTTON_DOWN), map(WPAD_BUTTON_RIGHT, WPAD_PRO_BUTTON_UP);
+        map(WPAD_BUTTON_2, WPAD_PRO_BUTTON_A), map(WPAD_BUTTON_1, WPAD_PRO_BUTTON_B);
+        map(WPAD_BUTTON_A, WPAD_PRO_BUTTON_X), map(WPAD_BUTTON_B, WPAD_PRO_BUTTON_Y);
+        break;
+    default:
+        return false;
+    }
+    if (ks.extensionType != WPAD_EXT_CLASSIC && ks.extensionType != WPAD_EXT_MPLUS_CLASSIC)
+        map(WPAD_BUTTON_PLUS, WPAD_PRO_BUTTON_PLUS), map(WPAD_BUTTON_MINUS, WPAD_PRO_BUTTON_MINUS);
+    constexpr u32 both = WPAD_PRO_BUTTON_PLUS | WPAD_PRO_BUTTON_MINUS;
+    if ((hold & both) == both) hold = (hold & ~both) | WPAD_PRO_BUTTON_STICK_L;
+    return true;
+}
+
 // Its buttons as the GamePad's for the options menu, keyboard and Mii selector.
 static u32 pro_as_gamepad(u32 t) {
     u32 v = 0;
@@ -486,7 +532,7 @@ static int hid_thread(int, void *) {
     bool touch_was = false, leaving = false;
     VPADStatus st{};
     VPADTouchData cal{};
-    u32 buttons = 0, pad_held = 0, pro_hold[4] = {};
+    u32 buttons = 0, pad_held = 0, pro_hold[4] = {};  // a Pro Controller's buttons, or a Wii Remote's as one (remote_as_pro)
     float pad_x = 0, pad_y = 0, pro_x[4] = {}, pro_y[4] = {};
     float pad_rx = 0, pad_ry = 0, pro_rx[4] = {}, pro_ry[4] = {};  // the right sticks: the C-stick
     s16 cx = 0, cy = 0;
@@ -555,6 +601,12 @@ static int hid_thread(int, void *) {
                 const u32 down = pro_as_gamepad(ks.pro.trigger);
                 presses |= down;
                 toggle_menu |= overlay_pressed(down, pro_as_gamepad(pro_hold[ch]));
+            } else if (u32 hold; read && remote_as_pro(ks, hold, pro_x[ch], pro_y[ch], pro_rx[ch], pro_ry[ch])) {
+                const u32 down = pro_as_gamepad(hold & ~pro_hold[ch]);  // (KPAD's trigger is in the Wii Remote's own bits)
+                pro_hold[ch] = hold;
+                if(std::abs(pro_ry[ch])>std::abs(network_ry))network_ry=pro_ry[ch];
+                presses |= down;
+                toggle_menu |= overlay_pressed(down, pro_as_gamepad(hold));
             } else if (read || kerr == KPAD_ERROR_INVALID_CONTROLLER) {  // another kind of controller there, or none
                 pro_hold[ch] = 0;
                 pro_x[ch] = pro_y[ch] = pro_rx[ch] = pro_ry[ch] = 0;
