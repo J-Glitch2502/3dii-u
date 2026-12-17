@@ -83,10 +83,11 @@ inline bool tv_rect(int layout, int which, uint32_t tw, uint32_t th, Rect &r) {
 // 3 both side by side, as large as they fit, 4 the top screen stretched to fill the GamePad, 5 the top screen large and the bottom one at half
 // its scale beside its lower half, as the TV's layout 3, 6 both turned a quarter counter-clockwise side by side, the top on the left: a 3DS held
 // like a book with the touch screen on the right (Brain Age), 7 the same the other way round, the touch screen on the left (players asked,
-// 2026-12-17). Where screen `which` goes on a GamePad of dw x dh (854x480), and the part of the GamePad that
+// 2026-12-17), 8 the bottom screen large and the top one at half its scale beside its upper half, as the TV's layout 5, 9 the bottom screen
+// stretched to fill the GamePad: a touch still lands on the point under it, as the stretch is the same both ways. Where screen `which` goes on a GamePad of dw x dh (854x480), and the part of the GamePad that
 // screen alone has, which is painted around it when it's drawn (black, or the game's bezel picture); false where the layout leaves it off.
-constexpr int kPadLayouts = 8;
-constexpr int kPadOrder[kPadLayouts] = {0, 1, 4, 2, 3, 5, 6, 7};
+constexpr int kPadLayouts = 10;
+constexpr int kPadOrder[kPadLayouts] = {0, 9, 1, 4, 2, 3, 5, 8, 6, 7};
 inline int next_pad_layout(int layout, int dir) {
     int at = 0;
     while (at < kPadLayouts - 1 && kPadOrder[at] != layout) at++;
@@ -122,6 +123,18 @@ inline bool pad_rect(int layout, int which, uint32_t dw, uint32_t dh, Rect &r, R
         own = which ? Rect{x0 + tw, 0, dw - x0 - tw, dh} : Rect{0, 0, x0 + tw, dh};
         return true;
     }
+    case 8: {  // the bottom screen large, the top one at half its scale beside its upper half: 520x240 scaled to the GamePad
+        const float k = std::min(dw / 520.0f, dh / 240.0f);
+        const uint32_t bw = (uint32_t)(320 * k), bh = (uint32_t)(240 * k), tw = (uint32_t)(200 * k), th = (uint32_t)(120 * k);
+        const uint32_t x0 = (dw - bw - tw) / 2, y = (dh - bh) / 2;
+        r = which ? Rect{x0, y, bw, bh} : Rect{x0 + bw, y, tw, th};
+        own = which ? Rect{0, 0, x0 + bw, dh} : Rect{x0 + bw, 0, dw - x0 - bw, dh};
+        return true;
+    }
+    case 9:  // the bottom screen alone, filling the GamePad
+        if (!which) return false;
+        r = own = Rect{0, 0, dw, dh};
+        return true;
     case 6:
     case 7: {  // held like a book: each screen turned, 240 wide, the top 400 tall and the bottom 320, centred on one line as on the 3DS
         const float k = std::min(dw / 480.0f, dh / 400.0f);

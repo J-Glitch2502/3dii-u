@@ -5942,7 +5942,7 @@ static void draw_menu_on(GX2ColorBuffer *cb) {
                                                 "CHINESE",  "KOREAN",  "DUTCH",   "PORTUGUESE", "RUSSIAN", "CHINESE (TW)"};
     static const char *const k_tv_layouts[screens::kTvLayouts] = {"TOP SCREEN",      "SIDE BY SIDE",  "STACKED",
                                                                   "BIG TOP + SMALL", "BOTTOM SCREEN", "BIG BOTTOM + SMALL", "TOP SCREEN (16:9)"};
-    static const char *const k_pad_layouts[screens::kPadLayouts] = {"BOTTOM SCREEN", "TOP SCREEN", "STACKED", "SIDE BY SIDE", "TOP SCREEN (16:9)", "TOP LARGE", "BOOK", "BOOK (LEFT)"};
+    static const char *const k_pad_layouts[screens::kPadLayouts] = {"BOTTOM SCREEN", "TOP SCREEN", "STACKED", "SIDE BY SIDE", "TOP SCREEN (16:9)", "TOP LARGE", "BOOK", "BOOK (LEFT)", "BOTTOM LARGE", "BOTTOM SCREEN (16:9)"};
     char line[48], vol[32], lang[40], tv[40], pad[40], res[32], cap[40];
     snprintf(line, sizeof line, "GAME SPEED: %d%%", menu_speed);
     snprintf(vol, sizeof vol, "VOLUME: %d%%", menu_volume);
@@ -6025,7 +6025,7 @@ static void draw_menu_on(GX2ColorBuffer *cb) {
                                                 "Chinese",  "Korean",  "Dutch",   "Portuguese", "Russian", "Chinese (Taiwan)"};
     static const char *const k_tv_layouts[screens::kTvLayouts] = {"Top Screen",      "Side by Side",  "Stacked",           "Big Top + Small",
                                                                   "Bottom Screen",   "Big Bottom + Small", "Top Screen (16:9 stretch)"};
-    static const char *const k_pad_layouts[screens::kPadLayouts] = {"Bottom Screen", "Top Screen", "Stacked", "Side by Side", "Top Screen (16:9 stretch)", "Top Large, Small Bottom", "Book (touch on the right)", "Book (touch on the left)"};
+    static const char *const k_pad_layouts[screens::kPadLayouts] = {"Bottom Screen", "Top Screen", "Stacked", "Side by Side", "Top Screen (16:9 stretch)", "Top Large, Small Bottom", "Book (touch on the right)", "Book (touch on the left)", "Bottom Large, Small Top", "Bottom Screen (16:9 stretch)"};
     const auto rows = menu_rows();
     const int count = rows.count(), quit = rows.quit, confirm = menu_confirm;
     char speed[16], vol[16], res[16], cap[16];
