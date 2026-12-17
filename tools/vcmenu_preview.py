@@ -81,8 +81,11 @@ def main():
             if w <= 0 or h <= 0:
                 continue
             if screen >= 0:
-                img = Image.new('RGBA', (w, h), (120, 120, 120, 255))
+                turn = int(p[17]) if len(p) > 17 else 0  # a quarter turn: drawn upright, then turned (3 counter-clockwise, 1 clockwise)
+                img = Image.new('RGBA', (h, w) if turn else (w, h), (120, 120, 120, 255))
                 ImageDraw.Draw(img).text((8, 8), 'TOP SCREEN' if screen == 0 else 'BOTTOM SCREEN', fill=(255, 255, 255, 255))
+                if turn:
+                    img = img.rotate(90 if turn == 3 else -90, expand=True)
             else:
                 if t not in cache:
                     cache[t] = texture(a.pack, textures[t])

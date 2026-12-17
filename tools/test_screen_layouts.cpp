@@ -46,6 +46,7 @@ int main() {
             }
             CHECK(shown[0] == (layout != 4) && shown[1] == (layout != 0 && layout != 6), "TV layout %d shows top %d bottom %d", layout, shown[0], shown[1]);
             if (shown[0] && shown[1]) CHECK(!overlap(r[0], r[1]), "TV %ux%u layout %d: the screens overlap", tv[0], tv[1], layout);
+            CHECK((layout == 7 || layout == 8) == (r[0].turn != 0), "TV layout %d turn %u", layout, r[0].turn);
         }
 
     const unsigned dw = 854, dh = 480;

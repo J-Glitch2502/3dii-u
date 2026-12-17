@@ -25,9 +25,20 @@ inline void screen_point(uint32_t turn, float dx, float dy, float &sx, float &sy
 // steps through them in its own order (kTvOrder): either screen alone, then both.
 // 0 the top screen alone, 1 side by side, 2 the top above the bottom, 3 the top large and the bottom at half its scale beside its lower half,
 // 4 the bottom screen alone, 5 the bottom large and the top at half its scale beside its upper half, 6 the top screen stretched to fill the
-// TV, 16:9 (players asked, 2026-11-16)
-constexpr int kTvLayouts = 7;
-constexpr int kTvOrder[kTvLayouts] = {0, 6, 4, 1, 2, 3, 5};
+// TV, 16:9 (players asked, 2026-11-16), 7 and 8 both turned a quarter, as the GamePad's book layouts 6 and 7
+constexpr int kTvLayouts = 9;
+constexpr int kTvOrder[kTvLayouts] = {0, 6, 4, 1, 2, 3, 5, 7, 8};
+
+// a 3DS held like a book on a display of dw x dh: each screen turned, 240 wide, the top 400 tall and the bottom 320, centred on one line as
+// on the 3DS; `right` the touch screen on the right (turned counter-clockwise), else on the left (clockwise). The part of the display a screen
+// has is its half, split between the two.
+inline void book_rect(bool right, int which, uint32_t dw, uint32_t dh, Rect &r, Rect &own) {
+    const float k = std::min(dw / 480.0f, dh / 400.0f);
+    const uint32_t w = (uint32_t)(240 * k), th = (uint32_t)(400 * k), bh = (uint32_t)(320 * k), x0 = (dw - 2 * w) / 2;
+    const bool first = (which == 0) == right;  // the screen on the left
+    r = Rect{first ? x0 : x0 + w, (dh - (which ? bh : th)) / 2, w, which ? bh : th, right ? 3u : 1u};
+    own = first ? Rect{0, 0, x0 + w, dh} : Rect{x0 + w, 0, dw - x0 - w, dh};
+}
 inline int next_tv_layout(int layout, int dir) {
     int at = 0;
     while (at < kTvLayouts - 1 && kTvOrder[at] != layout) at++;
@@ -72,6 +83,12 @@ inline bool tv_rect(int layout, int which, uint32_t tw, uint32_t th, Rect &r) {
         r = which == 1 ? Rect{x0, y, (uint32_t)(320 * k), (uint32_t)(240 * k)} : Rect{x0 + (uint32_t)(320 * k), y, (uint32_t)(200 * k), (uint32_t)(120 * k)};
         return true;
     }
+    case 7:
+    case 8: {  // held like a book
+        Rect own;
+        book_rect(layout == 7, which, tw, th, r, own);
+        return true;
+    }
     default:  // the top screen alone, as tall as the TV
         if (which) return false;
         r = Rect{(tw - th * 5 / 3) / 2, 0, th * 5 / 3, th};
@@ -84,7 +101,8 @@ inline bool tv_rect(int layout, int which, uint32_t tw, uint32_t th, Rect &r) {
 // its scale beside its lower half, as the TV's layout 3, 6 both turned a quarter counter-clockwise side by side, the top on the left: a 3DS held
 // like a book with the touch screen on the right (Brain Age), 7 the same the other way round, the touch screen on the left (players asked,
 // 2026-12-17), 8 the bottom screen large and the top one at half its scale beside its upper half, as the TV's layout 5, 9 the bottom screen
-// stretched to fill the GamePad: a touch still lands on the point under it, as the stretch is the same both ways. Where screen `which` goes on a GamePad of dw x dh (854x480), and the part of the GamePad that
+// stretched to fill the GamePad: a touch still lands on the point under it, as the stretch is the same both ways.
+// Where screen `which` goes on a GamePad of dw x dh (854x480), and the part of the GamePad that
 // screen alone has, which is painted around it when it's drawn (black, or the game's bezel picture); false where the layout leaves it off.
 constexpr int kPadLayouts = 10;
 constexpr int kPadOrder[kPadLayouts] = {0, 9, 1, 4, 2, 3, 5, 8, 6, 7};
@@ -136,14 +154,9 @@ inline bool pad_rect(int layout, int which, uint32_t dw, uint32_t dh, Rect &r, R
         r = own = Rect{0, 0, dw, dh};
         return true;
     case 6:
-    case 7: {  // held like a book: each screen turned, 240 wide, the top 400 tall and the bottom 320, centred on one line as on the 3DS
-        const float k = std::min(dw / 480.0f, dh / 400.0f);
-        const uint32_t w = (uint32_t)(240 * k), th = (uint32_t)(400 * k), bh = (uint32_t)(320 * k), x0 = (dw - 2 * w) / 2;
-        const bool first = (which == 0) == (layout == 6);  // the screen on the left
-        r = Rect{first ? x0 : x0 + w, (dh - (which ? bh : th)) / 2, w, which ? bh : th, layout == 6 ? 3u : 1u};
-        own = first ? Rect{0, 0, x0 + w, dh} : Rect{x0 + w, 0, dw - x0 - w, dh};
+    case 7:  // held like a book
+        book_rect(layout == 6, which, dw, dh, r, own);
         return true;
-    }
     default:  // the bottom screen, twice the 3DS's size
         if (!which) return false;
         r = Rect{(dw - 640) / 2, (dh - 480) / 2, 640, 480};
