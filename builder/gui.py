@@ -643,6 +643,19 @@ def graphics(st):
 WINE_COLOR_FUNCTIONS = ('GetColorProfileFromHandle', 'CloseColorProfile', 'WcsCreateIccProfile', 'OpenColorProfileW')
 
 
+def logs_home():
+    """Where fetched Wii U logs go: Documents in the person's home, or the home. Under Steam Proton (Linux) that is the Linux home, which
+    Wine names in WINEHOMEDIR (\\??\\Z:\\home\\name), not the prefix's own C:\\users\\steamuser, which a person never sees."""
+    home = os.path.expanduser('~')
+    wine = os.environ.get('WINEHOMEDIR', '')
+    if wine and under_wine():
+        wine = wine[4:] if wine.startswith('\\??\\') else wine
+        if os.path.isdir(wine):
+            home = wine
+    docs = os.path.join(home, 'Documents')
+    return docs if os.path.isdir(docs) else home
+
+
 def under_wine():
     if not WIN:
         return False
@@ -2718,8 +2731,7 @@ class App(QObject):
         if not address:
             self.set(wiiuState=self.translate("Fill in the Wii U's address first."))
             return
-        docs = os.path.join(os.path.expanduser('~'), 'Documents')
-        dest = os.path.join(docs if os.path.isdir(docs) else os.path.expanduser('~'), '3Dii U logs')
+        dest = os.path.join(logs_home(), '3Dii U logs')
         names = wiiu_logs.wiiu_names(self.st.get('library', []))
         self.set(wiiuState=self.translate('Asking the Wii U...'))
 
