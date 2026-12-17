@@ -120,7 +120,10 @@ static void short_write_retry(const fs::path &root) {
     flush_quota = [](FSClient *, FSCmdBlock *, u8 slot, FSErrorFlag) {
         assert(slot == COMMON);
         ++quota_flushes;
-        if (quota_flushes == 3) assert(wiiu::save_pending());  // the write is not durable until its quota commit completes
+        if (quota_flushes == 3) {
+            assert(wiiu::save_pending(true));  // quitting must wait for the quota commit
+            assert(!wiiu::save_pending());  // completed writes remain usable by a backup holding the filesystem lock
+        }
         return 0;
     };
     // A journal retry holds the filesystem lock. A concurrent checkpoint must

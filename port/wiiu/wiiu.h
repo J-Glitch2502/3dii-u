@@ -40,7 +40,7 @@ void save_resize(int fd, u64 size);
 bool ensure_save_capacity(const std::string &file, u64 incoming);  // grow native WUP quota before a write; SD Homebrew unchanged
 const std::string &save_account_dir();  // the player's storage, /vol/save/<persistent id>, or empty without one
 bool save_dir_lacks(const std::string &path, const char *first, const char *second, const char *third = nullptr);  // confirmed by a complete listing
-bool save_pending();                     // saved by the game and not flushed yet
+bool save_pending(bool include_in_flight = false);  // dirty saves; quitting also waits for active storage flushes
 bool save_copy_tree(const std::string &from, const std::string &to);
 bool save_migrate_common(const std::string &from, const std::string &to);
 void save_finish_migration(const std::string &to);  // confirm a published account save if its previous tree still exists

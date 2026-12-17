@@ -13,7 +13,6 @@
 #include <unistd.h>
 
 #include <algorithm>
-#include <atomic>
 #include <cerrno>
 #include <cstring>
 #include <filesystem>
@@ -46,9 +45,10 @@ FSStatus (*flush_quota)(FSClient *, FSCmdBlock *, u8, FSErrorFlag);
 alignas(64) FSClient client;
 alignas(64) FSCmdBlock block;
 bool save_client_ready;
-std::atomic<u32> pending_flushes{0};
-volatile bool dirty;
-volatile OSTime first_change, last_change;
+u32 pending_flushes;
+std::mutex dirty_m;
+bool dirty;
+OSTime first_change, last_change;
 u8 account_slot = COMMON;
 std::string account_dir;
 
@@ -261,6 +261,7 @@ bool save_dir_lacks(const std::string &path, const char *first, const char *seco
 }
 
 void save_dirty() {
+    std::lock_guard<std::mutex> lock(dirty_m);
     const OSTime now = OSGetSystemTime();
     if (!dirty) first_change = now;
     last_change = now;
@@ -268,8 +269,9 @@ void save_dirty() {
 }
 
 // something the game saved that isn't flushed yet: quitting waits for it
-bool save_pending() {
-    if (dirty || pending_flushes.load(std::memory_order_acquire)) return true;
+bool save_pending(bool include_in_flight) {
+    std::lock_guard<std::mutex> lock(dirty_m);
+    if (dirty || (include_in_flight && pending_flushes)) return true;
     std::lock_guard<std::mutex> lk(cache_m);
     for (auto &e : cache)
         if (e.second->dirty) return true;
@@ -294,15 +296,20 @@ int flush_checkpoint_storage() {
 
 void save_flush(bool now) {
     if (!flush_quota) return;
-    const OSTime t = OSGetSystemTime();
-    if (!now && (!dirty || (OSTicksToMilliseconds(t - last_change) < 1000 && OSTicksToSeconds(t - first_change) < 5))) return;
-    pending_flushes.fetch_add(1, std::memory_order_acq_rel);
-    dirty = false;
+    OSTime t;
+    {
+        std::lock_guard<std::mutex> lock(dirty_m);
+        t = OSGetSystemTime();
+        if (!now && (!dirty || (OSTicksToMilliseconds(t - last_change) < 1000 && OSTicksToSeconds(t - first_change) < 5))) return;
+        ++pending_flushes;
+        dirty = false;
+    }
     const bool written = write_out_all();
     const int r = flush_save_quotas(now);
     LOG("[save] flushed: %d, %u ms\n", r, (u32)OSTicksToMilliseconds(OSGetSystemTime() - t));
     if (r < 0 || !written) save_dirty();
-    pending_flushes.fetch_sub(1, std::memory_order_release);
+    std::lock_guard<std::mutex> lock(dirty_m);
+    --pending_flushes;
 }
 
 long save_write(int fd, const void *data, u32 len, u64 at) {

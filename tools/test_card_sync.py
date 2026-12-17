@@ -31,6 +31,7 @@ using OSTime = long long;
 static std::atomic<u32> card_sync_requested{0}, card_sync_completed{0};
 static OSTime now;
 static bool pending;
+static bool in_flight;
 static unsigned timeouts, stream_flushes, locks;
 static std::function<void()> sleep_hook, log_hook, save_hook;
 static std::string calls;
@@ -46,7 +47,7 @@ void fs_begin(u32) { assert(!locks); ++locks; }
 void fs_end() { assert(locks == 1); --locks; }
 void gfx_write_misses() { assert(locks == 1); calls += 'G'; }
 void save_flush(bool force) { assert(force && !locks); calls += 'S'; if (save_hook) save_hook(); }
-bool save_pending() { return pending; }
+bool save_pending(bool include_in_flight = false) { return pending || (include_in_flight && in_flight); }
 }
 '''
 code += function(frontend, 'static void sync_card(') + '\n'
@@ -86,7 +87,7 @@ int main() {
     now = 0;
     let_card_catch_up();
     assert(now == 3000 && timeouts == 1);
-    pending = true;
+    in_flight = true;
     now = 0;
     let_card_catch_up();
     assert(now == 30000 && timeouts == 2);

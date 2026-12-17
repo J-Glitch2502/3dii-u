@@ -893,7 +893,7 @@ static void sync_card(u32 request) {
         wiiu::fs_begin(0xC001);
         fflush(nullptr);
         wiiu::fs_end();
-        if (!wiiu::save_pending()) card_sync_completed.store(request, std::memory_order_release);
+        if (!wiiu::save_pending(true)) card_sync_completed.store(request, std::memory_order_release);
     }
 }
 
@@ -1061,13 +1061,13 @@ static int recovery_thread(int, void*) {
 // the last of the saves and what led up to the end are still in memory: give the card thread a moment, but the screen comes first. A save the game made that isn't
 // in storage yet gets as long as it takes, up to 30 s: the game showed the player it saved.
 static void let_card_catch_up() {
-    const u32 ms = wiiu::save_pending() ? 30000 : 3000;
+    const u32 ms = wiiu::save_pending(true) ? 30000 : 3000;
     const u32 request = card_sync_requested.fetch_add(1, std::memory_order_acq_rel) + 1;
     for (const OSTime until = OSGetSystemTime() + OSMillisecondsToTicks(ms);
          card_sync_completed.load(std::memory_order_acquire) != request && OSGetSystemTime() < until;)
         OSSleepTicks(OSMillisecondsToTicks(5));
     if (card_sync_completed.load(std::memory_order_acquire) != request)
-        OSReport("[3dii-u quit] storage sync %u timed out after %u ms; pending saves: %s\n", request, ms, wiiu::save_pending() ? "yes" : "no");
+        OSReport("[3dii-u quit] storage sync %u timed out after %u ms; pending saves: %s\n", request, ms, wiiu::save_pending(true) ? "yes" : "no");
 }
 
 // Whether what a database slot held, as a 3DS game would read it, is a Mii: a name of printable characters, an author's name of them, the
