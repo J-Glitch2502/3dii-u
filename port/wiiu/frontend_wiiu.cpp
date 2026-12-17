@@ -739,6 +739,48 @@ static char *put_hex(char *p, u32 v) {
     return p;
 }
 
+static void report_stuck(const char *what);
+
+// The heap's reserve (wiiu.h heap_low): 8 MB put aside at start, which the new handler gives back when an allocation finds the heap full, so it
+// and those after it succeed until the GPU thread has emptied the caches at its next picture and taken the reserve again.
+namespace wiiu {
+std::atomic<bool> heap_low;
+}
+static std::atomic<void *> heap_reserve;
+static std::atomic<u32> heap_reliefs;  // times the GPU thread made room: a thread's tries below start over after each
+constexpr size_t kHeapReserve = 8u << 20;
+void wiiu::heap_relieved() {
+    if (!heap_reserve.load()) heap_reserve.store(malloc(kHeapReserve));  // (nullptr if there isn't room yet: the next picture tries again)
+    heap_reliefs.fetch_add(1);
+    heap_low.store(!heap_reserve.load(), std::memory_order_release);
+}
+static void on_out_of_memory() {  // the new handler: any thread, so nothing here may allocate
+    if (void *r = heap_reserve.exchange(nullptr)) {
+        free(r);
+        wiiu::heap_low.store(true, std::memory_order_release);
+        return;  // operator new tries again
+    }
+    // The reserve is spent. The GPU thread owns the caches, so it empties them itself (not again from inside that: what it frees didn't
+    // help); another thread waits up to 2 s for the GPU thread's next picture to do it.
+    // (No thread_local: its first use on a thread may itself allocate.) The tries are counted for all threads together, from the last relief.
+    static std::atomic<u32> seen, tries;
+    static std::atomic<bool> relieving;
+    if (const u32 now = heap_reliefs.load(); seen.exchange(now) != now) tries = 0;
+    if (OSGetCurrentThread() == host_threads[1]) {
+        if (!relieving.exchange(true)) {
+            const bool again = ++tries <= 2;
+            if (again) wiiu::gfx_relieve_heap();
+            relieving = false;
+            if (again) return;
+        }
+    } else if (++tries <= 40) {
+        wiiu::heap_low.store(true, std::memory_order_release);
+        OSSleepTicks(OSMillisecondsToTicks(50));
+        return;
+    }
+    report_stuck("Out of memory.");
+}
+
 static void report_stuck(const char *what) {
     static char msg[2048];
     char *p = put_text(msg, what);
@@ -1306,7 +1348,8 @@ int main(int argc, char **argv) {
     OSSetExceptionCallbackEx(OS_EXCEPTION_MODE_GLOBAL_ALL_CORES, OS_EXCEPTION_TYPE_ISI, on_isi);
     OSSetExceptionCallbackEx(OS_EXCEPTION_MODE_GLOBAL_ALL_CORES, OS_EXCEPTION_TYPE_PROGRAM, on_program);
     // both end in abort otherwise, which on a console stops everything with nothing on the screen
-    std::set_new_handler([] { report_stuck("Out of memory."); });
+    heap_reserve.store(malloc(kHeapReserve));
+    std::set_new_handler(on_out_of_memory);
     std::set_terminate([] { report_stuck("The game stopped: terminate."); });
     g_fatal_hook = [](const char *m) {
         let_card_catch_up();
