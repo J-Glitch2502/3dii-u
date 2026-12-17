@@ -8,7 +8,18 @@
 namespace screens {
 struct Rect {
     uint32_t x, y, w, h;
+    // How the screen is turned inside the rect: 0 upright, 1 a quarter turn clockwise, 3 a quarter turn counter-clockwise. A turned screen's
+    // rect is as tall as the screen is wide. Book-style games (Brain Age) draw their pictures sideways for a 3DS held like a book.
+    uint32_t turn = 0;
 };
+
+// A point of a rect, as fractions of its width and height, as the same point of the screen shown in it (fractions of the screen's own width and
+// height): draw_screen and pad_touch both use this, so a touch lands where the picture is.
+inline void screen_point(uint32_t turn, float dx, float dy, float &sx, float &sy) {
+    if (turn == 3) sx = 1 - dy, sy = dx;       // counter-clockwise: the screen's top edge is on the left
+    else if (turn == 1) sx = dy, sy = 1 - dx;  // clockwise: its top edge is on the right
+    else sx = dx, sy = dy;
+}
 
 // The TV's layouts as settings.ini numbers them: builds already given out hold 0-3, so those added later come after them, and the menu
 // steps through them in its own order (kTvOrder): either screen alone, then both.
@@ -69,10 +80,13 @@ inline bool tv_rect(int layout, int which, uint32_t tw, uint32_t th, Rect &r) {
 }
 
 // The GamePad's layouts: 0 the bottom screen, which it touches, 1 the top screen, 2 both at the 3DS's own size, the top above the bottom,
-// 3 both side by side, as large as they fit, 4 the top screen stretched to fill the GamePad. Where screen `which` goes on a GamePad of dw x dh (854x480), and the part of the GamePad that
+// 3 both side by side, as large as they fit, 4 the top screen stretched to fill the GamePad, 5 the top screen large and the bottom one at half
+// its scale beside its lower half, as the TV's layout 3, 6 both turned a quarter counter-clockwise side by side, the top on the left: a 3DS held
+// like a book with the touch screen on the right (Brain Age), 7 the same the other way round, the touch screen on the left (players asked,
+// 2026-12-17). Where screen `which` goes on a GamePad of dw x dh (854x480), and the part of the GamePad that
 // screen alone has, which is painted around it when it's drawn (black, or the game's bezel picture); false where the layout leaves it off.
-constexpr int kPadLayouts = 5;
-constexpr int kPadOrder[kPadLayouts] = {0, 1, 4, 2, 3};
+constexpr int kPadLayouts = 8;
+constexpr int kPadOrder[kPadLayouts] = {0, 1, 4, 2, 3, 5, 6, 7};
 inline int next_pad_layout(int layout, int dir) {
     int at = 0;
     while (at < kPadLayouts - 1 && kPadOrder[at] != layout) at++;
@@ -100,6 +114,23 @@ inline bool pad_rect(int layout, int which, uint32_t dw, uint32_t dh, Rect &r, R
         own = which ? Rect{x0 + tw, 0, dw - x0 - tw, dh} : Rect{0, 0, x0 + tw, dh};
         return true;
     }
+    case 5: {  // the top screen large, the bottom one at half its scale beside its lower half: 560x240 scaled to the GamePad
+        const float k = std::min(dw / 560.0f, dh / 240.0f);
+        const uint32_t tw = (uint32_t)(400 * k), th = (uint32_t)(240 * k), bw = (uint32_t)(160 * k), bh = (uint32_t)(120 * k);
+        const uint32_t x0 = (dw - tw - bw) / 2, y = (dh - th) / 2;
+        r = which ? Rect{x0 + tw, y + th - bh, bw, bh} : Rect{x0, y, tw, th};
+        own = which ? Rect{x0 + tw, 0, dw - x0 - tw, dh} : Rect{0, 0, x0 + tw, dh};
+        return true;
+    }
+    case 6:
+    case 7: {  // held like a book: each screen turned, 240 wide, the top 400 tall and the bottom 320, centred on one line as on the 3DS
+        const float k = std::min(dw / 480.0f, dh / 400.0f);
+        const uint32_t w = (uint32_t)(240 * k), th = (uint32_t)(400 * k), bh = (uint32_t)(320 * k), x0 = (dw - 2 * w) / 2;
+        const bool first = (which == 0) == (layout == 6);  // the screen on the left
+        r = Rect{first ? x0 : x0 + w, (dh - (which ? bh : th)) / 2, w, which ? bh : th, layout == 6 ? 3u : 1u};
+        own = first ? Rect{0, 0, x0 + w, dh} : Rect{x0 + w, 0, dw - x0 - w, dh};
+        return true;
+    }
     default:  // the bottom screen, twice the 3DS's size
         if (!which) return false;
         r = Rect{(dw - 640) / 2, (dh - 480) / 2, 640, 480};
@@ -112,8 +143,15 @@ inline bool pad_rect(int layout, int which, uint32_t dw, uint32_t dh, Rect &r, R
 inline bool pad_touch(int layout, uint32_t x, uint32_t y, uint32_t dw, uint32_t dh, uint32_t &tx, uint32_t &ty) {
     Rect r, own;
     if (!pad_rect(layout, 1, dw, dh, r, own) || x < r.x || x >= r.x + r.w || y < r.y || y >= r.y + r.h) return false;
-    tx = (x - r.x) * 320 / r.w;
-    ty = (y - r.y) * 240 / r.h;
+    if (!r.turn && r.w >= 320 && r.h >= 240) {  // as before; a turned or smaller screen goes by pixel centres, so its far corner is reachable
+        tx = (x - r.x) * 320 / r.w;
+        ty = (y - r.y) * 240 / r.h;
+        return true;
+    }
+    float sx, sy;  // the pixel's centre, so the four corner pixels land on the screen's corners whichever way it's turned
+    screen_point(r.turn, (x - r.x + 0.5f) / r.w, (y - r.y + 0.5f) / r.h, sx, sy);
+    tx = std::min((uint32_t)(sx * 320), 319u);
+    ty = std::min((uint32_t)(sy * 240), 239u);
     return true;
 }
 }  // namespace screens

@@ -3872,13 +3872,22 @@ static std::atomic<bool> screen_smooth{true};
 volatile bool vblank_pending;
 
 // a quad on the current colour buffer showing a screen's surface: rotated, as the LCDs are mounted sideways
-void draw_screen(const Screen &s, u32 x, u32 y, u32 w, u32 h) {
+// `turn` turns the picture a quarter inside the rect (screen_layouts.h: 1 clockwise, 3 counter-clockwise), for the GamePad's book layouts.
+void draw_screen(const Screen &s, u32 x, u32 y, u32 w, u32 h, u32 turn = 0) {
     GX2SetViewport((float)x, (float)y, (float)w, (float)h, 0, 1);
     GX2SetScissor(x, y, w, h);
     float *q = (float *)ring_alloc(4 * 16 + 64, 64);
     // positions, then texture coordinates: u across the surface runs down the screen, v runs right to left
     const float v0 = s.flip ? s.v_lo : s.v_hi, v1 = s.flip ? s.v_hi : s.v_lo;
-    const float data[16] = {-1, 1, s.u_hi, v0, 1, 1, s.u_hi, v1, -1, -1, 0, v0, 1, -1, 0, v1};
+    float data[16] = {-1, 1, s.u_hi, v0, 1, 1, s.u_hi, v1, -1, -1, 0, v0, 1, -1, 0, v1};
+    if (turn) {  // each corner of the rect shows the screen's point screen_point gives for it
+        for (int c = 0; c < 4; c++) {
+            float sx, sy;
+            screens::screen_point(turn, (float)(c & 1), (float)(c >> 1), sx, sy);
+            data[c * 4 + 2] = s.u_hi * (1 - sy);
+            data[c * 4 + 3] = v0 + (v1 - v0) * sx;
+        }
+    }
     memcpy(q, data, sizeof data);
     DCFlushRange(q, sizeof data);
     GX2SetAttribBuffer(0, sizeof data, 16, q);
@@ -4306,7 +4315,7 @@ void show_screen(int which, GX2Texture *tex, bool flip, float v_lo = 0, float v_
         GX2SetColorBuffer(tv_cb, GX2_RENDER_TARGET_0);
         cur_color = nullptr;
         begin_blit();
-        draw_screen(sc, r.x, r.y, r.w, r.h);
+        draw_screen(sc, r.x, r.y, r.w, r.h, r.turn);
         GX2Invalidate(GX2_INVALIDATE_MODE_COLOR_BUFFER, tv_cb->surface.image, tv_cb->surface.imageSize);
     }
     const u32 dw = drc_cb->surface.width, dh = drc_cb->surface.height;
@@ -4329,7 +4338,7 @@ void show_screen(int which, GX2Texture *tex, bool flip, float v_lo = 0, float v_
         paint(rx1, own.y, ox1, oy1);    // right
         paint(r.x, own.y, rx1, r.y);    // above
         paint(r.x, ry1, rx1, oy1);      // below
-        draw_screen(sc, r.x, r.y, r.w, r.h);
+        draw_screen(sc, r.x, r.y, r.w, r.h, r.turn);
         GX2Invalidate(GX2_INVALIDATE_MODE_COLOR_BUFFER, drc_cb->surface.image, drc_cb->surface.imageSize);
     }
     state_lost = true;
@@ -5933,7 +5942,7 @@ static void draw_menu_on(GX2ColorBuffer *cb) {
                                                 "CHINESE",  "KOREAN",  "DUTCH",   "PORTUGUESE", "RUSSIAN", "CHINESE (TW)"};
     static const char *const k_tv_layouts[screens::kTvLayouts] = {"TOP SCREEN",      "SIDE BY SIDE",  "STACKED",
                                                                   "BIG TOP + SMALL", "BOTTOM SCREEN", "BIG BOTTOM + SMALL", "TOP SCREEN (16:9)"};
-    static const char *const k_pad_layouts[screens::kPadLayouts] = {"BOTTOM SCREEN", "TOP SCREEN", "STACKED", "SIDE BY SIDE", "TOP SCREEN (16:9)"};
+    static const char *const k_pad_layouts[screens::kPadLayouts] = {"BOTTOM SCREEN", "TOP SCREEN", "STACKED", "SIDE BY SIDE", "TOP SCREEN (16:9)", "TOP LARGE", "BOOK", "BOOK (LEFT)"};
     char line[48], vol[32], lang[40], tv[40], pad[40], res[32], cap[40];
     snprintf(line, sizeof line, "GAME SPEED: %d%%", menu_speed);
     snprintf(vol, sizeof vol, "VOLUME: %d%%", menu_volume);
@@ -6016,7 +6025,7 @@ static void draw_menu_on(GX2ColorBuffer *cb) {
                                                 "Chinese",  "Korean",  "Dutch",   "Portuguese", "Russian", "Chinese (Taiwan)"};
     static const char *const k_tv_layouts[screens::kTvLayouts] = {"Top Screen",      "Side by Side",  "Stacked",           "Big Top + Small",
                                                                   "Bottom Screen",   "Big Bottom + Small", "Top Screen (16:9 stretch)"};
-    static const char *const k_pad_layouts[screens::kPadLayouts] = {"Bottom Screen", "Top Screen", "Stacked", "Side by Side", "Top Screen (16:9 stretch)"};
+    static const char *const k_pad_layouts[screens::kPadLayouts] = {"Bottom Screen", "Top Screen", "Stacked", "Side by Side", "Top Screen (16:9 stretch)", "Top Large, Small Bottom", "Book (touch on the right)", "Book (touch on the left)"};
     const auto rows = menu_rows();
     const int count = rows.count(), quit = rows.quit, confirm = menu_confirm;
     char speed[16], vol[16], res[16], cap[16];
