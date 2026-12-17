@@ -123,6 +123,25 @@ class ShaderBatchCache(unittest.TestCase):
         self.assertEqual(self.build(), successful)
         self.assertFalse(self.calls)
 
+    def test_failed_batch_preserves_other_batches_and_shader_indices(self):
+        vertex = VERTEX + [f'{i:03}.vert' for i in range(102)]
+        for name in vertex[len(VERTEX):]:
+            (self.glsl / name).write_bytes(name.encode())
+        first, last = vertex[:100], vertex[100:]
+        self.crash = last[1]
+        retry = [[name] for name in last] + [[last[0], last[0], *last[2:]]]
+
+        pack, index = self.build(vertex=vertex)
+        self.assertEqual(self.calls, [first, last, PIXEL, *retry])
+        self.assertEqual(struct.unpack_from('>II', index, 8), (1, len(vertex) - 1))
+        indices = [entry[1] for entry in struct.iter_unpack('>QII', index[32:])]
+        self.assertEqual(indices, [0] + [i for i, name in enumerate(vertex) if name != self.crash])
+        vertex_digests = [body[4:] for kind, _, body in builder.gfd_blocks(pack) if kind == builder.VS_HEAD]
+        expected_names = [last[0] if name == self.crash else name for name in vertex]
+        self.assertEqual(vertex_digests, [hashlib.sha256(name.encode()).digest() for name in expected_names])
+        self.assertEqual(self.build(vertex=vertex), (pack, index))
+        self.assertEqual(self.calls, [last, *retry])
+
 
 if __name__ == '__main__':
     unittest.main()
