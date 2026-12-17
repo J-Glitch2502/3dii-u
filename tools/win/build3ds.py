@@ -727,7 +727,7 @@ def link_game(g, rt, code, link_flags=None):
         run([BIN + 'nm' + EXE, '-n', elf], cwd=WORK, stdout=f)
     with open(g.nm, encoding='utf-8', errors='replace') as f:
         validate_native_gs_symbols(f.read(), os.path.isfile(code + '/gs_native.o'))
-    r = run(['elf2rpl' + EXE, elf, os.path.relpath(out, WORK).replace('\\', '/')], cwd=WORK, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace')
+    r = run(['elf2rpl' + EXE, elf, rel(out)], cwd=WORK, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace')
     if r.returncode:
         sys.exit('elf2rpl failed:\n' + r.stdout[-1000:])
     size = run([BIN + 'size' + EXE, elf], cwd=WORK, capture_output=True, text=True).stdout.splitlines()[-1][:70]

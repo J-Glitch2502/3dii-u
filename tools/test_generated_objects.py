@@ -183,6 +183,15 @@ class GeneratedObjects(unittest.TestCase):
             (code/'gs_native.o').unlink()
             b.link_game(game, str(rt), str(code))
             self.assertNotIn('gs_native.o', (self.root/'link/fixture_code.rsp').read_text())
+            # Windows cannot make an output on another drive relative to WORK.
+            relative = os.path.relpath
+            def cross_drive(path, start):
+                if Path(path) == Path(game.rpx):
+                    raise ValueError('path is on another mount')
+                return relative(path, start)
+            with patch.object(os.path, 'relpath', side_effect=cross_drive):
+                b.link_game(game, str(rt), str(code))
+            self.assertEqual(Path(game.rpx).read_bytes(), b'rpx')
 
     def test_ppc_uses_only_geometry_discovered_for_this_build(self):
         logs = self.root / 'shader_logs'
