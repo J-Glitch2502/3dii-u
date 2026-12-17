@@ -478,6 +478,39 @@ static bool remote_motion(const KPADStatus &ks, s16 (&accel)[3], s16 (&gyro)[3])
     return true;
 }
 
+// The Wii Balance Board as the 3DS's gyro, while someone stands on it: leaning turns the 3DS, steadily, as far as one leans, so a game aimed
+// by turning the 3DS (a bow, a camera) is aimed by leaning: left and right turn it left and right, forward and back tilt it down and up.
+// Its tilt (the accelerometer) stays the Wii Remote's or the GamePad's, and a Wii Remote's gyro gives way to it. KPAD never finishes the
+// board's calibration, so its weights are its own uncounted units: only their balance is used, and whether anyone stands on it is judged
+// against the board empty (the least it has read). The sensors: top right, bottom right, top left, bottom left (the power button's side
+// is the bottom). false when nobody stands on it.
+static bool board_gyro(const KPADStatus &ks, s16 (&gyro)[3]) {
+    const double *w = ks.balance.weights;
+    const double total = w[0] + w[1] + w[2] + w[3];
+    static double empty = 1e30, peak = 0;
+    empty = std::min(empty, total);
+    peak = std::max(peak, total);
+    static OSTime last_report;
+    if (OSTicksToMilliseconds(OSGetSystemTime() - last_report) > 5000) {  // for tuning on the console: what it reads
+        last_report = OSGetSystemTime();
+        LOG("[board] total %.1f empty %.1f peak %.1f (%.1f %.1f %.1f %.1f)\n", total, empty, peak, w[0], w[1], w[2], w[3]);
+    }
+    const double load = total - empty;
+    if (peak - empty < 1e-6 || load < 0.3 * (peak - empty) || load <= 0) return false;  // empty, or only stepping on or off
+    // the lean: -1 to 1 each way, past a dead middle where standing still sways
+    auto lean = [](double v) {
+        const double a = std::fabs(v), dead = 0.08, full = 0.5;
+        if (a <= dead) return 0.0;
+        return std::copysign(std::min(1.0, (a - dead) / (full - dead)), v);
+    };
+    const double sideways = lean(((w[0] + w[1]) - (w[2] + w[3])) / load), forward = lean(((w[0] + w[2]) - (w[1] + w[3])) / load);
+    constexpr float turns = 0.4f;  // a full lean: turns per second, as the GamePad's gyro reports them (motion_input)
+    struct V { float x, y, z; };
+    s16 accel[3];
+    wiiu::motion_input(V{0, 0, 0}, V{(float)-forward * turns, (float)-sideways * turns, 0}, accel, gyro);
+    return true;
+}
+
 // Its buttons as the GamePad's for the options menu, keyboard and Mii selector.
 static u32 pro_as_gamepad(u32 t) {
     u32 v = 0;
@@ -571,6 +604,7 @@ static int hid_thread(int, void *) {
     // Pro Controllers beside the GamePad: what either holds counts, and the stick pushed further is the circle pad
     KPADInit();
     WPADEnableURCC(TRUE);
+    WPADEnableWBC();  // the Wii Balance Board, whose leaning turns the 3DS (board_gyro)
     u32 tick = 0;
     bool touch_was = false, leaving = false;
     VPADStatus st{};
@@ -635,7 +669,8 @@ static int hid_thread(int, void *) {
         const bool z_too = !kernel::extra_pad_connected();
         buttons = map_buttons(pad_held, z_too);
         float sx = pad_x, sy = pad_y;
-        bool pointed = false, remote_touch = false, moved = false;
+        bool pointed = false, remote_touch = false, moved = false, leaned = false;
+        s16 board_turn[3] = {};
         u16 touch_x = 0, touch_y = 0;
         s16 remote_accel[3] = {}, remote_gyro[3] = {};
         for (int ch = 0; ch < 4; ch++) {
@@ -669,6 +704,10 @@ static int hid_thread(int, void *) {
                 if(std::abs(pro_ry[ch])>std::abs(network_ry))network_ry=pro_ry[ch];
                 presses |= down;
                 toggle_menu |= overlay_pressed(down, pro_as_gamepad(hold));
+            } else if (read && ks.extensionType == WPAD_EXT_BALANCE_BOARD) {
+                pro_hold[ch] = 0;
+                pro_x[ch] = pro_y[ch] = pro_rx[ch] = pro_ry[ch] = 0;
+                if (!leaned) leaned = board_gyro(ks, board_turn);
             } else if (read || kerr == KPAD_ERROR_INVALID_CONTROLLER) {  // another kind of controller there, or none
                 pro_hold[ch] = 0;
                 pro_x[ch] = pro_y[ch] = pro_rx[ch] = pro_ry[ch] = 0;
@@ -682,8 +721,10 @@ static int hid_thread(int, void *) {
         if (!pointed) wiiu::pointer_to_bottom(false, 0, 0, touch_x, touch_y);  // no cursor
         remote_touching = remote_touch;
         if (remote_touch) touch = true, tx = touch_x, ty = touch_y;
-        if (moved) kernel::hid_motion(remote_accel, remote_gyro);  // a Wii Remote in the hand moves the 3DS, not a GamePad left lying
-        else if (pad_motion) kernel::hid_motion(pad_accel, pad_gyro);
+        // a Wii Remote in the hand moves the 3DS, not a GamePad left lying; someone on the Balance Board turns it, the tilt staying the hand's
+        s16 *accel = moved ? remote_accel : pad_accel, *gyro = moved ? remote_gyro : pad_gyro;
+        if (leaned) gyro = board_turn;
+        if (moved || pad_motion || leaned) kernel::hid_motion(*(s16(*)[3])accel, *(s16(*)[3])gyro);
         float rx = pad_rx, ry = pad_ry;
         bool zl = pad_held & VPAD_BUTTON_ZL, zr = pad_held & VPAD_BUTTON_ZR, r = pad_held & VPAD_BUTTON_R;
         for (int ch = 0; ch < 4; ch++) {
