@@ -4282,6 +4282,10 @@ using screens::Rect;
 
 void draw_rect(u32 w, u32 h, float x0, float y0, float x1, float y1, float u0, float v0, float u1, float v1);
 
+// where the Wii Remote's pointer is on the TV, in its pixels, while it is over the bottom screen there; -1 otherwise (pointer_to_bottom)
+std::atomic<int> pointer_tv_x{-1}, pointer_tv_y{-1};
+void draw_pointer(u32 w, u32 h, float x, float y);
+
 Screen menu_shot[2];  // what each screen showed last: the DS Virtual Console menu draws the game from these (draw_vcmenu_on)
 void show_screen(int which, GX2Texture *tex, bool flip, float v_lo = 0, float v_hi = 1, float u_hi = 1) {
     if (which == 0) top_shown = true, st_top_pictures++;
@@ -4307,6 +4311,9 @@ void show_screen(int which, GX2Texture *tex, bool flip, float v_lo = 0, float v_
         cur_color = nullptr;
         begin_blit();
         draw_screen(sc, r.x, r.y, r.w, r.h);
+        // the pointer's cursor, over the bottom screen only: the bottom screen's next picture covers it again, so it leaves no trail
+        const int px = pointer_tv_x.load(std::memory_order_relaxed), py = pointer_tv_y.load(std::memory_order_relaxed);
+        if (which == 1 && px >= 0) draw_pointer(tv_cb->surface.width, tv_cb->surface.height, (float)px, (float)py);
         GX2Invalidate(GX2_INVALIDATE_MODE_COLOR_BUFFER, tv_cb->surface.image, tv_cb->surface.imageSize);
     }
     const u32 dw = drc_cb->surface.width, dh = drc_cb->surface.height;
@@ -4430,6 +4437,23 @@ void draw_text(u32 w, u32 h, const char *text, float x, float y, float scale) {
 // The menu's round shapes, white with their coverage as alpha, smooth at the edges: a disk, whose quarters are the corners of round
 // rectangles and whose middle is solid, and an arrow pointing right
 GX2Texture disk_tex, arrow_tex;
+
+// the Wii Remote pointer's cursor: a white dot ringed in black, its size the same share of any TV's height
+void draw_pointer(u32 w, u32 h, float x, float y) {
+    GX2SetViewport(0, 0, (float)w, (float)h, 0, 1);
+    GX2SetScissor(0, 0, w, h);
+    GX2SetPixelTexture(&disk_tex, 0);
+    GX2SetPixelSampler(&blit_sampler, 0);
+    GX2SetColorControl(GX2_LOGIC_OP_COPY, 1, FALSE, TRUE);
+    GX2SetBlendControl(GX2_RENDER_TARGET_0, GX2_BLEND_MODE_SRC_ALPHA, GX2_BLEND_MODE_INV_SRC_ALPHA, GX2_BLEND_COMBINE_MODE_ADD, FALSE, GX2_BLEND_MODE_ONE, GX2_BLEND_MODE_ZERO, GX2_BLEND_COMBINE_MODE_ADD);
+    const float s = h / 720.0f, outer = 12 * s, inner = 8 * s;
+    set_blit_colors(0, 0, 0, 0, 0, 0);
+    draw_rect(w, h, x - outer, y - outer, x + outer, y + outer, 0, 0, 1, 1);
+    set_blit_colors(1, 1, 1, 0, 0, 0);
+    draw_rect(w, h, x - inner, y - inner, x + inner, y + inner, 0, 0, 1, 1);
+    GX2SetColorControl(GX2_LOGIC_OP_COPY, 0, FALSE, TRUE);
+    set_blit_colors(1, 1, 1, 0, 0, 0);
+}
 void make_shape(GX2Texture &t, u32 n, float (*coverage)(float x, float y, float n)) {
     GX2Surface &s = t.surface;
     s.dim = GX2_SURFACE_DIM_TEXTURE_2D;
@@ -7660,6 +7684,21 @@ static void write_report() {
     st_uploads = st_upload_bytes = st_gpu_decodes = 0;
     st_upload_ms = 0;
     report_draws_per_flip = draws / flips;
+}
+
+bool pointer_to_bottom(bool valid, float x, float y, u16 &tx, u16 &ty) {
+    u32 bx, by;
+    const u32 w = tv_cb ? tv_cb->surface.width : 0, h = tv_cb ? tv_cb->surface.height : 0;
+    const u32 px = (u32)std::clamp((x + 1) * 0.5f * w, 0.0f, w - 1.0f), py = (u32)std::clamp((y + 1) * 0.5f * h, 0.0f, h - 1.0f);
+    if (!valid || !w || !screens::tv_touch(tv_layout, px, py, w, h, bx, by)) {
+        pointer_tv_x.store(-1, std::memory_order_relaxed);
+        return false;
+    }
+    pointer_tv_y.store((int)py, std::memory_order_relaxed);
+    pointer_tv_x.store((int)px, std::memory_order_relaxed);
+    tx = (u16)bx;
+    ty = (u16)by;
+    return true;
 }
 
 void touch_to_bottom(u16 x, u16 y, bool &touch, u16 &tx, u16 &ty) {
