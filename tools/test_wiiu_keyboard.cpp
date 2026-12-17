@@ -107,10 +107,13 @@ int main() {
     assert(network_keyboard::draw() && enabled && waiting);
     decision = Decision::ok;
     assert(network_keyboard::draw());
-    assert(!network_keyboard::active() && dismissed == 1);
+    assert(network_keyboard::active() && dismissed == 1);
+    std::string text;
+    bool accepted;
+    assert(!network_keyboard::take(text, accepted));
     press();
     press();
-    assert(guest_ok && guest_text == "Link" && replies == 1);
+    assert(guest_ok && guest_text == "Link" && replies == 1 && !network_keyboard::active());
 
     guest.can_cancel = true;
     decision = Decision::cancel;
@@ -166,12 +169,15 @@ int main() {
     cemu = false;
     guest = {};
     guest.max_len = 513;
-    guest.initial.assign(513, 'a');
+    const std::string tail = "\xf0\x9f\x98\x80" + std::string(63, 'x');
+    guest.initial = std::string(448, 'a') + tail;
     guest.valid = 4;
     waiting = true;
     press();
     assert(!network_keyboard::draw() && network_keyboard::fallback_pending());
     press();
+    assert(kb_visible_text(kb_text, false) == tail);
+    assert(kb_visible_text(kb_text, true) == std::string(64, '*'));
     press(VPAD_BUTTON_PLUS);
     press();
     assert(!waiting && guest_ok && guest_text == guest.initial && replies == 5);
@@ -179,8 +185,6 @@ int main() {
     network_keyboard::request("Room", "", 16);
     decision = Decision::ok;
     assert(network_keyboard::draw());
-    std::string text;
-    bool accepted;
     assert(network_keyboard::take(text, accepted) && accepted && text.empty());
     network_keyboard::request("Room", "", 16);
     decision = Decision::cancel;
@@ -193,6 +197,30 @@ int main() {
     press();
     press(VPAD_BUTTON_B);
     assert(network_keyboard::take(text, accepted) && !accepted && text.empty());
+
+    guest = {};
+    guest.valid = 1;
+    guest.initial = "Player";
+    waiting = true;
+    network_keyboard::request("Room", "keep", 16);
+    press();  // The network menu started its request earlier in this input frame.
+    assert(!keyboard_open() && waiting);
+    assert(!network_keyboard::request(guest));
+    assert(!network_keyboard::draw() && network_keyboard::fallback_pending());
+    press();
+    press(VPAD_BUTTON_PLUS);
+    assert(waiting && replies == 5);
+    press();  // The completed network reply still belongs to the menu.
+    assert(!keyboard_open() && waiting && network_keyboard::active());
+    assert(!network_keyboard::request(guest));
+    assert(!network_keyboard::take(text, accepted, true));
+    assert(network_keyboard::take(text, accepted) && accepted && text == "keep");
+    press();
+    assert(!network_keyboard::draw() && network_keyboard::fallback_pending());
+    press();
+    press(VPAD_BUTTON_PLUS);
+    press();
+    assert(!waiting && guest_ok && guest_text == "Player" && replies == 6);
 
     guest = {};
     guest.valid = 2;

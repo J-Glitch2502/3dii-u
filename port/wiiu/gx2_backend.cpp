@@ -6593,6 +6593,7 @@ static const char *const k_kb_rows[2][4] = {
 static constexpr int KB_COLS = 10, KB_ROWS = 5;  // row 4: shift, space, delete, cancel, OK
 static constexpr float KB_X = 107, KB_Y = 150, KB_W = 64, KB_H = 62;
 static constexpr float KB_NUMPAD_OFFSET = 90;
+static constexpr int KB_MAX_GLYPHS = 64;
 static std::mutex kb_m;
 static std::atomic<bool> kb_active;
 static bool kb_network;
@@ -6607,6 +6608,15 @@ static constexpr int kb_numeric_columns[] = {0, 3, 6, KB_COLS};
 
 // row 4's keys, by column
 static int kb_special(int col) { return col < 2 ? 0 : col < 6 ? 1 : col < 7 ? 2 : col < 8 ? 3 : 4; }
+
+static std::string kb_visible_text(const std::string &text, bool password) {
+    if (password) return std::string(std::min(swkbd::utf16_units(text), KB_MAX_GLYPHS), '*');
+    size_t start = text.size();
+    for (int count = 0; start && count < KB_MAX_GLYPHS; ++count) {
+        do { --start; } while (start && ((unsigned char)text[start] & 0xc0) == 0x80);
+    }
+    return text.substr(start);
+}
 
 static bool kb_accepts(const swkbd::Request &request, const std::string &text, char c) {
     const int limit = kb_network && !kb_native ? network_keyboard::limit() :
@@ -6652,7 +6662,7 @@ void keyboard_input(u32 pressed, bool touch_began, u16 x, u16 y) {
     std::string result;
     if (kb_native) {  // the Wii U's keyboard (or the overlay standing in for it, below) has the game's text
         bool ok = false;
-        if (network_keyboard::take(result, ok)) {
+        if (network_keyboard::take(result, ok, true)) {
             kb_native = false;
             swkbd::finish(result, ok);
             return;
@@ -6668,15 +6678,14 @@ void keyboard_input(u32 pressed, bool touch_began, u16 x, u16 y) {
                     kb_req.max_len=network_keyboard::limit();kb_req.password=network_keyboard::secret();kb_req.numpad=network_keyboard::numeric();kb_req.can_cancel=true;
                 }
                 kb_text=kb_req.initial;kb_network=true;kb_active=true;kb_row=kb_req.numpad?0:1;kb_col=0;kb_shift=false;
-            } else if (!kb_native && swkbd::pending(&kb_req)) {
+            } else if (!kb_native && !network_keyboard::active() && swkbd::pending(&kb_req)) {
                 kb_network=false;
                 const int mode = g_settings.keyboard;
                 if (mode == 2 && swkbd::confirmable(kb_req, kb_req.initial)) {
                     result = kb_req.initial;  // (finished below, out of the lock)
                     skip = true;
                 } else if (mode == 1) {
-                    network_keyboard::request(kb_req);
-                    kb_native = true;
+                    kb_native = network_keyboard::request(kb_req);
                 } else {
                     kb_text = kb_req.initial;
                     kb_row = kb_req.numpad ? 0 : 1;
@@ -6750,7 +6759,7 @@ static bool draw_keyboard() {
         std::lock_guard<std::mutex> lock(kb_m);
         if (!kb_active) return false;
         request = kb_req;
-        value = request.password ? std::string(swkbd::utf16_units(kb_text), '*') : kb_text;
+        value = kb_visible_text(kb_text, request.password);
         row = kb_row;
         col = kb_col;
         shifted = kb_shift;
@@ -6817,8 +6826,8 @@ static bool draw_keyboard() {
             draw_text(w, h, s, x, y + (size - 7 * pixel_scale(size)) / 2, pixel_scale(size));
             return;
         }
-        ui_font::Quad glyphs[64];
-        const int count = ui_font::quads(s, size, x, y, glyphs, 64);
+        ui_font::Quad glyphs[KB_MAX_GLYPHS];
+        const int count = ui_font::quads(s, size, x, y, glyphs, KB_MAX_GLYPHS);
         for (int i = 0; i < count; ++i) {
             const auto &q = glyphs[i];
             draw_rect(w, h, q.x0, q.y0, q.x1, q.y1, q.u0, q.v0, q.u1, q.v1);

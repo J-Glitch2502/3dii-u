@@ -59,23 +59,29 @@ std::string narrow(const char16_t *p,unsigned limit) {
     return s;
 }
 }
-static void queue(const std::string &title,const std::string &value,unsigned length,bool hidden,bool digits,
+static bool queue(const std::string &title,const std::string &value,unsigned length,bool hidden,bool digits,
                   const swkbd::Request *guest) {
-    std::lock_guard lock(mutex);if(requested||opened)return;
+    std::lock_guard lock(mutex);if(requested||opened||finished)return false;
     heading=title;original=value;maximum=std::min(512u,length);password=hidden;numpad=digits;
     if(guest)guest_request=*guest;
     else guest_request.reset();
-    requested=true;fallback=false;finished=false;ok=false;pad={};
+    requested=true;fallback=false;ok=false;pad={};
+    return true;
 }
 void request(const std::string &title,const std::string &value,unsigned length,bool hidden,bool digits) {
     queue(title,value,length,hidden,digits,nullptr);
 }
-void request(const swkbd::Request &guest) {
-    queue(guest.hint,guest.initial,guest.max_len>0?guest.max_len:63,guest.password,guest.numpad,&guest);
+bool request(const swkbd::Request &guest) {
+    return queue(guest.hint,guest.initial,guest.max_len>0?guest.max_len:63,guest.password,guest.numpad,&guest);
 }
 void input(const VPADStatus &p){std::lock_guard lock(mutex);const auto trigger=pad.trigger;pad=p;pad.trigger|=trigger;}
-bool active(){std::lock_guard lock(mutex);return requested||opened;}
-bool take(std::string &out,bool &accepted){std::lock_guard lock(mutex);if(!finished)return false;out=text;accepted=ok;finished=false;return true;}
+bool active(){std::lock_guard lock(mutex);return requested||opened||finished;}
+bool take(std::string &out,bool &accepted,bool guest){
+    std::lock_guard lock(mutex);
+    if(!finished || guest!=guest_request.has_value())return false;
+    out=text;accepted=ok;finished=false;
+    return true;
+}
 bool draw(void (*target)(bool)){
     std::lock_guard lock(mutex);
     if(!requested&&!opened)return false;
