@@ -1058,14 +1058,18 @@ def prepare_logs(g, shadergen):
             continue
         # fs_log.bin and the *_fs.bin files hold fragment states alone; the other_ ones are that game's own copies (taking them nested the names without
         # end), and its models are its own
-        theirs = [f for f in glob.glob(f'{other}/shader_logs/*.bin') if (os.path.basename(f) == 'fs_log.bin' or f.endswith('_fs.bin'))
-                  and not os.path.basename(f).startswith(('other_', 'preserved_')) and os.path.basename(f) not in ('models_fs.bin', 'neighborhood_fs.bin')]
         copied = []
-        for f in theirs:
-            if from_catalog and os.path.basename(f).startswith('compile_only_'):
+        source_name = ('catalog_' if from_catalog else '') + name
+        for f in glob.glob(f'{other}/shader_logs/*.bin'):
+            basename = os.path.basename(f)
+            staged = basename.removeprefix('compile_only_') if from_catalog else basename
+            if ((staged != 'fs_log.bin' and not staged.endswith('_fs.bin'))
+                    or staged.startswith(('other_', 'preserved_')) or staged in ('models_fs.bin', 'neighborhood_fs.bin')):
                 continue
-            source_name = ('catalog_' if from_catalog else '') + name
-            to = f'{logs}/other_{source_name}.bin' if os.path.basename(f) == 'fs_log.bin' else f'{logs}/other_{source_name}_{os.path.basename(f)}'
+            to = f'{logs}/other_{source_name}.bin' if staged == 'fs_log.bin' else f'{logs}/other_{source_name}_{staged}'
+            if basename != staged:
+                observation_catalog.remove_legacy_copy(f, to)
+                continue
             shutil.copyfile(f, to)
             copied.append(to)
         states = {k for f in copied for k in fsv.keys(f)}

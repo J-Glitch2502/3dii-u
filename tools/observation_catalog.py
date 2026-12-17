@@ -35,6 +35,18 @@ def validate(root):
     return manifest
 
 
+def remove_legacy_copy(source, previous):
+    """Discard an obsolete staged duplicate without touching distinct data."""
+    source, previous = Path(source), Path(previous)
+    if previous.is_symlink() or not previous.is_file() or source.with_name(source.name.removeprefix('compile_only_')).exists():
+        return
+    try:
+        if previous.read_bytes() == source.read_bytes():
+            previous.unlink(missing_ok=True)
+    except FileNotFoundError:
+        pass
+
+
 def stage_own(root, slug, logs):
     """Keep shipped data separate from private learned files and predictions."""
     source = directory(root) / 'games' / slug / 'shader_logs'
@@ -53,3 +65,5 @@ def stage_own(root, slug, logs):
         predicted = path.name in {'confirmed.bin', 'models_fs.bin', 'variants.bin', 'neighborhood_fs.bin'} or path.name.startswith('preserved_')
         prefix = 'preserved_catalog_' if predicted else 'catalog_'
         shutil.copyfile(path, destination / (prefix + path.name))
+        if path.name.startswith('compile_only_'):
+            remove_legacy_copy(path, destination / ('catalog_' + path.name.removeprefix('compile_only_')))
