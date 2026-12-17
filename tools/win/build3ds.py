@@ -1038,8 +1038,8 @@ def prepare_logs(g, shadergen):
     fsv = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(fsv)
     # (a finished game's confirmed.bin holds an earlier build's guesses, not what runs met: builder/shaderlogs.py)
-    own_logs = [f for f in glob.glob(logs + '/*.bin') if not os.path.basename(f).startswith('other_')
-                and not os.path.basename(f).startswith('preserved_')
+    own_logs = [f for f in glob.glob(logs + '/*.bin')
+                if not os.path.basename(f).startswith(('other_', 'preserved_', 'catalog_compile_only_'))
                 and os.path.basename(f) not in ('dvlb.bin', 'variants.bin', 'confirmed.bin', 'neighborhood_fs.bin')]
     own = {k for f in own_logs for k in fsv.keys(f)}
     near = []  # the logs of games whose states this one shares: an engine's
@@ -1062,11 +1062,13 @@ def prepare_logs(g, shadergen):
                   and not os.path.basename(f).startswith(('other_', 'preserved_')) and os.path.basename(f) not in ('models_fs.bin', 'neighborhood_fs.bin')]
         copied = []
         for f in theirs:
+            if from_catalog and os.path.basename(f).startswith('compile_only_'):
+                continue
             source_name = ('catalog_' if from_catalog else '') + name
             to = f'{logs}/other_{source_name}.bin' if os.path.basename(f) == 'fs_log.bin' else f'{logs}/other_{source_name}_{os.path.basename(f)}'
             shutil.copyfile(f, to)
             copied.append(to)
-        states = {k for f in theirs for k in fsv.keys(f)}
+        states = {k for f in copied for k in fsv.keys(f)}
         if states and len(states & own) >= 0.05 * len(states):  # 7% and more within an engine, 3% and less across them (the nine, 2026-11)
             near += copied
     # combinations of the lit parts runs met, made from this game's states and its engine's: another engine's parts only multiply them

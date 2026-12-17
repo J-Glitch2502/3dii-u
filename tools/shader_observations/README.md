@@ -32,6 +32,11 @@ fragment observations are also available to source builds with no local game
 directories. Modified-code and deliberately cold builds retain their explicit
 learned-data exclusion.
 
+The `compile_only_` prefix keeps a portable capture in its own title's build
+without using it to predict additional fragment variants for the main shader
+pack. The seven December 5 Wii U captures use this prefix to keep the new
+observations from increasing shader pack sizes for other titles.
+
 After generation, `shader_coverage.check` checks every supplied fragment state
 against the generated index, allowing exact or canonical-equivalent lookups.
 It rejects missing mappings, duplicate keys and out-of-range program indices

@@ -525,7 +525,7 @@ def main():
     keys = set()
     for f in glob.glob(logs + '/*.bin'):
         b = os.path.basename(f)
-        if b.startswith(('other_', 'preserved_')) or b in (OUT, 'neighborhood_fs.bin', 'dvlb.bin', 'vs_log.bin', 'abi_vs_log.bin', 'variants.bin', 'confirmed.bin') or b.endswith('_vs.bin'):
+        if b.startswith(('other_', 'preserved_', 'catalog_compile_only_')) or b in (OUT, 'neighborhood_fs.bin', 'dvlb.bin', 'vs_log.bin', 'abi_vs_log.bin', 'variants.bin', 'confirmed.bin') or b.endswith('_vs.bin'):
             continue
         (held if holdout and 'console' in b else keys).update(records(f, allow_partial=True))
     for k in keys:

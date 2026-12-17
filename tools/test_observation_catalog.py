@@ -6,6 +6,8 @@ from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'builder'))
 import observation_catalog as catalog
+import fragment_neighborhood
+import tev_to_log
 
 
 def inventory(root, files):
@@ -43,17 +45,33 @@ class CatalogTests(unittest.TestCase):
     def test_source_build_uses_catalog_without_ignored_games_folder(self):
         with tempfile.TemporaryDirectory() as t:
             root=Path(t);data=struct.pack('<II',4,1024)
-            inventory(root,{'games/a/shader_logs/fs_log.bin':data,'games/b/shader_logs/shared_fs.bin':data})
+            capture = 'compile_only_console_fs.bin'
+            inventory(root, {
+                'games/a/shader_logs/fs_log.bin': data,
+                'games/b/shader_logs/shared_fs.bin': data,
+                f'games/a/shader_logs/{capture}': data,
+                f'games/b/shader_logs/{capture}': data,
+            })
             source=Path(__file__).resolve().parent/'win/build3ds.py'
             shutil.copyfile(source.parent.parent/'fs_variants.py',root/'tools/fs_variants.py')
             spec=importlib.util.spec_from_file_location('catalog_test_build3ds',source);b=importlib.util.module_from_spec(spec);spec.loader.exec_module(b)
-            g=SimpleNamespace(dir=str(root/'dump'),name='a')
+            g=SimpleNamespace(dir=str(root/'dump'),name='a_v1024',observation_slug='a')
             b.ROOT=str(root);b.WORK=str(root/'work')
-            with patch.object(b,'run',return_value=SimpleNamespace(stdout='',returncode=0)):
+            with (patch.object(b, 'run', return_value=SimpleNamespace(stdout='', returncode=0)) as run,
+                  patch.object(fragment_neighborhood, 'write', wraps=fragment_neighborhood.write) as neighborhood):
                 b.prepare_logs(g,'unused-generator')
             logs=Path(g.dir)/'shader_logs'
             self.assertEqual((logs/'catalog_fs_log.bin').read_bytes(),data)
             self.assertEqual((logs/'other_catalog_b_shared_fs.bin').read_bytes(),data)
+            self.assertEqual((logs/f'catalog_{capture}').read_bytes(), data)
+            self.assertFalse((logs/f'other_catalog_b_{capture}').exists())
+            prediction_paths = run.call_args.args[0][5:]
+            self.assertEqual({Path(f).name for f in prediction_paths}, {'catalog_fs_log.bin', 'other_catalog_b_shared_fs.bin'})
+            self.assertEqual([Path(f).name for f in neighborhood.call_args.args[1]], ['catalog_fs_log.bin'])
+            with (patch.object(sys, 'argv', ['tev_to_log.py', g.dir]),
+                  patch.object(tev_to_log, 'records', wraps=tev_to_log.records) as records):
+                tev_to_log.main()
+            self.assertEqual([Path(c.args[0]).name for c in records.call_args_list], ['catalog_fs_log.bin'])
             self.assertFalse((root/'games').exists())
             (catalog.directory(root)/'games/b/shader_logs/shared_fs.bin').unlink()
             with patch.object(b,'run') as run:
