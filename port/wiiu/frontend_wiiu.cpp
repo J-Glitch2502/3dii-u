@@ -52,6 +52,7 @@
 #include "network_settings.h"
 #include "wup_update_guard.h"
 #include "motion_input.h"
+#include "gc_adapter.h"
 #include "service.h"
 #include "services/services.h"
 #include "settings.h"
@@ -511,6 +512,23 @@ static bool board_gyro(const KPADStatus &ks, s16 (&gyro)[3]) {
     return true;
 }
 
+// A GameCube controller (gc_adapter.h) as a Pro Controller: A, B, X, Y and the D-pad as they are, L and R (pressed or pushed far), START
+// as START, Z as SELECT, the C-stick as the New 3DS's. START and Z together open the options menu, as + and - do on a Wii Remote.
+static u32 gc_as_pro(const gc::Pad &p) {
+    static constexpr struct { u16 from; u32 to; } k_map[] = {
+        {gc::A, WPAD_PRO_BUTTON_A},       {gc::B, WPAD_PRO_BUTTON_B},         {gc::X, WPAD_PRO_BUTTON_X},
+        {gc::Y, WPAD_PRO_BUTTON_Y},       {gc::UP, WPAD_PRO_BUTTON_UP},       {gc::DOWN, WPAD_PRO_BUTTON_DOWN},
+        {gc::LEFT, WPAD_PRO_BUTTON_LEFT}, {gc::RIGHT, WPAD_PRO_BUTTON_RIGHT}, {gc::L, WPAD_PRO_BUTTON_L},
+        {gc::R, WPAD_PRO_BUTTON_R},       {gc::START, WPAD_PRO_BUTTON_PLUS},  {gc::Z, WPAD_PRO_BUTTON_MINUS},
+    };
+    u32 hold = 0;
+    for (const auto &m : k_map)
+        if (p.buttons & m.from) hold |= m.to;
+    constexpr u32 both = WPAD_PRO_BUTTON_PLUS | WPAD_PRO_BUTTON_MINUS;
+    if ((hold & both) == both) hold = (hold & ~both) | WPAD_PRO_BUTTON_STICK_L;
+    return hold;
+}
+
 // Its buttons as the GamePad's for the options menu, keyboard and Mii selector.
 static u32 pro_as_gamepad(u32 t) {
     u32 v = 0;
@@ -603,15 +621,19 @@ static int hid_thread(int, void *) {
     const bool hold_mii_picker = wiiu::debug_flag("hold_mii_picker");  // scripted capture of the picker itself
     // Pro Controllers beside the GamePad: what either holds counts, and the stick pushed further is the circle pad
     KPADInit();
+    wiiu::gc_adapter_start();
     WPADEnableURCC(TRUE);
     WPADEnableWBC();  // the Wii Balance Board, whose leaning turns the 3DS (board_gyro)
     u32 tick = 0;
     bool touch_was = false, leaving = false;
     VPADStatus st{};
     VPADTouchData cal{};
-    u32 buttons = 0, pad_held = 0, pro_hold[4] = {};  // a Pro Controller's buttons, or a Wii Remote's as one (remote_as_pro)
-    float pad_x = 0, pad_y = 0, pro_x[4] = {}, pro_y[4] = {};
-    float pad_rx = 0, pad_ry = 0, pro_rx[4] = {}, pro_ry[4] = {};  // the right sticks: the C-stick
+    // a Pro Controller's buttons, or a Wii Remote's as one (remote_as_pro), for the 4 controller channels; then the 4 ports of a GameCube
+    // adapter (gc_as_pro)
+    constexpr int kSlots = 8;
+    u32 buttons = 0, pad_held = 0, pro_hold[kSlots] = {};
+    float pad_x = 0, pad_y = 0, pro_x[kSlots] = {}, pro_y[kSlots] = {};
+    float pad_rx = 0, pad_ry = 0, pro_rx[kSlots] = {}, pro_ry[kSlots] = {};  // the right sticks: the C-stick
     s16 cx = 0, cy = 0;
     bool touch = false, remote_touching = false;  // remote_touching: the touch is the Wii Remote pointer's (pointer_to_bottom)
     u16 tx = 0, ty = 0;
@@ -718,6 +740,18 @@ static int hid_thread(int, void *) {
                 sy = pro_y[ch];
             }
         }
+        for (int port = 0; port < 4; port++) {  // a GameCube adapter's controllers, as Pro Controllers
+            const int i = 4 + port;
+            gc::Pad gp;
+            const u32 hold = wiiu::gc_pad(port, gp) ? gc_as_pro(gp) : 0;
+            const u32 down = pro_as_gamepad(hold & ~pro_hold[i]);
+            pro_hold[i] = hold;
+            pro_x[i] = gp.x, pro_y[i] = gp.y, pro_rx[i] = gp.cx, pro_ry[i] = gp.cy;
+            presses |= down;
+            toggle_menu |= overlay_pressed(down, pro_as_gamepad(hold));
+            buttons |= map_pro(hold, z_too);
+            if (std::fabs(pro_x[i]) + std::fabs(pro_y[i]) > std::fabs(sx) + std::fabs(sy)) sx = pro_x[i], sy = pro_y[i];
+        }
         if (!pointed) wiiu::pointer_to_bottom(false, 0, 0, touch_x, touch_y);  // no cursor
         remote_touching = remote_touch;
         if (remote_touch) touch = true, tx = touch_x, ty = touch_y;
@@ -727,7 +761,7 @@ static int hid_thread(int, void *) {
         if (moved || pad_motion || leaned) kernel::hid_motion(*(s16(*)[3])accel, *(s16(*)[3])gyro);
         float rx = pad_rx, ry = pad_ry;
         bool zl = pad_held & VPAD_BUTTON_ZL, zr = pad_held & VPAD_BUTTON_ZR, r = pad_held & VPAD_BUTTON_R;
-        for (int ch = 0; ch < 4; ch++) {
+        for (int ch = 0; ch < kSlots; ch++) {
             if (std::fabs(pro_rx[ch]) + std::fabs(pro_ry[ch]) > std::fabs(rx) + std::fabs(ry)) {
                 rx = pro_rx[ch];
                 ry = pro_ry[ch];
