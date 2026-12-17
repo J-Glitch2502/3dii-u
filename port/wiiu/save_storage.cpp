@@ -13,6 +13,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <cstring>
 #include <filesystem>
@@ -45,6 +46,7 @@ FSStatus (*flush_quota)(FSClient *, FSCmdBlock *, u8, FSErrorFlag);
 alignas(64) FSClient client;
 alignas(64) FSCmdBlock block;
 bool save_client_ready;
+std::atomic<u32> pending_flushes{0};
 volatile bool dirty;
 volatile OSTime first_change, last_change;
 u8 account_slot = COMMON;
@@ -62,14 +64,14 @@ bool under(const std::string &path, const std::string &prefix) { return !path.co
 // Unknown storage keeps strict quota commits; only a verified ordinary directory
 // (Aroma's SD-backed homebrew save mapping) can omit them.
 bool checkpoint_quota_required = true;
-std::mutex quota_mutex;
 int flush_save_quota(const char *path, u8 slot) {
     int result;
     if (wiiu::fsa_direct_flush_quota(path, result)) return result;
     return flush_quota ? flush_quota(&client, &block, slot, FS_ERROR_FLAG_ALL) : -1;
 }
 int flush_save_quotas(bool now) {
-    std::lock_guard<std::mutex> lock(quota_mutex);
+    // The filesystem lock also serializes client/block, including a short-write
+    // retry that already owns it. A second lock here inverted that lock order.
     if (!flush_quota) return 0;
     const bool mine = !account_dir.empty() && !g_save_base.compare(0, account_dir.size(), account_dir);
     wiiu::fs_begin(0xC007);
@@ -267,7 +269,7 @@ void save_dirty() {
 
 // something the game saved that isn't flushed yet: quitting waits for it
 bool save_pending() {
-    if (dirty) return true;
+    if (dirty || pending_flushes.load(std::memory_order_acquire)) return true;
     std::lock_guard<std::mutex> lk(cache_m);
     for (auto &e : cache)
         if (e.second->dirty) return true;
@@ -281,7 +283,6 @@ int flush_checkpoint_storage() {
     // directory or ask nn_save to flush an SD directory as a title quota.
     // fflush/fclose still check the actual file writes on every backend.
     if (!checkpoint_quota_required) return 0;
-    std::lock_guard<std::mutex> lock(quota_mutex);
     if (!flush_quota) return -1;
     fs_begin(0xC007);
     int result;
@@ -295,11 +296,13 @@ void save_flush(bool now) {
     if (!flush_quota) return;
     const OSTime t = OSGetSystemTime();
     if (!now && (!dirty || (OSTicksToMilliseconds(t - last_change) < 1000 && OSTicksToSeconds(t - first_change) < 5))) return;
+    pending_flushes.fetch_add(1, std::memory_order_acq_rel);
     dirty = false;
     const bool written = write_out_all();
     const int r = flush_save_quotas(now);
     LOG("[save] flushed: %d, %u ms\n", r, (u32)OSTicksToMilliseconds(OSGetSystemTime() - t));
     if (r < 0 || !written) save_dirty();
+    pending_flushes.fetch_sub(1, std::memory_order_release);
 }
 
 long save_write(int fd, const void *data, u32 len, u64 at) {

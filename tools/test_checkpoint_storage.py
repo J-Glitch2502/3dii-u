@@ -26,7 +26,6 @@ void FSADelClient(int) {}
 int __wrap_FSAGetStat(int,const char*,FSStat *s) { s->flags=stat_flags;return stat_error; }
 void OSReport(const char*,...) {}
 bool checkpoint_quota_required=true;
-std::mutex quota_mutex;
 int client,block;
 int hook(int*,int*,int account,int) { assert(account==COMMON);++calls;return hooked_error; }
 int (*flush_quota)(int*,int*,int,int)=hook;

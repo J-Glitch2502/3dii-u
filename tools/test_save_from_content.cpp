@@ -11,6 +11,11 @@
 #include <iterator>
 #include <string>
 #include <vector>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
 #include <share.h>
 #include <sys/stat.h>
 
@@ -82,9 +87,15 @@ void rt_log(const char *, ...) {}
 void rt_fatal(const char *, ...) { std::abort(); }
 #endif
 void wiiu::note(const char *, ...) {}
-void wiiu::fs_begin(u32) {}
+static std::recursive_mutex storage_mutex;
+static std::atomic<bool> quota_waiting;
+static thread_local bool quota_probe;
+void wiiu::fs_begin(u32) {
+    if (quota_probe) quota_waiting.store(true, std::memory_order_release);
+    storage_mutex.lock();
+}
 bool wiiu::ensure_save_capacity(const std::string &, u64) { return true; }
-void wiiu::fs_end() {}
+void wiiu::fs_end() { storage_mutex.unlock(); }
 bool wiiu::fsa_direct_flush_quota(const char *, int &) { return false; }
 int wiiu::fsa_report_save_quota(const char *) { return 1; }
 void wiiu::fsa_direct_check_writes() {}
@@ -109,12 +120,39 @@ static void short_write_retry(const fs::path &root) {
     flush_quota = [](FSClient *, FSCmdBlock *, u8 slot, FSErrorFlag) {
         assert(slot == COMMON);
         ++quota_flushes;
+        if (quota_flushes == 3) assert(wiiu::save_pending());  // the write is not durable until its quota commit completes
         return 0;
     };
+    // A journal retry holds the filesystem lock. A concurrent checkpoint must
+    // not hold a second lock needed by that retry while waiting for storage.
+    std::mutex done_mutex;
+    std::condition_variable done_changed;
+    bool done = false;
+    std::thread deadline([&] {
+        std::unique_lock lock(done_mutex);
+        if (!done_changed.wait_for(lock, std::chrono::seconds(5), [&] { return done; })) {
+            std::fprintf(stderr, "save quota retry deadlocked\n");
+            std::_Exit(1);
+        }
+    });
+    wiiu::fs_begin(0xC008);
+    std::thread checkpoint([] {
+        quota_probe = true;
+        assert(wiiu::flush_checkpoint_storage() == 0);
+    });
+    while (!quota_waiting.load(std::memory_order_acquire)) std::this_thread::yield();
     assert(write_retrying(short_write_fd, "saved", 5, 0) == 5);
+    wiiu::fs_end();
+    checkpoint.join();
+    {
+        std::lock_guard lock(done_mutex);
+        done = true;
+    }
+    done_changed.notify_one();
+    deadline.join();
     assert(wiiu::save_pending() && !fs::exists(file));
     wiiu::save_flush(true);
-    assert(!wiiu::save_pending() && quota_flushes == 2 && get(file) == "ok");
+    assert(!wiiu::save_pending() && quota_flushes == 3 && get(file) == "ok");
     flush_quota = nullptr;
     cache.erase(file);
 }
