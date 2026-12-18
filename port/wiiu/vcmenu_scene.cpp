@@ -16,8 +16,8 @@
 
 namespace vcmenu {
 
-// The layouts the settings page offers: one a group, as each of 3Dii U's has one way to be (a DS's groups pair left- and right-handed
-// layouts). Their words are this port's own (Scene::text has them in English and Dutch); the menu's own describe a DS's screens.
+// The layouts the settings page offers, a group at a time: one layout a group, but for the book, whose group pairs the right-handed one with
+// the left-handed one, as a DS's do (the page's switch-hand button). Their words are this port's own (Scene::text has them in English and Dutch); the menu's own describe a DS's screens.
 const Layout layouts[] = {
     {0, 0, "TDU_LAYOUT_1_NAME", "TDU_LAYOUT_1_DESC", true},
     {6, 0, "TDU_LAYOUT_2_NAME", "TDU_LAYOUT_2_DESC", false},
@@ -28,9 +28,14 @@ const Layout layouts[] = {
     {4, 1, "TDU_LAYOUT_7_NAME", "TDU_LAYOUT_7_DESC", false},
     {2, 2, "TDU_LAYOUT_8_NAME", "TDU_LAYOUT_8_DESC", false},
     {1, 3, "TDU_LAYOUT_9_NAME", "TDU_LAYOUT_9_DESC", false},
+    {0, 9, "TDU_LAYOUT_10_NAME", "TDU_LAYOUT_10_DESC", false},
+    {3, 5, "TDU_LAYOUT_11_NAME", "TDU_LAYOUT_11_DESC", false},
+    {5, 8, "TDU_LAYOUT_12_NAME", "TDU_LAYOUT_12_DESC", false},
+    {7, 6, "TDU_LAYOUT_13_NAME", "TDU_LAYOUT_13_DESC", false},
+    {8, 7, "TDU_LAYOUT_14_NAME", "TDU_LAYOUT_14_DESC", false},
 };
 const int layout_count = sizeof layouts / sizeof layouts[0];
-const int layout_groups[] = {1, 1, 1, 1, 1, 1, 1, 1, 1};
+const int layout_groups[] = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2};
 const int layout_group_count = sizeof layout_groups / sizeof layout_groups[0];
 
 namespace {
@@ -67,6 +72,21 @@ const Own k_own[] = {
     {"TDU_LAYOUT_9_NAME", "Side by Side Everywhere", "Overal naast elkaar"},
     {"TDU_LAYOUT_9_DESC", "Both screens side by side, on the TV and on the GamePad.",
      "Beide schermen naast elkaar, op de tv en op de GamePad."},
+    {"TDU_LAYOUT_10_NAME", "Large Touch Screen", "Groot aanraakscherm"},
+    {"TDU_LAYOUT_10_DESC", "The top screen on the TV. The touch screen stretched to fill the GamePad; touches land where you tap.",
+     "Het bovenscherm op de tv. Het aanraakscherm uitgerekt over de hele GamePad; aanraken komt aan waar je tikt."},
+    {"TDU_LAYOUT_11_NAME", "Large Top Screen Everywhere", "Overal groot bovenscherm"},
+    {"TDU_LAYOUT_11_DESC", "The top screen large and the bottom one small beside it, on the TV and on the GamePad.",
+     "Het bovenscherm groot en het onderscherm klein ernaast, op de tv en op de GamePad."},
+    {"TDU_LAYOUT_12_NAME", "Large Bottom Screen Everywhere", "Overal groot onderscherm"},
+    {"TDU_LAYOUT_12_DESC", "The bottom screen large and the top one small beside it, on the TV and on the GamePad.",
+     "Het onderscherm groot en het bovenscherm klein ernaast, op de tv en op de GamePad."},
+    {"TDU_LAYOUT_13_NAME", "Book", "Boek"},
+    {"TDU_LAYOUT_13_DESC", "Both screens turned, for games held like a book, such as Brain Age. The touch screen is on the right.",
+     "Beide schermen gedraaid, voor spellen die je als een boek vasthoudt, zoals Brain Age. Het aanraakscherm staat rechts."},
+    {"TDU_LAYOUT_14_NAME", "Book", "Boek"},
+    {"TDU_LAYOUT_14_DESC", "Both screens turned, for games held like a book, such as Brain Age. The touch screen is on the left.",
+     "Beide schermen gedraaid, voor spellen die je als een boek vasthoudt, zoals Brain Age. Het aanraakscherm staat links."},
 };
 bool dutch;
 
@@ -1051,8 +1071,13 @@ void Scene::draw(bool on_drc, float w, float h, const float top[4], const float 
         const float cx = n.world[2] * sx + ox, cy = oy - n.world[5] * sy;
         const float hw = c.width * std::hypot(n.world[0], n.world[3]) * sx / 2, hh = c.height * std::hypot(n.world[1], n.world[4]) * sy / 2;
         q.x0 = cx - hw, q.x1 = cx + hw, q.y0 = cy - hh, q.y1 = cy + hh;
-        if (c.screen == 0 || c.screen == 1) {  // the game's screen itself
+        if (c.screen == 0 || c.screen == 1) {  // the game's screen itself, which the settings page turns for a book layout
             q.screen = c.screen;
+            const float a = std::atan2(n.world[3], n.world[0]);  // its turn, counter-clockwise
+            if (std::fabs(std::fabs(a) - 1.5708f) < 0.3f) {      // a quarter: the sprite's width runs up or down the target
+                q.turn = a > 0 ? 3 : 1;
+                q.x0 = cx - hh, q.x1 = cx + hh, q.y0 = cy - hw, q.y1 = cy + hw;
+            }
             q.u0 = q.v0 = 0, q.u1 = q.v1 = 1;
             out.push_back(q);
             continue;

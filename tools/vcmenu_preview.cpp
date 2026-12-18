@@ -94,7 +94,7 @@ int main(int argc, char **argv) {
     for (size_t i = 0; i < scene.textures.size(); i++)
         printf("texture %zu %s %u %u %u\n", i, scene.textures[i].file.c_str(), scene.textures[i].w, scene.textures[i].h, scene.textures[i].format);
     for (const auto &q : quads)
-        printf("quad %d %d %g %g %g %g %g %g %g %g %g %g %g %g %d %d\n", q.texture, q.screen, q.x0, q.y0, q.x1, q.y1, q.u0, q.v0, q.u1, q.v1, q.r, q.g,
-               q.b, q.a, q.repeat ? 1 : 0, q.linear ? 1 : 0);
+        printf("quad %d %d %g %g %g %g %g %g %g %g %g %g %g %g %d %d %u\n", q.texture, q.screen, q.x0, q.y0, q.x1, q.y1, q.u0, q.v0, q.u1, q.v1, q.r,
+               q.g, q.b, q.a, q.repeat ? 1 : 0, q.linear ? 1 : 0, q.turn);
     return 0;
 }

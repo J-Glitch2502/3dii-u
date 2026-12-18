@@ -25,6 +25,7 @@ struct Texture {
 struct Quad {
     int texture = -1;  // into Scene::textures; -1: none (a game screen)
     int screen = -1;   // 0 the top screen, 1 the bottom one, drawn as the game shows it
+    uint32_t turn = 0; // a game screen turned a quarter inside the rect, as screen_layouts.h's Rect::turn: 1 clockwise, 3 counter-clockwise
     float x0, y0, x1, y1;
     float u0, v0, u1, v1;
     float r, g, b, a;
