@@ -2209,6 +2209,7 @@ ApplicationWindow {
                                 onEditingFinished: app.setWiiuAddress(text)
                             }
                             Btn { compact: true; text: tr("Test"); accessibleName: tr("Test the connection to the Wii U"); onClicked: { app.setWiiuAddress(wiiuField.text); app.testWiiu() } }
+                            Btn { compact: true; text: tr("Get logs"); accessibleName: tr("Fetch the games' logs and crash reports from the Wii U"); onClicked: { app.setWiiuAddress(wiiuField.text); app.fetchWiiuLogs() } }
                         }
                         Label { visible: app.wiiuState.length > 0; Layout.fillWidth: true; text: tr(app.wiiuState); color: pal.muted; font.pixelSize: 12; wrapMode: Text.WordWrap }
                     }

@@ -592,5 +592,13 @@
   "Game menu button": "Taste für das Spielmenü",
   "The game menu opens with a click of the left stick, so ZL+ZR stays with the game (drifting in Mario Kart 7). ZL+ZR can still be chosen in Settings.": "Das Spielmenü öffnet sich mit einem Klick auf den linken Stick, damit ZL+ZR dem Spiel bleibt (Driften in Mario Kart 7). ZL+ZR kann in den Einstellungen weiterhin gewählt werden.",
   "Mac source support": "Mac-Unterstützung aus dem Quellcode",
-  "Build 3Dii U Builder from source on Apple silicon Macs (M1 or newer) with macOS 13 or later. Mac downloads will be listed on the releases page when available.": "Du kannst 3Dii U Builder auf Macs mit Apple-Chip (M1 oder neuer) und macOS 13 oder höher aus dem Quellcode bauen. Sobald Mac-Downloads verfügbar sind, stehen sie auf der Release-Seite."
+  "Build 3Dii U Builder from source on Apple silicon Macs (M1 or newer) with macOS 13 or later. Mac downloads will be listed on the releases page when available.": "Du kannst 3Dii U Builder auf Macs mit Apple-Chip (M1 oder neuer) und macOS 13 oder höher aus dem Quellcode bauen. Sobald Mac-Downloads verfügbar sind, stehen sie auf der Release-Seite.",
+  "Get logs": "Protokolle holen",
+  "Fetch the games' logs and crash reports from the Wii U": "Die Protokolle und Absturzberichte der Spiele von der Wii U holen",
+  "Looking for crash reports...": "Suche nach Absturzberichten...",
+  "Looking for game logs...": "Suche nach Spielprotokollen...",
+  "Fetched {logs} game logs and {reports} crash reports.": "{logs} Spielprotokolle und {reports} Absturzberichte geholt.",
+  "No game logs or crash reports were found on the Wii U.": "Auf der Wii U wurden keine Spielprotokolle oder Absturzberichte gefunden.",
+  "Game logs are kept in the Wii U's own storage: turn on \"Allow access to system files\" in ftpiiu's settings to fetch them too.": "Spielprotokolle liegen im eigenen Speicher der Wii U: Schalte in den Einstellungen von ftpiiu \"Allow access to system files\" ein, um sie ebenfalls zu holen.",
+  "The logs couldn't be fetched: {error}": "Die Protokolle konnten nicht geholt werden: {error}"
 }

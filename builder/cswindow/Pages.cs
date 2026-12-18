@@ -1230,7 +1230,8 @@ namespace BuilderWindow
                 var c = Ui.Panel(h, tr("Wii U on the network"), tr("Games can go straight to the Wii U's SD card. On the Wii U: Aroma with the ftpiiu plugin on (L + D-Pad Down + Minus opens the plugin menu). Its address is shown there."));
                 var field = Ui.Field(app.S("wiiuAddress"), "192.168.1.23", 170);
                 field.LostKeyboardFocus += (s, e) => app.Call("setWiiuAddress", field.Text);
-                c.Children.Add(Flow(field, P(tr("Test"), "secondary", () => { app.Call("setWiiuAddress", field.Text); app.Call("testWiiu"); })));
+                c.Children.Add(Flow(field, P(tr("Test"), "secondary", () => { app.Call("setWiiuAddress", field.Text); app.Call("testWiiu"); }),
+                    P(tr("Get logs"), "secondary", () => { app.Call("setWiiuAddress", field.Text); app.Call("fetchWiiuLogs"); })));
                 if (app.S("wiiuState").Length > 0) c.Children.Add(Ui.Text(tr(app.S("wiiuState")), 12, "muted"));
                 return h;
             }, "wiiuAddress", "wiiuState"));
