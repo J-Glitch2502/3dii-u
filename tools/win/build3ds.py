@@ -222,21 +222,51 @@ def obj_cache():
     return os.environ.get('THREEDII_OBJCACHE') or os.path.join(os.path.dirname(WORK), 'objcache')
 
 
+def _strip_pp_flags(argv):
+    """Strip preprocessor-only flags (-include, -I, -isystem, -D, -U, -MMD, -MF) when compiling already-preprocessed input."""
+    out = [argv[0]]
+    i = 1
+    while i < len(argv):
+        a = argv[i]
+        if a in ('-include', '-isystem', '-MF', '-I', '-D', '-U'):
+            i += 2
+            continue
+        if a == '-MMD' or a.startswith(('-I', '-D', '-U')):
+            i += 1
+            continue
+        out.append(a)
+        i += 1
+    return out
+
+
 def cached_compile(src, obj, argv, timeout, fallback, hits, force=False):
     """compiles src unless an object made from the same preprocessed code with the same flags is in the cache (not when forced)"""
     began = time.time()
-    k = objcache.key(argv, src, obj + '.d')
+    k, pp_bytes = objcache.key_and_pp(argv, src, obj + '.d')
     if k and not force and objcache.fetch(obj_cache(), k, obj):
         hits.append(src)
         return subprocess.CompletedProcess(argv, 0, '')
     cmd = argv + ['-c', src, '-o', obj, '-MMD', '-MF', obj + '.d']
     slow = False
-    try:
-        r = run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace', timeout=timeout)
-    except subprocess.TimeoutExpired:
-        print(f'  {os.path.basename(src)}: over {timeout} s, trying {" ".join(fallback)}', flush=True)
-        r = run(cmd + fallback, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace')
-        slow = True  # made with other flags than the key says
+    r = None
+    if pp_bytes is not None and src.endswith(('.c', '.cpp')):
+        lang = 'c++-cpp-output' if src.endswith('.cpp') else 'cpp-output'
+        pp_cmd = _strip_pp_flags(argv) + ['-x', lang, '-c', '-', '-o', obj]
+        try:
+            raw = run(pp_cmd, input=pp_bytes, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout)
+            if raw.returncode == 0:
+                r = subprocess.CompletedProcess(pp_cmd, 0, raw.stdout.decode('utf-8', 'replace'))
+        except subprocess.TimeoutExpired:
+            print(f'  {os.path.basename(src)}: over {timeout} s, trying {" ".join(fallback)}', flush=True)
+            r = run(cmd + fallback, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace')
+            slow = True  # made with other flags than the key says
+    if r is None:
+        try:
+            r = run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace', timeout=timeout)
+        except subprocess.TimeoutExpired:
+            print(f'  {os.path.basename(src)}: over {timeout} s, trying {" ".join(fallback)}', flush=True)
+            r = run(cmd + fallback, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace')
+            slow = True  # made with other flags than the key says
     # kept only if nothing it read changed while it compiled: other sessions edit runtime headers during builds, and an object of the new code
     # under the old code's key would come back whenever the old code did (ccache's rule)
     if not r.returncode and k and not slow and all(os.path.exists(d) and os.path.getmtime(d) < began for d in (read_deps(obj + '.d') or []) + [src]):
