@@ -108,6 +108,9 @@ void set_diagnostics_level(u32 level);
 bool video_conversion_worker(void (*work)(void *), void *context);
 // GamePad touch position -> 3DS bottom-screen pixel, if the touch is on it
 void touch_to_bottom(u16 x, u16 y, bool &touch, u16 &tx, u16 &ty);
+// The Wii Remote's pointer, x and y from -1 to 1 across the TV (valid: it sees the sensor bar): true with the bottom screen's point where the
+// TV shows the bottom screen there, which the TV then shows a cursor at
+bool pointer_to_bottom(bool valid, float x, float y, u16 &tx, u16 &ty);
 // (input thread) the menu overlay takes input while it is open
 void input_override(u32 &buttons, bool &touch, u16 &tx, u16 &ty);
 // the options menu
