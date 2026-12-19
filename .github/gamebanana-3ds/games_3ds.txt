@@ -1,0 +1,129 @@
+# GameBanana-games waarvan mods gepost worden: <game-id> <naam>
+# Het id staat in de link: gamebanana.com/games/<id>
+# Games met '3DS' in de naam gaan altijd mee, ook als ze hier niet staan.
+5486 Animal Crossing: New Leaf
+5683 Super Smash Bros. (3DS)
+5877 Pokemon Omega Ruby and Alpha Sapphire
+5897 Pokemon Sun and Moon
+5902 Kirby's Blowout Blast
+5910 Super Mario Maker for Nintendo 3DS
+5955 Mario Kart 7
+6018 Miitopia (3DS)
+6041 Rhythm Heaven Megamix
+6144 Kid Icarus: Uprising
+6154 Kirby Battle Royale
+6182 Flipnote Studio 3D
+6192 Pokemon Ultra Sun and Ultra Moon
+6285 Fire Emblem Fates
+6334 Moco Moco Friends
+6364 Nintendo 3DS
+6469 Star Fox 64 3D
+6535 Animal Crossing: Happy Home Designer
+6562 Mario Golf: World Tour
+6571 Paper Mario: Sticker Star
+6572 Mario & Luigi: Paper Jam
+6573 Story of Seasons
+6574 Freakyforms Deluxe: Your Creations, Alive!
+6575 Pokemon Super Mystery Dungeon
+6862 Minecraft: New Nintendo 3DS Edition
+6912 Kirby Planet Robobot
+6979 Mario Sports Superstars
+7075 Tomodachi Life
+7079 Kirby: Triple Deluxe
+7083 Team Kirby Clash Deluxe
+7084 Kirby Fighters Deluxe
+7101 New Super Mario Bros. 2
+7121 Luigi's Mansion 2
+7135 Mario Party: Island Tour
+7136 Mario Party Star Rush
+7496 Pokemon X and Y
+7533 The Legend of Zelda: Majora's Mask 3D
+7534 The Legend of Zelda: Ocarina of Time 3D
+7536 Metal Gear Solid: Snake Eater 3D
+7620 Luigi's Mansion (3DS)
+7644 Super Mario 3D Land
+7674 Mario & Luigi Superstar Saga+ Bowser's Minions
+7800 Fire Emblem Awakening
+7890 Cube Creator 3D
+7897 RPG Maker Fes for Nintendo 3DS
+8177 The Legend of Zelda: A Link Between Worlds
+8187 Xenoblade Chronicles 3D
+8191 Fire Emblem Echoes: Shadows of Valentia
+8350 Sonic Lost World (3DS)
+8361 Bravely Default
+8379 Sonic Boom: Shattered Crystal
+8683 Mario & Luigi: Bowser's Inside Story DX
+8686 Sonic Generations (3DS)
+8692 Hatsune Miku: Project Mirai DX
+8838 Etrian Odyssey Nexus
+9020 Shin Megami Tensei: Devil Survivor Overclocked
+9445 Captain Toad: Treasure Tracker (3DS)
+9481 Pilotwings Resort
+9561 Persona Q2
+10248 Yo-Kai Watch
+13279 Mario Party: The Top 100
+14377 Persona Q: Shadow of the Labyrinth
+15315 Shin Megami Tensei IV
+15553 The Legend of Zelda: Tri Force Heroes
+15921 Shin Megami Tensei IV: Apocalypse
+15981 Gotta Protectors!
+16124 Radiant Historia: Perfect Chronology
+16300 Theatrhythm Final Fantasy Curtain Call
+16301 Theatrhythm Dragon Quest
+16536 Mario & Luigi Dream Team
+16705 Yo-Kai Watch 3
+16730 Yo-Kai Watch 2
+16794 Tetris Axis
+16890 Dragon Ball Z: Extreme Butōden
+17208 Kingdom Hearts: Dream Drop Distance (3DS)
+17273 Yo-kai Watch Blasters
+17281 Cooking Mama 5: Bon Appétit!
+17511 Tank Troopers (3DS)
+17683 Yo-kai Watch Busters 2
+17815 WarioWare: Gold
+17854 Colors! 3D
+17976 Metroid: Samus Returns
+18028 Sonic Boom: Fire & Ice
+18203 Cave Story 3D
+18662 Resident Evil: The Mercenaries 3D
+18820 Dragon Quest VIII (3DS)
+18832 Hey! Pikmin
+18915 Super Street Fighter IV: 3D Edition
+18916 Yo-kai Sangokushi
+19162 Inazuma Eleven GO Light
+19163 Inazuma Eleven Go Shadow
+19164 Inazuma Eleven Go 2 : Chrono Stone
+19165 Inazuma Eleven GO Galaxy
+19487 Detective Pikachu
+19506 Monster Hunter Double Cross
+19544 Digimon World Re:Digitize Decode
+19644 Etrian Odyssey II Untold: The Fafnir Knight
+20170 Poochy & Yoshi's Woolly World
+20288 StreetPass Mii Plaza
+20443 Rhythm Thief & the Emperor's Treasure
+20549 Monster Hunter 4 Ultimate
+20632 Monster Hunter Stories
+21197 BOXBOY!(3DS Games)
+21211 Pokemon Mystery Dungeon: Gates to Infinity
+21343 Rayman Origins (3DS)
+21537 Shin Megami Tensei: Strange Journey Redux
+21949 Mario Tennis open
+22246 Rayman 3D (2011)
+22265 Beyblade Evolution
+22310 Super Mario 64 Nintendo 3DS Port
+22430 Yu-Gi-Oh! Saikyo Card Battle!
+22554 Mii Maker
+22668 Fantasy Life
+22901 Professor Layton vs. Phoenix Wright
+23069 lego marvel avengers 3ds
+23126 Hatsune Miku and Future Stars: Project Mirai
+23178 Chibi-Robo! Zip Lash
+23285 Metroid Prime: Federation Force
+23748 Senran Kagura 2 : Deep Crimson
+23925 Dragon Quest VII: Fragments of the Forgotten Past
+24235 LEGO City Undercover: The Chase Begins
+24616 Hyrule Warriors : Legends
+24768 Terraria for Nintendo 3DS
+25484 Professor Layton and the Miracle Mask
+25975 Asphalt™ 3D
+26306 The Denpa Men: They Came By Wave
