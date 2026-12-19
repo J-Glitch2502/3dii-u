@@ -1,0 +1,64 @@
+# Posts new GameBanana mods for 3DS games to the Discord forum.
+# Independent of the project: it never commits; what was posted is kept in the Actions cache.
+# Needs the repository secret GAMEBANANA_WEBHOOK (a Discord webhook URL).
+name: GameBanana 3DS mods
+
+on:
+  schedule:
+    - cron: "7,22,37,52 * * * *"
+  workflow_dispatch:
+    inputs:
+      test_post:
+        description: "Post one random recent mod now, as a test"
+        type: boolean
+        default: false
+  pull_request:
+    paths:
+      - ".github/gamebanana-3ds/**"
+      - ".github/workflows/gamebanana-3ds.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gamebanana-3ds-${{ github.event_name == 'pull_request' && github.ref || 'feed' }}
+
+jobs:
+  dry-run:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github
+      - run: python3 .github/gamebanana-3ds/bot.py --test 1
+
+  post:
+    if: github.event_name != 'pull_request' && github.repository == 'J-Glitch2502/3dii-u' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GAMEBANANA_WEBHOOK: ${{ secrets.GAMEBANANA_WEBHOOK }}
+      GAMEBANANA_STATE: ${{ github.workspace }}/gamebanana-state.json
+    steps:
+      - if: env.GAMEBANANA_WEBHOOK == ''
+        run: echo "::notice::Secret GAMEBANANA_WEBHOOK is not set, nothing to do."
+      - if: env.GAMEBANANA_WEBHOOK != ''
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github
+      - if: env.GAMEBANANA_WEBHOOK != ''
+        uses: actions/cache/restore@v4
+        with:
+          path: gamebanana-state.json
+          key: gamebanana-3ds-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: gamebanana-3ds-
+      - if: env.GAMEBANANA_WEBHOOK != ''
+        run: python3 .github/gamebanana-3ds/bot.py ${{ inputs.test_post && '--post-one' || '' }}
+      # Also after a failure, so mods that did get posted are not posted twice.
+      - if: always() && hashFiles('gamebanana-state.json') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: gamebanana-state.json
+          key: gamebanana-3ds-${{ github.run_id }}-${{ github.run_attempt }}

@@ -1,0 +1,150 @@
+"""Post nieuwe GameBanana-mods voor 3DS-games in een Discord-forum via een webhook.
+
+Elke mod wordt een eigen forumpost. Eindigt de webhook-URL op ?thread_id=<id>,
+dan komen alle mods als berichten in die ene thread.
+
+python bot.py             nieuwe mods posten (eerste keer: alleen startpunt vastleggen)
+python bot.py --post-one  post nu een willekeurige mod van de laatste 3 dagen, als test
+python bot.py --test 3    toon wat er de laatste 3 dagen gepost zou zijn, post niets
+"""
+import json, os, random, re, sys, time, urllib.error, urllib.request
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+STATE = Path(os.environ.get("GAMEBANANA_STATE") or HERE / "state.json")
+WEBHOOK, GAMES = HERE / "webhook.txt", HERE / "games_3ds.txt"
+API = "https://gamebanana.com/apiv11/Mod/Index?_nPage={}&_nPerpage=50&_sSort=Generic_Newest"
+OVERLAP = 6 * 3600   # opnieuw bekijken: mods die iets later zichtbaar worden
+DELAY = 3600         # pas na een uur posten, zodat een label voor 18+ nog kan volgen
+MAX_PAGES = 200      # ongeveer 3 weken aan mods
+HEADERS = {"User-Agent": "gamebanana-3ds-feed/1.0", "Content-Type": "application/json"}
+
+# Vangnet voor NSFW-mods zonder label ("Naked Snake" is een personage).
+NSFW = re.compile(r"\b(nsfw|nudes?|nudity|naked(?! snake)|topless|hentai|ecchi|porn\w*|lewds?|sex|sexy|sexual|r-?18)\b|\b18\+", re.I)
+
+
+def request(url, body=None):
+    data = None if body is None else json.dumps(body).encode()
+    for attempt in range(5):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, data, HEADERS), timeout=30) as r:
+                raw = r.read()
+            return json.loads(raw) if raw else None
+        except urllib.error.HTTPError as e:
+            if attempt == 4 or (e.code != 429 and e.code < 500):
+                raise
+            wait = e.headers.get("Retry-After", "")
+            time.sleep(min(float(wait), 60) if re.fullmatch(r"[\d.]+", wait) else 2 ** attempt)
+        except (urllib.error.URLError, TimeoutError):
+            # Een post niet herhalen als onduidelijk is of hij al aankwam.
+            if body is not None or attempt == 4:
+                raise
+            time.sleep(2 ** attempt)
+
+
+def load_games():
+    lines = (l.strip() for l in GAMES.read_text(encoding="utf-8").splitlines())
+    return {int(l.split()[0]) for l in lines if l and not l.startswith("#")}
+
+
+def new_mods(since, games):
+    """3DS-mods toegevoegd na `since`, oudste eerst."""
+    found = {}
+    for page in range(1, MAX_PAGES + 1):
+        records = request(API.format(page))["_aRecords"]
+        for m in records:
+            game = m.get("_aGame") or {}
+            is_3ds = game.get("_idRow") in games or re.search(r"\b3ds\b", game.get("_sName", ""), re.I)
+            # GameBanana zet mods met naakt of seks op "warn" of "hide", nooit op "show".
+            safe = m.get("_sInitialVisibility") == "show" and not NSFW.search(m["_sName"])
+            if is_3ds and safe and m["_tsDateAdded"] >= since:
+                found[m["_idRow"]] = m
+        if not records or records[-1]["_tsDateAdded"] < since:
+            break
+        time.sleep(0.5)
+    else:
+        print("Let op: te lang niet gedraaid, de oudste mods zijn overgeslagen.")
+    return sorted(found.values(), key=lambda m: m["_tsDateAdded"])
+
+
+def message(m):
+    game, user = m["_aGame"], m.get("_aSubmitter") or {}
+    embed = {
+        "title": m["_sName"][:256],
+        "url": m["_sProfileUrl"],
+        "color": 0xCE1126,
+        "author": {"name": game["_sName"][:256], "url": game["_sProfileUrl"]},
+        "footer": {"text": f"GameBanana • {user.get('_sName', 'onbekend')}"[:2048]},
+        "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(m["_tsDateAdded"])),
+    }
+    if game.get("_sIconUrl"):
+        embed["author"]["icon_url"] = game["_sIconUrl"]
+    category = (m.get("_aRootCategory") or {}).get("_sName")
+    if category:
+        embed["description"] = category
+    images = (m.get("_aPreviewMedia") or {}).get("_aImages") or []
+    if images:
+        embed["image"] = {"url": f"{images[0]['_sBaseUrl']}/{images[0].get('_sFile530') or images[0]['_sFile']}"}
+    return {"embeds": [embed], "allowed_mentions": {"parse": []}}
+
+
+def post(hook, m):
+    body = message(m)
+    if "thread_id=" not in hook:
+        body["thread_name"] = f"{m['_aGame']['_sName']} | {m['_sName']}"[:100]
+    # wait=true: Discord antwoordt pas als het bericht er echt staat, en meldt anders een fout.
+    request(hook + ("&" if "?" in hook else "?") + "wait=true", body)
+    print("Gepost:", m["_sName"], m["_sProfileUrl"])
+
+
+def save(state):
+    tmp = STATE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(state), encoding="utf-8")
+    os.replace(tmp, STATE)
+
+
+def main():
+    sys.stdout.reconfigure(encoding="utf-8")
+    games = load_games()
+    if sys.argv[1:2] == ["--test"]:
+        days = float(sys.argv[2]) if len(sys.argv) > 2 else 3
+        mods = new_mods(time.time() - days * 86400, games)
+        for m in mods:
+            print(f"[{m['_aGame']['_sName']}] {m['_sName']}  {m['_sProfileUrl']}")
+        print(f"{len(mods)} 3DS-mods in {days:g} dagen (niets gepost)")
+        return
+    hook = os.environ.get("GAMEBANANA_WEBHOOK", "").strip()
+    if not hook and WEBHOOK.exists():
+        hook = WEBHOOK.read_text(encoding="utf-8-sig").strip()
+    if not hook:
+        sys.exit("Zet eerst de webhook-URL van je channel in webhook.txt of GAMEBANANA_WEBHOOK")
+    started = int(time.time())
+    first = not STATE.exists()
+    state = {"since": started, "posted": []} if first else json.loads(STATE.read_text(encoding="utf-8"))
+    if sys.argv[1:2] == ["--post-one"]:
+        if first:
+            sys.exit("Draai eerst een keer zonder --post-one, om het startpunt vast te leggen.")
+        choices = [m for m in new_mods(started - 3 * 86400, games) if m["_tsDateAdded"] <= started - DELAY]
+        if not choices:
+            sys.exit("Geen geschikte mod gevonden.")
+        m = random.choice(choices)
+        post(hook, m)
+        state["posted"] = (state["posted"] + [m["_idRow"]])[-1000:]
+        save(state)
+        return
+    mods = [m for m in new_mods(state["since"] - OVERLAP, games) if m["_idRow"] not in state["posted"]]
+    if not first:
+        mods = [m for m in mods if m["_tsDateAdded"] <= started - DELAY]
+    for m in mods:
+        if not first:
+            post(hook, m)
+            time.sleep(1)
+        state["posted"] = (state["posted"] + [m["_idRow"]])[-1000:]
+        save(state)
+    state["since"] = started
+    save(state)
+    print("Startpunt vastgelegd; vanaf nu worden nieuwe mods gepost." if first else f"Klaar, {len(mods)} gepost.")
+
+
+if __name__ == "__main__":
+    main()
