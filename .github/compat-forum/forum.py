@@ -14,6 +14,7 @@ COMPAT = ROOT / "builder" / "compat.json"
 REPO = "https://github.com/J-Glitch2502/3dii-u"
 DISCORD = "https://discord.com/api/v10"
 ART = "libretro-thumbnails/Nintendo_-_Nintendo_3DS"
+NO_ART = "https://raw.githubusercontent.com/J-Glitch2502/3dii-u/main/.github/compat-forum/no-box-art.png"
 STATUSES = {"Complete": ("\U0001F3C6", 0xF1C40F), "Plays": ("\u2705", 0x2ECC71), "Limited": ("\u26A0\uFE0F", 0xE67E22), "Untested": ("\u2753", 0x95A5A6)}
 BEST = list(STATUSES)  # best first
 PLATFORMS = {"Wii U": "\U0001F3AE", "Cemu": "\U0001F5A5\uFE0F"}
@@ -112,9 +113,7 @@ def card(game, art):
             parts.append(f"### {sign} {platform}\n" + "\n".join(lines))
     embed = {"title": game["name"][:256], "description": "\n".join(parts)[:4096].strip(), "color": STATUSES.get(status, (0, 0x95A5A6))[1],
              "footer": {"text": "3DS title ID " + ", ".join(game["ids"])}}
-    picture = art.get(plain(ART_NAMES.get(game["name"], game["name"])))
-    if picture:
-        embed["image"] = {"url": picture}
+    embed["image"] = {"url": art.get(plain(ART_NAMES.get(game["name"], game["name"])), NO_ART)}
     return {"name": game["name"][:100], "tags": [status] + [p for p in PLATFORMS if tested.get(p)], "ids": game["ids"], "embed": embed}
 
 
@@ -201,8 +200,8 @@ def main():
     cards = [card(g, art) for g in games(json.loads(COMPAT.read_text(encoding="utf-8")))]
     if sys.argv[1:] == ["--test"]:
         for c in cards:
-            print(f"{c['name']}  {c['tags']}{'' if 'image' in c['embed'] else '  (no picture)'}")
-        print(f"{len(cards)} games, {sum('image' in c['embed'] for c in cards)} with a picture (nothing posted)")
+            print(f"{c['name']}  {c['tags']}{'  (no box art)' if c['embed']['image']['url'] == NO_ART else ''}")
+        print(f"{len(cards)} games, {sum(c['embed']['image']['url'] != NO_ART for c in cards)} with box art (nothing posted)")
         return
     update(cards)
 
