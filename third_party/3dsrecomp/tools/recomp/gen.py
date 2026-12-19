@@ -229,6 +229,18 @@ class Analyzer:
             return self.relative_word_table(i) or self.pc_relative_jump(i)
         rm = w & 15
         if kind == 'add':
+            # libgcc ARM division skips directly to one of 32 unrolled
+            # CMP/ADC/SUBCS groups. Each group shifts the divisor one bit less.
+            if w in (0x108FF102, 0x108FF103):
+                cmp, adc, sub = ((0xE1530001, 0xE0A00000, 0x20433001) if rm == 2 else
+                                 (0xE1500001, 0xE0A22002, 0x20400001))
+                groups = [a + 8 + 12 * k for k in range(32)]
+                if all(self.img.in_text(t + 8) and
+                       self.img.read32(t) == cmp | (shift << 7) and
+                       self.img.read32(t + 4) == adc and
+                       self.img.read32(t + 8) == sub | (shift << 7)
+                       for shift, t in enumerate(reversed(groups))):
+                    return groups
             t = self.byte_table(a, rm)
             if t is not None:
                 return t
@@ -441,21 +453,33 @@ class Analyzer:
         return any(pat.search(line) for line in i.code)
 
     def byte_table(self, a, rm):
-        """GCC's compressed switch: `ldr[s]b rm, [rb, rx]` then `add pc, pc, rm, lsl #2`, the byte table at a
+        """GCC's compressed switch: byte or halfword load then `add pc, pc, rm, lsl #2`, the table at a
         literal-pool address in rb, its size from an earlier `cmp rx, #n` + `bhi`/`bcs` to the default case."""
         img = self.img
         p = img.read32(a - 4)
         if p is None or p >> 28 != 14 or (p >> 12) & 15 != rm:
             return None
+        width = 1
+        first = 2
         if (p & 0x0FF00FF0) == 0x07D00000:
             signed = False
         elif (p & 0x0FF00FF0) == 0x019000D0:
             signed = True
+        elif (p & 0x0FF00FF0) in (0x019000B0, 0x019000F0):
+            # GCC scales a halfword index by adding it to the base or itself.
+            signed = bool(p & 0x40)
+            width = 2
+            first = 3
+            rb, rx = (p >> 16) & 15, p & 15
+            add = img.read32(a - 8)
+            if rb == rx or add not in (0xE0800000 | rb << 16 | rb << 12 | rx,
+                                        0xE0800000 | rx << 16 | rx << 12 | rx):
+                return None
         else:
             return None
         rb, rx = (p >> 16) & 15, p & 15
         n = base = None
-        for back in range(2, 40):
+        for back in range(first, 40):
             q = a - 4 * back
             w = img.read32(q)
             if w is None:
@@ -472,9 +496,23 @@ class Analyzer:
             elif n is None and self.writes(q, rx):
                 return None
             if base is None and self.writes(q, rb):
-                if (w & 0x0FFFF000) != (0x059F0000 | (rb << 12)) or w >> 28 != 14:
+                if (w & 0x0F7FF000) != (0x051F0000 | (rb << 12)) or w >> 28 != 14:
                     return None
-                base = img.ro_read(q + 8 + (w & 0xFFF))
+                slot = q + 8 + ((w & 0xFFF) if w & 0x800000 else -(w & 0xFFF))
+                if (width == 2 or not w & 0x800000) and not any(
+                        lo <= q <= a < hi for lo, hi in getattr(img, 'mod_added', ())):
+                    return None
+                base = img.ro_read(slot)
+                # Injected GCC switches may live entirely in writable data.
+                # Use the initial pointer for discovery only. Keep the actual
+                # load and computed jump dynamic, including the default path.
+                if base is None and n is not None and slot not in img.volatile:
+                    for lo, hi in getattr(img, 'mod_added', ()):
+                        if lo <= q <= a < hi and lo <= slot <= hi - 4 and not slot & 3:
+                            ptr = img.read32(slot)
+                            if ptr is not None and lo <= ptr <= hi - n * width:
+                                base = ptr
+                            break
                 if base is None:
                     return None
             if n is not None and base is not None:
@@ -483,12 +521,14 @@ class Analyzer:
             return None
         targets = []
         for k in range(n):
-            s = img.seg_of(base + k)
+            addr = base + k * width
+            s = img.seg_of(addr)
             if s is None:
                 return None
-            v = s.data[base + k - s.addr]
-            if signed and v >= 0x80:
-                v -= 0x100
+            off = addr - s.addr
+            if off + width > len(s.data):
+                return None
+            v = int.from_bytes(s.data[off:off + width], 'little', signed=signed)
             t = a + 8 + 4 * v
             if not img.in_text(t):
                 return None
@@ -835,6 +875,17 @@ class Emitter:
             # code that saves lr is a call to another function.
             for a, i in insts.items():
                 follows = ([i.target] if i.kind == B else []) + ([t & ~1 for t in i.jt] if i.kind == JMP and i.jt else [])
+                # An injected ARM hook can resume the original function via
+                # ldr pc, [pc, +/-imm]. Its epilogue restores the caller's
+                # registers. Keep the dynamic load (mod data is writable),
+                # but protect its initial continuation like a direct branch.
+                if (not th and i.kind == JMP and (i.word & 0x0F7FF000) == 0x051FF000
+                        and any(lo <= a < hi for lo, hi in img.mod_added)):
+                    offset = i.word & 0xFFF
+                    slot = a + 8 + (offset if i.word & 0x800000 else -offset)
+                    dest = img.read32(slot)
+                    if dest is not None and not dest & 3 and img.in_text(dest):
+                        follows.append(dest)
                 if i.falls_through and a + i.size not in insts:
                     follows.append(a + i.size)
                 todo += [t | th for t in follows if t != start and (t | th) in self.an.funcs and not self.an.saves_lr(t | th)]

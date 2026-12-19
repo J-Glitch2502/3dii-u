@@ -415,6 +415,7 @@ GX2PixelShader *uber_for(const DrawState &ds) {
     return p ? p : ds.lighting ? ps_uber_lit : ps_uber;
 }
 GX2PixelShader *ps_depth_copy;
+GX2PixelShader *ps_shadow_depth, *ps_shadow_mask, *ps_shadow_intensity, *ps_shadow_restore;
 GX2PixelShader *ps_decode[14];        // by texture format: decodes it on the GPU (gpu_decode); null in a pack from before it had that one
 // A bit per attribute format (s8, u8, s16, float) kept the old way: copied by itself, integers as floats made by the CPU. Files named "cpuattr"
 // (all), "cpuattr8" and "cpuattr16" set them, and "cemu" the signed bytes. None by default: bytes fetched a 4-byte word at a time (gpu_fetched)
@@ -703,6 +704,14 @@ void load_shader_tables() {
     ps_blit = load_ps(h->blit_ps);
     const auto depth_copy = ps_table.find(fnv64(kDepthCopyKey, strlen(kDepthCopyKey)));
     if (depth_copy != ps_table.end()) ps_depth_copy = load_ps(depth_copy->second.index);
+    const auto shadow = ps_table.find(fnv64(kShadowDepthFS, strlen(kShadowDepthFS)));
+    if (shadow != ps_table.end()) ps_shadow_depth = load_ps(shadow->second.index);
+    const auto restore = ps_table.find(fnv64(kShadowRestoreFS, strlen(kShadowRestoreFS)));
+    if (restore != ps_table.end()) ps_shadow_restore = load_ps(restore->second.index);
+    const auto mask = ps_table.find(fnv64(kShadowMaskFS, strlen(kShadowMaskFS)));
+    const auto intensity = ps_table.find(fnv64(kShadowIntensityFS, strlen(kShadowIntensityFS)));
+    if (mask != ps_table.end()) ps_shadow_mask = load_ps(mask->second.index);
+    if (intensity != ps_table.end()) ps_shadow_intensity = load_ps(intensity->second.index);
     if (h->pad >= gfd_ps.size() || gfd_ps.size() - h->pad < 2) FATAL("shaders.idx fallback indices are out of range\n");
     ps_fallback = load_ps(h->pad);
     ps_fallback_tex = load_ps(h->pad + 1);
@@ -977,6 +986,10 @@ GX2AttribStream float4_stream(u32 location, u32 buffer, u32 offset, bool instanc
 static u64 checkpoint_surface_identity;
 #endif
 struct Surface {
+    // A shadow color target owns its depth test storage independently of
+    // the guest depth address (which can belong to an unrelated pass).
+    std::shared_ptr<void> shadow_z;
+    bool shadow_clear = true;
 #ifdef RECOMP_RESUMABLE
     u64 checkpoint_identity = ++checkpoint_surface_identity;
     u32 checkpoint_pins = 0;
@@ -1561,6 +1574,7 @@ void restore_context() {
 }
 
 void apply_fill(Surface &s, const Fill &f) {
+    s.shadow_clear = true;
     gt_mark(GT_FILL, s.addr);
     take_dyn_level(s);
     if (s.depth) {
@@ -2387,16 +2401,92 @@ void *gx2_fog_lut() {
     return cur;
 }
 
-static void upload_target(Surface &s);
+static void upload_target(Surface &s, bool shadow);
 
 namespace {
 
 // ---------------------------------------------------------------- render state
 // ds: the draw they're bound for, when it's the one that may make them
+// Only the green combiner output selects depth versus intensity. An unused
+// texture or a textured alpha channel need not disqualify a depth-only draw.
+bool shadow_zero_green(const DrawState &ds) {
+    bool buf = !(ds.tev_init_buf & 0xff00), next = !(ds.tev_init_next & 0xff00);
+    bool zero = !(ds.tev_init_out & 0xff00);
+    for (u32 i = 0; i < ds.tev_count; ++i) {
+        const auto &t = ds.tev[ds.tev_list[i]];
+        const u32 src = t.csrc[0];
+        zero = t.cop == 0 && !t.cmod[0] &&
+               ((src == 13 && buf) || (src == 14 && !(t.konst & 0xff00)) || (src == 15 && zero));
+        buf = next;
+        if (t.upd_rgb) next = zero;
+    }
+    return zero;
+}
+
+bool shadow_masked(const DrawState &ds) {
+    if (!ds.need_tex[1] || ds.tex[1].null_tex || ds.tex[1].coord != 1 ||
+        ds.shadow_const != 1 || ds.shadow_linear != 0 || ds.tev_count < 2 ||
+        ((ds.tev_init_buf | ds.tev_init_next) & 0xff00)) return false;
+    for (u32 i = 0; i < ds.tev_count; ++i)
+        if (ds.tev[ds.tev_list[i]].upd_rgb) return false;
+    const auto &a = ds.tev[ds.tev_list[ds.tev_count - 2]];
+    const auto &b = ds.tev[ds.tev_list[ds.tev_count - 1]];
+    return a.cop == 5 && a.cmul == 4 && a.csrc[0] == 4 && a.csrc[1] == 4 &&
+           a.cmod[0] == 3 && a.cmod[1] == 2 && b.cop == 2 && b.cmul == 1 &&
+           b.csrc[0] == 15 && b.csrc[1] == 13 && !b.cmod[0] && !b.cmod[1];
+}
+
+GX2PixelShader *shadow_shader(const DrawState &ds) {
+    return shadow_masked(ds) ? ps_shadow_mask : ps_shadow_depth;
+}
+
+bool shadow_supported(const DrawState &ds) {
+    if (ds.rt.color_fmt != 0x80 || ds.wbuffer || ds.alpha_test || ds.lighting) return false;
+    if (shadow_masked(ds)) return ps_shadow_mask && ps_shadow_intensity;
+    if (!shadow_zero_green(ds)) return false;
+    if (!ps_shadow_depth) {
+        static const u64 key = fnv64(kShadowDepthFS, strlen(kShadowDepthFS));
+        auto it = ps_table.find(key);
+        if (it != ps_table.end() && it->second.shader) ps_shadow_depth = it->second.shader;
+        else if (shader_compile_on()) shader_compile_request(false, key, kShadowDepthFS, 0);
+    }
+    return ps_shadow_depth != nullptr;
+}
+
+void prepare_shadow_depth(Surface &c) {
+    auto &db = c.db;  // unused for ordinary color targets
+    auto &f = db.surface;
+    if (!c.shadow_z || f.width != c.sw || f.height != c.sh) {
+        if (c.shadow_z) GX2DrawDone();
+        db = {};
+        f.dim = GX2_SURFACE_DIM_TEXTURE_2D;
+        f.width = c.sw;
+        f.height = c.sh;
+        f.depth = f.mipLevels = 1;
+        f.format = GX2_SURFACE_FORMAT_UNORM_R24_X8;
+        f.aa = GX2_AA_MODE1X;
+        f.use = GX2_SURFACE_USE_DEPTH_BUFFER;
+        f.tileMode = GX2_TILE_MODE_DEFAULT;
+        db.viewNumSlices = 1;
+        GX2CalcSurfaceSizeAndAlignment(&f);
+        f.image = memalign(f.alignment, f.imageSize);
+        if (!f.image) FATAL("out of memory for shadow depth buffer\n");
+        c.shadow_z.reset(f.image, free);
+        GX2InitDepthBufferRegs(&db);
+        c.shadow_clear = true;
+    }
+    if (c.shadow_clear) {
+        GX2ClearDepthStencilEx(&db, 1.0f, 0, GX2_CLEAR_FLAGS_BOTH);
+        restore_context();
+        c.shadow_clear = false;
+    }
+}
+
 void bind_targets(const RTConfig &rt, const DrawState *ds = nullptr) {
-    Surface *c = get_surface(rt.color_addr, rt.w, rt.h, rt.color_fmt, false, nullptr, ds);
+    const bool shadow = ds && ds->shadow_mode;
+    Surface *c = get_surface(rt.color_addr, rt.w, rt.h, shadow ? 0 : rt.color_fmt, false, nullptr, ds);
     c->linear = false;  // what the GPU draws into is tiled
-    Surface *d = rt.depth_addr && pptr(rt.depth_addr) ? get_surface(rt.depth_addr, rt.w, rt.h, rt.depth_fmt, true, nullptr, nullptr, c) : nullptr;
+    Surface *d = !shadow && rt.depth_addr && pptr(rt.depth_addr) ? get_surface(rt.depth_addr, rt.w, rt.h, rt.depth_fmt, true, nullptr, nullptr, c) : nullptr;
     // a depth buffer is the size of the colour it's drawn with: smaller when that one is (note_downscaled), never larger than its memory
     if (d && (d->base_sx != c->base_sx || d->base_sy != c->base_sy) && c->base_sx <= d->base_sx && c->base_sy <= d->base_sy && c->base_sy > 1)
         set_base_scale(*d, c->base_sx, c->base_sy);
@@ -2414,9 +2504,16 @@ void bind_targets(const RTConfig &rt, const DrawState *ds = nullptr) {
             i++;
         }
     }
+    if (shadow) {
+        // A replacement map must not inherit the previous frame's depth tests.
+        if (c->first_use || c->copy) c->shadow_clear = true;
+        prepare_shadow_depth(*c);
+    } else if (c->shadow_z) {
+        c->shadow_clear = true;
+    }
     if (c->first_use) {
         c->first_use = false;
-        if (c->guest_newer) upload_target(*c);
+        if (c->guest_newer) upload_target(*c, shadow);
     }
     c->copy = false;         // drawn into: a target like any other
     c->guest_newer = false;  // shortcut: a target the game writes into after its first use keeps what the GPU drew, as in Cemu; upload it too once a game shows it must
@@ -2494,6 +2591,15 @@ void send_state(const DrawState &ds, Surface &c, bool has_depth, bool stencil) {
     }
     // PICA culling is by winding in window coordinates, y up; the vertex shader negates y
     GX2SetCullOnlyControl(GX2_FRONT_FACE_CW, ds.cull == 1, ds.cull == 2);
+    if (ds.shadow_mode) {
+        GX2SetDepthBuffer(&c.db);
+        GX2SetDepthOnlyControl(TRUE, TRUE, GX2_COMPARE_FUNC_LESS);
+        GX2SetColorControl(GX2_LOGIC_OP_COPY, 0, FALSE, TRUE);
+        const auto mask = (GX2ChannelMask)(GX2_CHANNEL_MASK_G | GX2_CHANNEL_MASK_B | GX2_CHANNEL_MASK_A);
+        const auto none = (GX2ChannelMask)0;
+        GX2SetTargetChannelMasks(mask, none, none, none, none, none, none, none);
+        return;
+    }
     // colour
     const u32 m = ds.color_mask;
     u32 mask = 0;
@@ -2577,7 +2683,7 @@ void set_state(const DrawState &ds) {
     now.cull = (u8)ds.cull;
     now.color_mask = ds.color_mask;
     now.color_write = ds.color_write;
-    now.color_fmt = (u8)c.fmt;
+    now.color_fmt = (u8)c.fmt | (ds.shadow_mode ? 0x80 : 0);
     now.blend = ds.blend;
     now.logic_op = (u8)ds.logic_op;
     if (ds.blend) {
@@ -2595,7 +2701,7 @@ void set_state(const DrawState &ds) {
         state_sent_valid = true;
         send_state(ds, c, has_depth, stencil);
     }
-    if (ds.color_write) {
+    if (ds.color_write || ds.shadow_mode) {
         c.written_since_flush = c.gpu_newer = true;
         c.drawn = ++gpu_writes;
         if (cpu_reads(c) && !c.in_list) {
@@ -2729,6 +2835,10 @@ void set_fragment(const DrawState &ds, bool uber) {
     for (u32 k = 0; k < 3; k++) put_rgba(u->border[k], ds.tex[k].border);
     u->shadow[0] = swap_float(ds.tex[0].shadow_bias / 16777215.0f * 2);
     u->shadow[1] = u->shadow[2] = u->shadow[3] = 0;
+    if (ds.tex[0].type == 2) {
+        u->shadow[1] = swap_float(ds.tex[0].w ? ds.tex[0].w : 1);
+        u->shadow[2] = swap_float(ds.tex[0].h ? ds.tex[0].h : 1);
+    }
     if (lights) {
         const LightingState &l = ds.light;
         const LutSel *sels[7] = {&l.d0, &l.d1, &l.sp, &l.fr, &l.rb, &l.rg, &l.rr};
@@ -2824,7 +2934,11 @@ void set_fragment(const DrawState &ds, bool uber) {
         if (drawn && !cpu_reads(*cur_color)) drawn->sampled = true;
         if (!tex) tex = &black_tex;
         GX2SetPixelTexture(tex, k);
-        GX2SetPixelSampler(get_sampler(t, tex->surface.mipLevels), k);
+        if (k == 0 && t.type == 2) {
+            auto point = t;
+            point.mag_linear = point.min_linear = false;
+            GX2SetPixelSampler(get_sampler(point, 1), k);
+        } else GX2SetPixelSampler(get_sampler(t, tex->surface.mipLevels), k);
         if (k == 0 && (t.type == 1 || t.type == 4))
             for (u32 f = 1; f < 6; f++) {
                 GX2Texture *ft = get_texture(t.face_addr[f], t.w, t.h, t.fmt, t.levels);
@@ -3043,6 +3157,23 @@ void begin_draw_common(const DrawState &ds, GX2PixelShader *ps, u64 vs = 0) {
 }
 }  // namespace
 
+template<class Draw>
+static inline void draw_with_shadow(const DrawState &ds, Draw draw) {
+    draw();
+    if (!ds.shadow_mode || !shadow_masked(ds)) return;
+    // The second pass reads the same depth test, leaves depth alone and
+    // takes the minimum visibility in red, preserving the packed GBA depth.
+    GX2SetPixelShader(ps_shadow_intensity);
+    GX2SetDepthOnlyControl(TRUE, FALSE, GX2_COMPARE_FUNC_LESS);
+    GX2SetColorControl(GX2_LOGIC_OP_COPY, 1, FALSE, TRUE);
+    GX2SetBlendControl(GX2_RENDER_TARGET_0, GX2_BLEND_MODE_ONE, GX2_BLEND_MODE_ONE, GX2_BLEND_COMBINE_MODE_MIN,
+                       FALSE, GX2_BLEND_MODE_ONE, GX2_BLEND_MODE_ZERO, GX2_BLEND_COMBINE_MODE_ADD);
+    const auto none = (GX2ChannelMask)0;
+    GX2SetTargetChannelMasks(GX2_CHANNEL_MASK_R, none, none, none, none, none, none, none);
+    draw();
+    state_sent_valid = false;
+}
+
 // ---------------------------------------------------------------- a draw with a compiled vertex shader
 // The triangles of a mesh drawn by Level-5's outline shader, in its own walk of the index list: a strip with adjacency, where after the
 // first two vertices every other one only says what's across an edge. A repeated vertex ends a strip, as does a vertex at the same place,
@@ -3139,7 +3270,8 @@ bool gx2_gsx_ready(const Gx2Draw &d) {
 
 bool gx2_draw(const Gx2Draw &d, const V4 *immediate) {
     const DrawState &ds = *d.ds;
-    if (ds.skip || ds.shadow_mode || ds.gas || !ds.rt.color_addr || !pptr(ds.rt.color_addr) || (ds.rt.color_fmt & 0x80)) return true;
+    if (ds.skip || ds.gas || !ds.rt.color_addr || !pptr(ds.rt.color_addr) ||
+        (ds.shadow_mode ? !shadow_supported(ds) : (ds.rt.color_fmt & 0x80))) return true;
     gpu_fallback_why=GPUF_MISSING_VS;gpu_fallback_key=0;
     if (gxt_cpu_vs) {gpu_fallback_why=GPUF_FORCED;return false;}  // debug aid: tells a wrong vertex shader from anything else
     lap_start();
@@ -3244,7 +3376,7 @@ bool gx2_draw(const Gx2Draw &d, const V4 *immediate) {
     bind_targets(ds.rt, &ds);
     if (cur_depth && (ds.depth_test || ds.depth_write || ds.stencil)) take_depth_block(ds.rt);
     lap(P_BIND);
-    GX2PixelShader *const ps = find_ps(ds);
+    GX2PixelShader *const ps = ds.shadow_mode ? shadow_shader(ds) : find_ps(ds);
     lap(P_PS);
     begin_draw_common(ds, ps, key);
     GX2SetVertexShader(vs.shader);
@@ -3519,10 +3651,12 @@ bool gx2_draw(const Gx2Draw &d, const V4 *immediate) {
     GX2SetFetchShader(get_fetch(fk));
     const GX2PrimitiveMode mode = d.topology == 1 ? GX2_PRIMITIVE_MODE_TRIANGLE_STRIP : d.topology == 2 ? GX2_PRIMITIVE_MODE_TRIANGLE_FAN : GX2_PRIMITIVE_MODE_TRIANGLES;
     if (focused_shader_key) gt_mark(GT_SHADER, focused_shader_key);
-    if (d.indexed)
-        GX2DrawIndexedEx(mode, draw_count, index_u16 ? GX2_INDEX_TYPE_U16_LE : GX2_INDEX_TYPE_U16, (void *)gpu_ip, 0, 1);
-    else
-        GX2DrawEx(mode, d.count, d.first, 1);
+    draw_with_shadow(ds, [&] {
+        if (d.indexed)
+            GX2DrawIndexedEx(mode, draw_count, index_u16 ? GX2_INDEX_TYPE_U16_LE : GX2_INDEX_TYPE_U16, (void *)gpu_ip, 0, 1);
+        else
+            GX2DrawEx(mode, d.count, d.first, 1);
+    });
     if (focused_shader_key) gt_mark(GT_OTHER, 0);
     lap(P_DRAW);
     st_draws++;
@@ -3544,11 +3678,22 @@ void gx2_flush_cpu_batch() {
 }
 
 void metal_flush(const RTConfig &rt, const MBatch &mb) {
-    if (mb.segs.empty() || !rt.color_addr || !pptr(rt.color_addr) || (rt.color_fmt & 0x80)) return;
+    if (mb.segs.empty() || !rt.color_addr || !pptr(rt.color_addr)) return;
+    const DrawState *target_state = mb.segs.front().ds;
+    if (rt.color_fmt & 0x80) {
+        target_state = nullptr;
+        for (const auto &seg : mb.segs) {
+            if (!seg.ds->skip && !seg.ds->gas && seg.ds->shadow_mode && shadow_supported(*seg.ds)) {
+                target_state = seg.ds;
+                break;
+            }
+        }
+        if (!target_state) return;
+    }
     // Textures first: a decode takes ring memory of its own, megabytes for a large one, and the batch's vertices mustn't already be lying in a
     // segment that the decodes go on to leave behind
     for (const MSeg &seg : mb.segs)
-        if (!seg.ds->skip && !seg.ds->shadow_mode && !seg.ds->gas) decode_textures_first(*seg.ds);
+        if (!seg.ds->skip && !seg.ds->gas && (!seg.ds->shadow_mode || shadow_masked(*seg.ds))) decode_textures_first(*seg.ds);
     const u32 bytes = (u32)mb.cverts.size() * sizeof(OutVertex), nidx = (u32)mb.idx.size();
     // A batch too big for a third of the ring (a geometry shader's output shaded here: with its loop, Luigi's Mansion 2's rain made 33 MB in
     // one draw) goes in parts, below.
@@ -3569,7 +3714,7 @@ void metal_flush(const RTConfig &rt, const MBatch &mb) {
         for (u32 i = 0; i < 7; i++) k.s[k.count++] = float4_stream(i, 0, offs[i], false);
         fetch = get_fetch(k);
     }
-    bind_targets(rt, mb.segs[0].ds);
+    bind_targets(rt, target_state);
     for (const MSeg &seg : mb.segs)
         if (cur_depth && (seg.ds->depth_test || seg.ds->depth_write || seg.ds->stencil)) {
             take_depth_block(rt);
@@ -3588,12 +3733,14 @@ void metal_flush(const RTConfig &rt, const MBatch &mb) {
     if (!whole && part_of.size() < mb.cverts.size()) part_of.resize(mb.cverts.size(), ~0u);
     for (const MSeg &seg : mb.segs) {
         const DrawState &ds = *seg.ds;
-        if (ds.skip || ds.shadow_mode || ds.gas) continue;
+        if (ds.skip || ds.gas || (ds.shadow_mode && !shadow_supported(ds))) continue;
         if (whole) {
             lap_start();
-            begin_draw_common(ds, find_ps(ds));
+            begin_draw_common(ds, ds.shadow_mode ? shadow_shader(ds) : find_ps(ds));
             set_vertex_uniforms(ds, k_none);
-            GX2DrawIndexedEx(GX2_PRIMITIVE_MODE_TRIANGLES, seg.count, GX2_INDEX_TYPE_U32, ix + seg.first, 0, 1);
+            draw_with_shadow(ds, [&] {
+                GX2DrawIndexedEx(GX2_PRIMITIVE_MODE_TRIANGLES, seg.count, GX2_INDEX_TYPE_U32, ix + seg.first, 0, 1);
+            });
             st_cpu_draws++;
             continue;
         }
@@ -3619,10 +3766,12 @@ void metal_flush(const RTConfig &rt, const MBatch &mb) {
             memcpy(pi, pidx.data(), pidx.size() * 4);
             DCFlushRange(pi, (u32)pidx.size() * 4);
             lap_start();
-            begin_draw_common(ds, find_ps(ds));
+            begin_draw_common(ds, ds.shadow_mode ? shadow_shader(ds) : find_ps(ds));
             set_vertex_uniforms(ds, k_none);
             GX2SetAttribBuffer(0, (u32)used.size() * sizeof(OutVertex), sizeof(OutVertex), pv);
-            GX2DrawIndexedEx(GX2_PRIMITIVE_MODE_TRIANGLES, (u32)pidx.size(), GX2_INDEX_TYPE_U32, pi, 0, 1);
+            draw_with_shadow(ds, [&] {
+                GX2DrawIndexedEx(GX2_PRIMITIVE_MODE_TRIANGLES, (u32)pidx.size(), GX2_INDEX_TYPE_U32, pi, 0, 1);
+            });
         }
         st_cpu_draws++;
     }
@@ -4936,7 +5085,7 @@ bool gx2_texture_copy(u32 in_paddr, u32 out_paddr, u32 size, u32 in_width_gap, u
 // The first draw into a target starts from what the game left in its memory, as on a 3DS: Tomodachi composes each Mii's face over a transparent texture it never
 // clears with the GPU. Cemu's memory starts zeroed, so it looked right there; a console's holds whatever was freed last, and faces came out speckled with it.
 // A screen-sized target is drawn larger than its memory and every game paints it over anyway, so only 1:1 targets are started this way.
-static void upload_target(Surface &s) {
+static void upload_target(Surface &s, bool shadow) {
     const u8 *src = pptr(s.addr);
     if (s.depth || !src || s.sy > 1) return;
     GX2Surface st;
@@ -4956,8 +5105,33 @@ static void upload_target(Surface &s) {
     memset(st.image, 0, (size_t)s.row0 * st.pitch * 4);
     decode_level(src, s.w, s.h, s.fmt, (u32 *)st.image + (size_t)s.row0 * st.pitch, st.pitch);
     GX2Invalidate(GX2_INVALIDATE_MODE_CPU_TEXTURE, st.image, st.imageSize);
-    LOG("[gx2] target %08x %ux%u starts from guest memory, image %08x\n", s.addr, s.w, s.h, (u32)(uintptr_t)s.cb.surface.image);
-    GX2CopySurface(&st, 0, 0, &s.cb.surface, 0, 0);  // the GPU's own copy, as write_back uses the other way: no draw state of ours to get wrong on a console
+    if (!s.shadow_z || gxt()) LOG("[gx2] target %08x %ux%u starts from guest memory, image %08x\n", s.addr, s.w, s.h, (u32)(uintptr_t)s.cb.surface.image);
+    if (shadow && ps_shadow_restore) {
+        // Preserve existing occluders when a guest map is reused for dynamic casts.
+        // Upload the packed color and reconstruct its depth attachment in one pass.
+        GX2Texture src_tex{};
+        src_tex.surface = st;
+        src_tex.viewNumMips = src_tex.viewNumSlices = 1;
+        src_tex.compMap = 0x00010203;
+        GX2InitTextureRegs(&src_tex);
+        GX2SetColorBuffer(&s.cb, GX2_RENDER_TARGET_0);
+        GX2SetDepthBuffer(&s.db);
+        GX2SetViewport(0, 0, s.sw, s.sh, 0, 1);
+        GX2SetScissor(0, 0, s.sw, s.sh);
+        begin_blit();
+        GX2SetPixelShader(ps_shadow_restore);
+        GX2SetDepthOnlyControl(TRUE, TRUE, GX2_COMPARE_FUNC_ALWAYS);
+        GX2SetPixelTexture(&src_tex, 0);
+        GX2SetPixelSampler(&lut_sampler, 0);
+        const float quad[] = {-1,1,0,0, 1,1,1,0, -1,-1,0,1, 1,-1,1,1};
+        void *vertices = ring_alloc(sizeof quad + 64, 64);
+        memcpy(vertices, quad, sizeof quad);
+        DCFlushRange(vertices, sizeof quad);
+        GX2SetAttribBuffer(0, sizeof quad, 16, vertices);
+        GX2DrawEx(GX2_PRIMITIVE_MODE_TRIANGLE_STRIP, 4, 0, 1);
+    } else {
+        GX2CopySurface(&st, 0, 0, &s.cb.surface, 0, 0);
+    }
     restore_context();
     s.written_since_flush = true;
 }

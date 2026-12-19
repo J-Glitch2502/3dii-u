@@ -26,6 +26,51 @@ std::string gen_blit_vs();
 std::string gen_blit_fs();
 std::string gen_depth_copy_fs();
 constexpr char kDepthCopyKey[] = "depth copy d24s8";
+// Shadow2D reads the packed 24-bit depth from A,B,G. R holds intensity.
+// GX2's PICA viewport already maps the vertex shader's z/w to [0,1].
+// The alpha combiner computes saturate(4 * ((1 - alpha) - alpha)).
+// Zero selects a depth write. Positive values reduce visibility only.
+constexpr char kShadowMaskFS[] = R"(#version 450
+layout(location = 1) in vec4 vTc01;
+layout(binding = 1) uniform sampler2D t1;
+layout(location = 0) out vec4 FragColor;
+void main() {
+    if (texture(t1, vTc01.zw).a < 0.5) discard;
+    float z = floor(clamp(gl_FragCoord.z, 0.0, 1.0) * 16777215.0);
+    float hi = floor(z / 65536.0);
+    float mid = floor(z / 256.0);
+    FragColor = vec4(255.0, z - mid * 256.0, mid - hi * 256.0, hi) / 255.0;
+}
+)";
+constexpr char kShadowIntensityFS[] = R"(#version 450
+layout(location = 1) in vec4 vTc01;
+layout(binding = 1) uniform sampler2D t1;
+layout(location = 0) out vec4 FragColor;
+void main() {
+    float a = floor(texture(t1, vTc01.zw).a * 255.0 + 0.5);
+    if (a >= 128.0) discard;
+    FragColor = vec4(min((255.0 - 2.0 * a) * 4.0, 255.0) / 255.0);
+}
+)";
+constexpr char kShadowRestoreFS[] = R"(#version 450
+layout(location = 0) in vec2 vUv;
+layout(location = 0) out vec4 FragColor;
+layout(binding = 0) uniform sampler2D packedMap;
+void main() {
+    vec4 b = textureLod(packedMap, vUv, 0.0);
+    FragColor = b;
+    gl_FragDepth = dot(b.gba, vec3(255.0, 65280.0, 16711680.0)) / 16777215.0;
+}
+)";
+constexpr char kShadowDepthFS[] = R"(#version 450
+layout(location = 0) out vec4 FragColor;
+void main() {
+    float z = floor(clamp(gl_FragCoord.z, 0.0, 1.0) * 16777215.0);
+    float hi = floor(z / 65536.0);
+    float mid = floor(z / 256.0);
+    FragColor = vec4(255.0, z - mid * 256.0, mid - hi * 256.0, hi) / 255.0;
+}
+)";
 std::string gen_etc1_fs(bool alpha);                                     // decodes an ETC1 (ETC1A4 with alpha) texture on the GPU: see gx2_backend's gpu_decode
 constexpr char kEtc1Key[] = "etc1", kEtc1A4Key[] = "etc1a4";              // their entries in the fragment index
 std::string gen_untile_fs(u32 fmt);                                       // the same for a plain format, 0 to 11
@@ -76,5 +121,5 @@ constexpr u32 kShaderIndexMagic = 0x53484458;
 constexpr u32 kShaderIndexVersion = 1;
 // Raised whenever gen_fs_glsl or gen_vs_glsl comes to write a state differently. A console's shader cache holds the text the generator of
 // the build that wrote it made, and a build with another number here starts that cache over (shader_compile.cpp).
-constexpr u32 kShaderGenRevision = 10;
+constexpr u32 kShaderGenRevision = 11;
 }  // namespace gpu

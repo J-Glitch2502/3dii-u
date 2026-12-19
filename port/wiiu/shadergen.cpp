@@ -362,10 +362,21 @@ std::string gen_fs_glsl(const DrawState &ds) {
             continue;
         }
         if (type == 2) {
-            g.f("    { vec2 uvs = %s; vec4 b = textureLod(t0, uvs, 0.0);\n"
-                "      float zz = min(abs(tw), 1.0) - uShadow.x;\n"
-                "      float zref = b.a * 0.99609375 + b.b * 0.00389099 + b.g * 0.0000152;\n"
-                "      tx0 = vec4(zref >= zz ? b.r : 0.0); }\n",
+            // Compare packed depths at texel centers before filtering visibility.
+            g.f("    { vec2 uvs = %s;\n"
+                "      vec2 sz = uShadow.yz;\n"
+                "      vec2 pos = uvs * sz - vec2(0.5);\n"
+                "      vec2 weight = fract(pos);\n"
+                "      vec2 base = floor(pos) + vec2(0.5);\n"
+                "      vec4 b0 = textureLod(t0, base / sz, 0.0);\n"
+                "      vec4 b1 = textureLod(t0, (base + vec2(1.0, 0.0)) / sz, 0.0);\n"
+                "      vec4 b2 = textureLod(t0, (base + vec2(0.0, 1.0)) / sz, 0.0);\n"
+                "      vec4 b3 = textureLod(t0, (base + vec2(1.0)) / sz, 0.0);\n"
+                "      vec3 scale = vec3(255.0, 65280.0, 16711680.0);\n"
+                "      float zz = floor(min(abs(tw), 1.0) * 16777215.0) - uShadow.x * 16777215.0;\n"
+                "      vec4 refs = vec4(dot(b0.gba, scale), dot(b1.gba, scale), dot(b2.gba, scale), dot(b3.gba, scale));\n"
+                "      vec4 lit = step(vec4(zz), floor(refs + 0.5)) * vec4(b0.r, b1.r, b2.r, b3.r);\n"
+                "      tx0 = vec4(mix(mix(lit.x, lit.y, weight.x), mix(lit.z, lit.w, weight.x), weight.y)); }\n",
                 t.shadow_ortho ? "c0" : "c0 / tw");
             continue;
         }
@@ -688,10 +699,19 @@ void lighting() {
         // A shadow texture packs depth into GBA and visibility into R; it is
         // not an ordinary RGBA material texture. Match gen_fs_glsl exactly.
         vec2 uvs = uWrap[0].w != 0 ? c0 : c0 / vTc2w.z;
-        vec4 b = textureLod(t0, uvs, 0.0);
-        float zz = min(abs(vTc2w.z), 1.0) - uShadow.x;
-        float zref = b.a * 0.99609375 + b.b * 0.00389099 + b.g * 0.0000152;
-        tx0 = vec4(zref >= zz ? b.r : 0.0);
+        vec2 sz = uShadow.yz;
+        vec2 pos = uvs * sz - vec2(0.5);
+        vec2 weight = fract(pos);
+        vec2 base = floor(pos) + vec2(0.5);
+        vec4 b0 = textureLod(t0, base / sz, 0.0);
+        vec4 b1 = textureLod(t0, (base + vec2(1.0, 0.0)) / sz, 0.0);
+        vec4 b2 = textureLod(t0, (base + vec2(0.0, 1.0)) / sz, 0.0);
+        vec4 b3 = textureLod(t0, (base + vec2(1.0)) / sz, 0.0);
+        vec3 scale = vec3(255.0, 65280.0, 16711680.0);
+        float zz = floor(min(abs(vTc2w.z), 1.0) * 16777215.0) - uShadow.x * 16777215.0;
+        vec4 refs = vec4(dot(b0.gba, scale), dot(b1.gba, scale), dot(b2.gba, scale), dot(b3.gba, scale));
+        vec4 lit = step(vec4(zz), floor(refs + 0.5)) * vec4(b0.r, b1.r, b2.r, b3.r);
+        tx0 = vec4(mix(mix(lit.x, lit.y, weight.x), mix(lit.z, lit.w, weight.x), weight.y));
     }
 )";
     if (lit) s += "    lighting();\n";
