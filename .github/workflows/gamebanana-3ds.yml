@@ -1,4 +1,5 @@
-# Posts new GameBanana mods for 3DS games to the Discord forum.
+# Posts GameBanana mods for 3DS games to the Discord forum, about 6 a day: new ones first, else a popular older one.
+# It runs every 15 minutes, but only posts when the last post is about 4 hours old.
 # Independent of the project: it never commits; what was posted is kept in the Actions cache.
 # Needs the repository secret GAMEBANANA_WEBHOOK (a Discord webhook URL).
 name: GameBanana 3DS mods
@@ -9,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       test_post:
-        description: "Post one random recent mod now, as a test"
+        description: "Post one mod now, without waiting for the next turn"
         type: boolean
         default: false
   pull_request:
