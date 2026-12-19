@@ -7,6 +7,11 @@ on:
   schedule:
     - cron: "7,22,37,52 * * * *"
   workflow_dispatch:
+    inputs:
+      test_post:
+        description: "Post one random recent mod now, as a test"
+        type: boolean
+        default: false
   pull_request:
     paths:
       - ".github/gamebanana-3ds/**"
@@ -50,7 +55,7 @@ jobs:
           key: gamebanana-3ds-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: gamebanana-3ds-
       - if: env.GAMEBANANA_WEBHOOK != ''
-        run: python3 .github/gamebanana-3ds/bot.py
+        run: python3 .github/gamebanana-3ds/bot.py ${{ inputs.test_post && '--post-one' || '' }}
       # Also after a failure, so mods that did get posted are not posted twice.
       - if: always() && hashFiles('gamebanana-state.json') != ''
         uses: actions/cache/save@v4

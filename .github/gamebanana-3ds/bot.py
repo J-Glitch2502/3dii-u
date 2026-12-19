@@ -4,9 +4,10 @@ Elke mod wordt een eigen forumpost. Eindigt de webhook-URL op ?thread_id=<id>,
 dan komen alle mods als berichten in die ene thread.
 
 python bot.py             nieuwe mods posten (eerste keer: alleen startpunt vastleggen)
+python bot.py --post-one  post nu een willekeurige mod van de laatste 3 dagen, als test
 python bot.py --test 3    toon wat er de laatste 3 dagen gepost zou zijn, post niets
 """
-import json, os, re, sys, time, urllib.error, urllib.request
+import json, os, random, re, sys, time, urllib.error, urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -84,7 +85,16 @@ def message(m):
     images = (m.get("_aPreviewMedia") or {}).get("_aImages") or []
     if images:
         embed["image"] = {"url": f"{images[0]['_sBaseUrl']}/{images[0].get('_sFile530') or images[0]['_sFile']}"}
-    return {"username": "GameBanana 3DS", "embeds": [embed], "allowed_mentions": {"parse": []}}
+    return {"embeds": [embed], "allowed_mentions": {"parse": []}}
+
+
+def post(hook, m):
+    body = message(m)
+    if "thread_id=" not in hook:
+        body["thread_name"] = f"{m['_aGame']['_sName']} | {m['_sName']}"[:100]
+    # wait=true: Discord antwoordt pas als het bericht er echt staat, en meldt anders een fout.
+    request(hook + ("&" if "?" in hook else "?") + "wait=true", body)
+    print("Gepost:", m["_sName"], m["_sProfileUrl"])
 
 
 def save(state):
@@ -111,16 +121,23 @@ def main():
     started = int(time.time())
     first = not STATE.exists()
     state = {"since": started, "posted": []} if first else json.loads(STATE.read_text(encoding="utf-8"))
+    if sys.argv[1:2] == ["--post-one"]:
+        if first:
+            sys.exit("Draai eerst een keer zonder --post-one, om het startpunt vast te leggen.")
+        choices = [m for m in new_mods(started - 3 * 86400, games) if m["_tsDateAdded"] <= started - DELAY]
+        if not choices:
+            sys.exit("Geen geschikte mod gevonden.")
+        m = random.choice(choices)
+        post(hook, m)
+        state["posted"] = (state["posted"] + [m["_idRow"]])[-1000:]
+        save(state)
+        return
     mods = [m for m in new_mods(state["since"] - OVERLAP, games) if m["_idRow"] not in state["posted"]]
     if not first:
         mods = [m for m in mods if m["_tsDateAdded"] <= started - DELAY]
     for m in mods:
         if not first:
-            body = message(m)
-            if "thread_id=" not in hook:
-                body["thread_name"] = f"{m['_aGame']['_sName']} | {m['_sName']}"[:100]
-            request(hook, body)
-            print("Gepost:", m["_sName"])
+            post(hook, m)
             time.sleep(1)
         state["posted"] = (state["posted"] + [m["_idRow"]])[-1000:]
         save(state)
