@@ -23,7 +23,10 @@ static int failures;
 static bool inside(const Rect &r, unsigned w, unsigned h) { return r.w && r.h && r.x + r.w <= w && r.y + r.h <= h; }
 static bool overlap(const Rect &a, const Rect &b) { return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h; }
 // the 3DS's top screen is 400x240, its bottom one 320x240: a rect of either keeps that shape within a pixel or two of rounding
-static bool shaped(const Rect &r, int which) { return abs((int)(r.w * 240) - (int)(r.h * (which ? 320 : 400))) <= 2 * 240; }
+static bool shaped(const Rect &r, int which) {
+    const unsigned w = r.turn ? r.h : r.w, h = r.turn ? r.w : r.h;  // a turned screen is as tall as it is wide
+    return abs((int)(w * 240) - (int)(h * (which ? 320 : 400))) <= 2 * 240;
+}
 
 int main() {
     const unsigned tvs[][2] = {{854, 480}, {1280, 720}, {1920, 1080}};
@@ -43,6 +46,7 @@ int main() {
             }
             CHECK(shown[0] == (layout != 4) && shown[1] == (layout != 0 && layout != 6), "TV layout %d shows top %d bottom %d", layout, shown[0], shown[1]);
             if (shown[0] && shown[1]) CHECK(!overlap(r[0], r[1]), "TV %ux%u layout %d: the screens overlap", tv[0], tv[1], layout);
+            CHECK((layout == 7 || layout == 8) == (r[0].turn != 0), "TV layout %d turn %u", layout, r[0].turn);
         }
 
     const unsigned dw = 854, dh = 480;
@@ -54,18 +58,24 @@ int main() {
             if (!shown[which]) continue;
             const Rect &a = r[which], &o = own[which];
             CHECK(inside(a, dw, dh), "GamePad layout %d screen %d at %u,%u %ux%u", layout, which, a.x, a.y, a.w, a.h);
-            if (layout == 4)
-                CHECK(!a.x && !a.y && a.w == dw && a.h == dh, "GamePad 16:9 does not fill the display: %u,%u %ux%u", a.x, a.y, a.w, a.h);
+            if (layout == 4 || layout == 9)
+                CHECK(!a.x && !a.y && a.w == dw && a.h == dh, "GamePad layout %d (16:9) does not fill the display: %u,%u %ux%u", layout, a.x, a.y, a.w, a.h);
             else
                 CHECK(shaped(a, which), "GamePad layout %d screen %d is %ux%u", layout, which, a.w, a.h);
             CHECK(inside(o, dw, dh) && o.x <= a.x && o.y <= a.y && a.x + a.w <= o.x + o.w && a.y + a.h <= o.y + o.h, "GamePad layout %d screen %d outside its part %u,%u %ux%u",
                   layout, which, o.x, o.y, o.w, o.h);
         }
-        CHECK(shown[0] == (layout != 0) && shown[1] == (layout != 1 && layout != 4), "GamePad layout %d shows top %d bottom %d", layout, shown[0], shown[1]);
+        CHECK(shown[0] == (layout != 0 && layout != 9) && shown[1] == (layout != 1 && layout != 4), "GamePad layout %d shows top %d bottom %d", layout, shown[0], shown[1]);
         if (shown[0] && shown[1]) {
             CHECK(!overlap(r[0], r[1]), "GamePad layout %d: the screens overlap", layout);
             CHECK(!overlap(own[0], own[1]), "GamePad layout %d: one screen paints over the other's part", layout);
         }
+        if (layout == 6 || layout == 7) {  // a book: both turned, side by side, the touch screen on the right (6) or left (7), centred on one line
+            CHECK(r[0].turn == (layout == 6 ? 3u : 1u) && r[1].turn == r[0].turn, "GamePad layout %d turns %u and %u", layout, r[0].turn, r[1].turn);
+            CHECK(layout == 6 ? r[0].x + r[0].w == r[1].x : r[1].x + r[1].w == r[0].x, "GamePad layout %d: the screens are not side by side", layout);
+            CHECK(r[0].w == r[1].w && r[0].y + r[0].h / 2 == r[1].y + r[1].h / 2, "GamePad layout %d: the screens are not on one line", layout);
+        } else
+            CHECK(!r[0].turn && !r[1].turn, "GamePad layout %d turns a screen", layout);
         if (layout == 3)  // side by side: one scale for both, touching, on one line
             CHECK(r[0].y == r[1].y && r[0].h == r[1].h && r[0].x + r[0].w == r[1].x, "GamePad side by side: top %u,%u %ux%u, bottom %u,%u %ux%u", r[0].x,
                   r[0].y, r[0].w, r[0].h, r[1].x, r[1].y, r[1].w, r[1].h);
@@ -76,9 +86,21 @@ int main() {
         unsigned tx, ty;
         if (shown[1]) {
             const Rect &b = r[1];
-            CHECK(screens::pad_touch(layout, b.x, b.y, dw, dh, tx, ty) && tx == 0 && ty == 0, "GamePad layout %d: the bottom screen's corner is %u,%u", layout, tx, ty);
-            CHECK(screens::pad_touch(layout, b.x + b.w - 1, b.y + b.h - 1, dw, dh, tx, ty) && tx == 319 && ty == 239, "GamePad layout %d: the far corner is %u,%u",
-                  layout, tx, ty);
+            // the corner pixels of the rect land on the screen's corners, turned with the picture: counter-clockwise the rect's top left is
+            // the screen's top right, clockwise its bottom left
+            const unsigned cx[4] = {b.x, b.x + b.w - 1, b.x, b.x + b.w - 1}, cy[4] = {b.y, b.y, b.y + b.h - 1, b.y + b.h - 1};
+            for (int c = 0; c < 4; c++) {
+                const unsigned want_x = (b.turn == 3 ? (c >> 1) == 0 : b.turn == 1 ? (c >> 1) == 1 : (c & 1) == 1) ? 319 : 0;
+                const unsigned want_y = (b.turn == 3 ? (c & 1) == 1 : b.turn == 1 ? (c & 1) == 0 : (c >> 1) == 1) ? 239 : 0;
+                CHECK(screens::pad_touch(layout, cx[c], cy[c], dw, dh, tx, ty) && tx == want_x && ty == want_y,
+                      "GamePad layout %d: corner %d is %u,%u, not %u,%u", layout, c, tx, ty, want_x, want_y);
+            }
+            if (b.turn) {  // a touch a little right of the rect's middle moves the point the way the picture is turned
+                unsigned mx, my, rx, ry;
+                screens::pad_touch(layout, b.x + b.w / 2, b.y + b.h / 2, dw, dh, mx, my);
+                screens::pad_touch(layout, b.x + b.w / 2 + 20, b.y + b.h / 2, dw, dh, rx, ry);
+                CHECK(rx == mx && (b.turn == 3 ? ry > my : ry < my), "GamePad layout %d: a touch to the right goes to %u,%u from %u,%u", layout, rx, ry, mx, my);
+            }
             CHECK(!screens::pad_touch(layout, b.x + b.w, b.y, dw, dh, tx, ty), "GamePad layout %d: a touch right of the bottom screen counts", layout);
             if (b.x) CHECK(!screens::pad_touch(layout, b.x - 1, b.y, dw, dh, tx, ty), "GamePad layout %d: a touch left of the bottom screen counts", layout);
             if (b.y) CHECK(!screens::pad_touch(layout, b.x, b.y - 1, dw, dh, tx, ty), "GamePad layout %d: a touch above the bottom screen counts", layout);
@@ -113,7 +135,7 @@ int main() {
     }
     CHECK(screens::next_pad_layout(1, 1) == 4 && screens::next_pad_layout(4, -1) == 1,
           "the GamePad 16:9 choice must follow the top screen without renumbering saved layouts");
-    CHECK(screens::next_pad_layout(9, 1) == screens::kPadOrder[0], "an unknown GamePad layout steps to %d", screens::next_pad_layout(9, 1));
+    CHECK(screens::next_pad_layout(99, 1) == screens::kPadOrder[0], "an unknown GamePad layout steps to %d", screens::next_pad_layout(99, 1));
 
     for (bool cap : {false, true})
         for (bool states : {false, true})

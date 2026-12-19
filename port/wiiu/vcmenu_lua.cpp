@@ -537,6 +537,11 @@ int VC_getScreenLayoutPosition(lua_State *L) {
     lua_pushnumber(L, r.y);
     return 2;
 }
+int VC_getScreenLayoutRotation(lua_State *L) {  // degrees counter-clockwise, as the scripts turn the screen's picture in the preview
+    screens::Rect r{0, 0, 0, 0};
+    rect_of(L, r);
+    return lua_pushinteger(L, r.turn == 3 ? 90 : r.turn == 1 ? 270 : 0), 1;
+}
 int VC_getScreenLayoutSize(lua_State *L) {
     screens::Rect r{0, 0, 0, 0};
     rect_of(L, r);
@@ -671,7 +676,7 @@ void register_functions(Scene &scene) {
         {"VC_getScreenConfigurationName", VC_getScreenConfigurationName}, {"VC_getScreenConfigurationDesc", VC_getScreenConfigurationDesc},
         {"VC_getScreenConfigurationCount", VC_getScreenConfigurationCount}, {"VC_getLayoutGroupCount", VC_getLayoutGroupCount},
         {"VC_getLayoutGroupConfigCount", VC_getLayoutGroupConfigCount}, {"VC_isScreenConfigurationPixelPerfect", VC_isScreenConfigurationPixelPerfect},
-        {"VC_getScreenMarginSize", VC_getScreenMarginSize}, {"VC_getScreenDrcRotation", VC_zero}, {"VC_getScreenLayoutRotation", VC_zero},
+        {"VC_getScreenMarginSize", VC_getScreenMarginSize}, {"VC_getScreenDrcRotation", VC_zero}, {"VC_getScreenLayoutRotation", VC_getScreenLayoutRotation},
         {"VC_getScreenLayoutBackgroundName", VC_empty}, {"VC_isScreenLayoutInitialized", VC_isScreenLayoutInitialized},
         {"VC_getScreenLayoutPosition", VC_getScreenLayoutPosition}, {"VC_getScreenLayoutSize", VC_getScreenLayoutSize},
         {"VC_playSound", VC_playSound}, {"VC_stopSounds", VC_stopSounds}, {"VC_switchToPreviousConfiguration", VC_nothing},

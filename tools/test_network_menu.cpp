@@ -20,10 +20,10 @@ int main(){
     g={};g.input(true,832,400,0,.016,1000);assert(g.offset>40000);assert(!g.input(false,832,400,0,.016,1000));
     g={};g.input(false,0,0,-1,.05,1000);assert(g.offset>0);g.reveal(999,1000);assert(g.offset>47000);g.clamp(2);assert(g.offset==0);
     g={};g.input(true,20,120,0,.016,1000);assert(!g.input(false,20,120,0,.016,1000));
-    // Every card must remain wholly outside both screens in all five layouts.
+    // Every card must remain wholly outside both screens in every layout.
     for(int layout=0;layout<screens::kPadLayouts;layout++)for(bool left:{false,true}) {
         screens::Rect box{};bool visible=chat_border(layout,left,854,480,box);
-        assert(visible==(layout==0||layout==2||layout==3));
+        assert(visible==(layout==0||layout==2||layout==3||layout==6||layout==7));
         if(!visible)continue;
         assert(box.w>=90&&box.h>=52&&box.x+box.w<=854&&box.y+box.h<=480);
         if(left)assert(box.x<427);else assert(box.x>=427);
