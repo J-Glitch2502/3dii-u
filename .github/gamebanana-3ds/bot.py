@@ -20,11 +20,15 @@ MAX_PAGES = 200      # ongeveer 3 weken aan mods
 HEADERS = {"User-Agent": "gamebanana-3ds-feed/1.0", "Content-Type": "application/json"}
 
 # Vangnet voor NSFW-mods zonder label ("Naked Snake" is een personage).
-NSFW = re.compile(r"\b(nsfw|nudes?|nudity|naked(?! snake)|topless|hentai|ecchi|porn\w*|lewds?|sex|sexy|sexual|r-?18)\b|\b18\+", re.I)
+NSFW = re.compile(r"\b(nsfw|nudes?|nudity|naked(?! snake)|topless|uncensor\w*|hentai|ecchi|porn\w*|lewds?|sex|sexy|sexual|r-?18)\b|\b18\+", re.I)
 
 # Soort mod -> forumtag. De eerste regel die past wint; "titel" kijkt ook naar de naam van de mod.
 KINDS = [
-    ("Translation", "titel", r"translat|tradu[cç]|traducción|\byama\b|localization"),
+    # Ook een taal in de titel telt, behalve bij stemmen ("Japanese Voice") en de meme "Italian Brainrot".
+    ("Translation", "titel", r"translat|tradu[cçz]|localization|übersetzung|перевод|русификатор|\b(yama|undub"
+     r"|pt-?br|español|espanol|castellano|català|português|portugues|français|francais|deutsch|italiano|nederlands"
+     r"|polski|türkçe|turkce|русский|українська|(spanish|portuguese|brazilian|french|german|italian|dutch|russian"
+     r"|ukrainian|turkish|arabic|chinese|korean|vietnamese|indonesian|catalan)(?! (voice|brainrot|dub)))\b"),
     ("Music & Sound", "titel", r"\b(music|sounds?|audio|voices?|songs?|soundtrack|ost|bgm|covers?)\b"),
     ("Textures", "titel", r"\btextures?\b"),
     ("Levels & Tracks", "soort", r"\b(maps?|tracks?|levels?|stages?|courses?|public works|house)\b"),
