@@ -592,5 +592,13 @@
   "Game menu button": "Botón del menú del juego",
   "The game menu opens with a click of the left stick, so ZL+ZR stays with the game (drifting in Mario Kart 7). ZL+ZR can still be chosen in Settings.": "El menú del juego se abre con un clic del stick izquierdo, así ZL+ZR sigue siendo del juego (derrapar en Mario Kart 7). ZL+ZR se puede seguir eligiendo en Ajustes.",
   "Mac source support": "Compilación desde el código fuente en Mac",
-  "Build 3Dii U Builder from source on Apple silicon Macs (M1 or newer) with macOS 13 or later. Mac downloads will be listed on the releases page when available.": "Puedes compilar 3Dii U Builder desde el código fuente en un Mac con chip de Apple (M1 o posterior) y macOS 13 o posterior. Las descargas para Mac aparecerán en la página de versiones cuando estén disponibles."
+  "Build 3Dii U Builder from source on Apple silicon Macs (M1 or newer) with macOS 13 or later. Mac downloads will be listed on the releases page when available.": "Puedes compilar 3Dii U Builder desde el código fuente en un Mac con chip de Apple (M1 o posterior) y macOS 13 o posterior. Las descargas para Mac aparecerán en la página de versiones cuando estén disponibles.",
+  "Get logs": "Obtener registros",
+  "Fetch the games' logs and crash reports from the Wii U": "Obtener de la Wii U los registros y los informes de fallos de los juegos",
+  "Looking for crash reports...": "Buscando informes de fallos...",
+  "Looking for game logs...": "Buscando registros de juegos...",
+  "Fetched {logs} game logs and {reports} crash reports.": "Se obtuvieron {logs} registros de juegos y {reports} informes de fallos.",
+  "No game logs or crash reports were found on the Wii U.": "No se encontraron registros de juegos ni informes de fallos en la Wii U.",
+  "Game logs are kept in the Wii U's own storage: turn on \"Allow access to system files\" in ftpiiu's settings to fetch them too.": "Los registros de los juegos están en el almacenamiento propio de la Wii U: activa \"Allow access to system files\" en los ajustes de ftpiiu para obtenerlos también.",
+  "The logs couldn't be fetched: {error}": "No se pudieron obtener los registros: {error}"
 }

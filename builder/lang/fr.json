@@ -592,5 +592,13 @@
   "Game menu button": "Bouton du menu du jeu",
   "The game menu opens with a click of the left stick, so ZL+ZR stays with the game (drifting in Mario Kart 7). ZL+ZR can still be chosen in Settings.": "Le menu du jeu s'ouvre d'un clic sur le stick gauche, pour que ZL+ZR reste au jeu (le dérapage dans Mario Kart 7). ZL+ZR peut toujours être choisi dans les Paramètres.",
   "Mac source support": "Compilation depuis les sources sur Mac",
-  "Build 3Dii U Builder from source on Apple silicon Macs (M1 or newer) with macOS 13 or later. Mac downloads will be listed on the releases page when available.": "Vous pouvez compiler 3Dii U Builder depuis les sources sur un Mac à puce Apple (M1 ou plus récente) avec macOS 13 ou ultérieur. Les téléchargements pour Mac seront indiqués sur la page des versions dès qu’ils seront disponibles."
+  "Build 3Dii U Builder from source on Apple silicon Macs (M1 or newer) with macOS 13 or later. Mac downloads will be listed on the releases page when available.": "Vous pouvez compiler 3Dii U Builder depuis les sources sur un Mac à puce Apple (M1 ou plus récente) avec macOS 13 ou ultérieur. Les téléchargements pour Mac seront indiqués sur la page des versions dès qu’ils seront disponibles.",
+  "Get logs": "Récupérer les journaux",
+  "Fetch the games' logs and crash reports from the Wii U": "Récupérer depuis la Wii U les journaux et rapports de plantage des jeux",
+  "Looking for crash reports...": "Recherche des rapports de plantage...",
+  "Looking for game logs...": "Recherche des journaux des jeux...",
+  "Fetched {logs} game logs and {reports} crash reports.": "{logs} journaux de jeux et {reports} rapports de plantage récupérés.",
+  "No game logs or crash reports were found on the Wii U.": "Aucun journal de jeu ni rapport de plantage n'a été trouvé sur la Wii U.",
+  "Game logs are kept in the Wii U's own storage: turn on \"Allow access to system files\" in ftpiiu's settings to fetch them too.": "Les journaux des jeux sont dans la mémoire de la Wii U : activez « Allow access to system files » dans les réglages de ftpiiu pour les récupérer aussi.",
+  "The logs couldn't be fetched: {error}": "Les journaux n'ont pas pu être récupérés : {error}"
 }

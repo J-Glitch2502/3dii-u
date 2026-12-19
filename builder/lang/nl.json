@@ -592,5 +592,13 @@
   "Game menu button": "Knop voor het gamemenu",
   "The game menu opens with a click of the left stick, so ZL+ZR stays with the game (drifting in Mario Kart 7). ZL+ZR can still be chosen in Settings.": "Het gamemenu opent met een klik op de linkerstick, zodat ZL+ZR van de game blijft (driften in Mario Kart 7). ZL+ZR kan nog altijd gekozen worden in Instellingen.",
   "Mac source support": "Ondersteuning voor bouwen vanuit broncode op de Mac",
-  "Build 3Dii U Builder from source on Apple silicon Macs (M1 or newer) with macOS 13 or later. Mac downloads will be listed on the releases page when available.": "Je kunt 3Dii U Builder op Macs met een Apple-chip (M1 of nieuwer) en macOS 13 of hoger vanuit de broncode bouwen. Zodra er Mac-downloads beschikbaar zijn, staan ze op de releasepagina."
+  "Build 3Dii U Builder from source on Apple silicon Macs (M1 or newer) with macOS 13 or later. Mac downloads will be listed on the releases page when available.": "Je kunt 3Dii U Builder op Macs met een Apple-chip (M1 of nieuwer) en macOS 13 of hoger vanuit de broncode bouwen. Zodra er Mac-downloads beschikbaar zijn, staan ze op de releasepagina.",
+  "Get logs": "Logboeken ophalen",
+  "Fetch the games' logs and crash reports from the Wii U": "De logboeken en crashrapporten van de games van de Wii U halen",
+  "Looking for crash reports...": "Zoeken naar crashrapporten...",
+  "Looking for game logs...": "Zoeken naar logboeken van games...",
+  "Fetched {logs} game logs and {reports} crash reports.": "{logs} logboeken en {reports} crashrapporten opgehaald.",
+  "No game logs or crash reports were found on the Wii U.": "Er zijn geen logboeken of crashrapporten op de Wii U gevonden.",
+  "Game logs are kept in the Wii U's own storage: turn on \"Allow access to system files\" in ftpiiu's settings to fetch them too.": "Logboeken van games staan in het eigen geheugen van de Wii U: zet \"Allow access to system files\" aan in de instellingen van ftpiiu om ze ook op te halen.",
+  "The logs couldn't be fetched: {error}": "De logboeken konden niet worden opgehaald: {error}"
 }

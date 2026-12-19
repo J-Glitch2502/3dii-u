@@ -592,5 +592,13 @@
   "Game menu button": "Кнопка меню игры",
   "The game menu opens with a click of the left stick, so ZL+ZR stays with the game (drifting in Mario Kart 7). ZL+ZR can still be chosen in Settings.": "Меню игры открывается нажатием левого стика, так что ZL+ZR остаются за игрой (дрифт в Mario Kart 7). ZL+ZR по-прежнему можно выбрать в настройках.",
   "Mac source support": "Сборка из исходного кода на Mac",
-  "Build 3Dii U Builder from source on Apple silicon Macs (M1 or newer) with macOS 13 or later. Mac downloads will be listed on the releases page when available.": "3Dii U Builder можно собрать из исходного кода на Mac с чипом Apple (M1 или новее) и macOS 13 или новее. Загрузки для Mac появятся на странице релизов, когда будут готовы."
+  "Build 3Dii U Builder from source on Apple silicon Macs (M1 or newer) with macOS 13 or later. Mac downloads will be listed on the releases page when available.": "3Dii U Builder можно собрать из исходного кода на Mac с чипом Apple (M1 или новее) и macOS 13 или новее. Загрузки для Mac появятся на странице релизов, когда будут готовы.",
+  "Get logs": "Получить журналы",
+  "Fetch the games' logs and crash reports from the Wii U": "Получить с Wii U журналы игр и отчёты о сбоях",
+  "Looking for crash reports...": "Поиск отчётов о сбоях...",
+  "Looking for game logs...": "Поиск журналов игр...",
+  "Fetched {logs} game logs and {reports} crash reports.": "Получено журналов игр: {logs}, отчётов о сбоях: {reports}.",
+  "No game logs or crash reports were found on the Wii U.": "На Wii U не найдено ни журналов игр, ни отчётов о сбоях.",
+  "Game logs are kept in the Wii U's own storage: turn on \"Allow access to system files\" in ftpiiu's settings to fetch them too.": "Журналы игр хранятся во внутренней памяти Wii U: включите «Allow access to system files» в настройках ftpiiu, чтобы получить и их.",
+  "The logs couldn't be fetched: {error}": "Не удалось получить журналы: {error}"
 }

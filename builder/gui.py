@@ -40,6 +40,7 @@ import sounds
 import updater
 import user_files
 import wiiu_ftp
+import wiiu_logs
 
 APP, VERSION = credits.APP, credits.VERSION
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -640,6 +641,19 @@ def graphics(st):
 # stubs that end the process when called, so the Builder never opened under Steam Proton with Qt 6.12. Under Wine only, they are made to
 # answer "no profile" before Qt starts: Qt then takes sRGB, as a real Windows without a profile gives it. On Windows nothing is touched.
 WINE_COLOR_FUNCTIONS = ('GetColorProfileFromHandle', 'CloseColorProfile', 'WcsCreateIccProfile', 'OpenColorProfileW')
+
+
+def logs_home():
+    """Where fetched Wii U logs go: Documents in the person's home, or the home. Under Steam Proton (Linux) that is the Linux home, which
+    Wine names in WINEHOMEDIR (\\??\\Z:\\home\\name), not the prefix's own C:\\users\\steamuser, which a person never sees."""
+    home = os.path.expanduser('~')
+    wine = os.environ.get('WINEHOMEDIR', '')
+    if wine and under_wine():
+        wine = wine[4:] if wine.startswith('\\??\\') else wine
+        if os.path.isdir(wine):
+            home = wine
+    docs = os.path.join(home, 'Documents')
+    return docs if os.path.isdir(docs) else home
 
 
 def under_wine():
@@ -2711,6 +2725,28 @@ class App(QObject):
         threading.Thread(target=work, daemon=True).start()
 
     @Slot()
+    def fetchWiiuLogs(self):
+        """the games' logs and crash reports off the Wii U (wiiu_logs.py), into a folder and a zip in Documents/3Dii U logs, which is then shown"""
+        address = self.st.get('wiiu_address', '')
+        if not address:
+            self.set(wiiuState=self.translate("Fill in the Wii U's address first."))
+            return
+        dest = os.path.join(logs_home(), '3Dii U logs')
+        names = wiiu_logs.wiiu_names(self.st.get('library', []))
+        self.set(wiiuState=self.translate('Asking the Wii U...'))
+
+        def work():
+            try:
+                os.makedirs(dest, exist_ok=True)
+                got = wiiu_logs.fetch(address, dest, names, progress=lambda text: self.updateEvent.emit('wiiu', text))
+                self.updateEvent.emit('wiiu logs', (got.sentences(), got.folder if got.zip else ''))
+            except wiiu_ftp.SendError as e:
+                self.updateEvent.emit('wiiu', str(e))
+            except (OSError, *wiiu_ftp.FTP_ERRORS) as e:
+                self.updateEvent.emit('wiiu', f"The logs couldn't be fetched: {e}")
+        threading.Thread(target=work, daemon=True).start()
+
+    @Slot()
     def findCoverChoices(self):
         """start-up art to choose from (covers.banner_choices), looked for off the window's thread"""
         if not self.game:
@@ -3237,6 +3273,12 @@ class App(QObject):
             return
         if what == 'wiiu':
             self.set(wiiuState=self.translate(value))
+            return
+        if what == 'wiiu logs':
+            sentences, folder = value
+            self.set(wiiuState=' '.join(self.translate(s) for s in sentences))
+            if folder and os.path.isdir(folder):
+                os.startfile(folder) if WIN else subprocess.Popen([OPENER, folder])
             return
         if what == 'unpacked':
             self.mod_unpacked(*value)
