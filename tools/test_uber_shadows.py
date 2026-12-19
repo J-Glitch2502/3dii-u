@@ -11,21 +11,24 @@ cpp=r'''
 #include <cassert>
 #include "shadergen.h"
 int main(){
- const std::string depth="b.a * 0.99609375 + b.b * 0.00389099 + b.g * 0.0000152";
+ // each of the four texels is unpacked and compared by itself, and only then are the results blended
+ const std::string depth="dot(b0.gba, scale), dot(b1.gba, scale), dot(b2.gba, scale), dot(b3.gba, scale)";
+ const std::string compare="step(vec4(zz), floor(refs + 0.5)) * vec4(b0.r, b1.r, b2.r, b3.r)";
+ const std::string blend="tx0 = vec4(mix(mix(lit.x, lit.y, weight.x), mix(lit.z, lit.w, weight.x), weight.y))";
  for(bool lit:{false,true}){
   auto fallback=gpu::gen_uber_fs(lit,1);
   assert(fallback.find("if (uWrap[0].z == 2)")!=std::string::npos);
   assert(fallback.find("uWrap[0].w != 0 ? c0 : c0 / vTc2w.z")!=std::string::npos);
-  assert(fallback.find("textureLod(t0, uvs, 0.0)")!=std::string::npos);
+  assert(fallback.find("textureLod(t0, base / sz, 0.0)")!=std::string::npos);
   assert(fallback.find(depth)!=std::string::npos);
-  assert(fallback.find("tx0 = vec4(zref >= zz ? b.r : 0.0)")!=std::string::npos);
+  assert(fallback.find(compare)!=std::string::npos);assert(fallback.find(blend)!=std::string::npos);
   if(lit){assert(fallback.find("dist == 0.0 && !alpha_light")!=std::string::npos);}
   assert(gpu::gen_uber_fs(lit,0).find("if (uWrap[0].z == 2)")==std::string::npos);
   for(bool ortho:{false,true}){
    gpu::DrawState ds{};ds.need_shade=true;ds.need_tex[0]=true;ds.tex[0].type=2;ds.tex[0].shadow_ortho=ortho;
    auto specialized=gpu::gen_fs_glsl(ds);
    assert(specialized.find(depth)!=std::string::npos);
-   assert(specialized.find("tx0 = vec4(zref >= zz ? b.r : 0.0)")!=std::string::npos);
+   assert(specialized.find(compare)!=std::string::npos);assert(specialized.find(blend)!=std::string::npos);
    assert(specialized.find(ortho ? "uvs = c0;" : "uvs = c0 / tw;")!=std::string::npos);
   }
  }

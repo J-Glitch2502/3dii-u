@@ -390,6 +390,8 @@ def main():
         'failure categories': [[py, ROOT + '/tools/test_failure_categories.py']],
         'missed code': [[py, ROOT + '/tools/test_learn_missed.py']],
         'switch through a helper': [[py, ROOT + '/tools/test_recomp_switch.py']],
+        'code mods': [[py, ROOT + '/tools/test_arm_division.py'], [py, ROOT + '/tools/test_mod_switch.py'],
+                      [py, ROOT + '/tools/test_mod_continuation.py'], [py, ROOT + '/tools/test_check_mod_code.py']],
         'mixed indirect safe callback': [[py, ROOT + '/tools/test_recomp_mixed_icall.py']],
         'ARM bulk copy equivalence': [[py, ROOT + '/tools/test_recomp_bulk_copy.py']],
         'VFP modified immediates': [[py, ROOT + '/tools/test_vfp_immediate.py']],
