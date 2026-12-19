@@ -24,16 +24,17 @@ def main():
                        for name in ('map_pro', 'map_buttons', 'pro_as_gamepad'))
     start = source.index('        float rx = pad_rx, ry = pad_ry;')
     selection = source[start:source.index('        cx = ', start)]
+    slots = re.search(r'constexpr int kSlots = \d+;', source).group()  # the controller channels, then a GameCube adapter's ports
     constants = sorted(set(re.findall(r'(?:VPAD|WPAD_PRO)_(?:BUTTON|TRIGGER)_\w+', mapped + selection)))
     definitions = []
     for prefix in ('VPAD', 'WPAD_PRO'):
         values = [v for v in constants if v.startswith(prefix + '_BUTTON')]
         definitions.extend(f'constexpr u32 {v}=1u<<{i};' for i, v in enumerate(values))
     definitions += [f'constexpr u32 {v}={v.replace("TRIGGER", "BUTTON")};' for v in constants if '_TRIGGER_' in v]
-    code = '#include <cassert>\n#include <cmath>\nusing u32=unsigned;\n' + '\n'.join(definitions) + '\n' + mapped
+    code = '#include <cassert>\n#include <cmath>\nusing u32=unsigned;\n' + '\n'.join([slots] + definitions) + '\n' + mapped
     code += '''
 struct Input {float x,y; bool zl,zr,r;};
-static Input select(float pad_rx,float pad_ry,u32 pad_held,const float pro_rx[4],const float pro_ry[4],const u32 pro_hold[4]) {
+static Input select(float pad_rx,float pad_ry,u32 pad_held,const float pro_rx[kSlots],const float pro_ry[kSlots],const u32 pro_hold[kSlots]) {
 ''' + selection + '''
 return {rx,ry,zl,zr,r};
 }
@@ -50,15 +51,18 @@ int main() {
            (VPAD_BUTTON_ZL|VPAD_BUTTON_ZR|VPAD_BUTTON_STICK_L));
     assert(pro_as_gamepad(WPAD_PRO_BUTTON_STICK_R|WPAD_PRO_BUTTON_MINUS)==
            (VPAD_BUTTON_STICK_R|VPAD_BUTTON_MINUS));
-    float x[4]={0.1f,-0.8f,0.2f,0}, y[4]={0.1f,0.1f,0.1f,0};
-    u32 h[4]={WPAD_PRO_BUTTON_ZR,WPAD_PRO_BUTTON_R,0,0};
+    float x[kSlots]={0.1f,-0.8f,0.2f,0}, y[kSlots]={0.1f,0.1f,0.1f,0};
+    u32 h[kSlots]={WPAD_PRO_BUTTON_ZR,WPAD_PRO_BUTTON_R,0,0};
     auto input=select(0.1f,0.1f,VPAD_BUTTON_ZL,x,y,h);
     assert(input.x==-0.8f && input.y==0.1f && input.zl && input.zr && input.r);
     input=select(0.9f,-0.9f,0,x,y,h);
     assert(input.x==0.9f && input.y==-0.9f && !input.zl && input.zr && input.r);
-    for(int i=0;i<4;i++) {x[i]=y[i]=0;h[i]=0;}
+    for(int i=0;i<kSlots;i++) {x[i]=y[i]=0;h[i]=0;}
     input=select(0,0,0,x,y,h);
     assert(input.x==0 && input.y==0 && !input.zl && !input.zr && !input.r);
+    y[kSlots-1]=0.5f;h[kSlots-1]=WPAD_PRO_BUTTON_R;  // the last slot counts as the first does
+    input=select(0,0,0,x,y,h);
+    assert(input.y==0.5f && input.r && !input.zl && !input.zr);
 }
 '''
     code = '#include <initializer_list>\n' + code
