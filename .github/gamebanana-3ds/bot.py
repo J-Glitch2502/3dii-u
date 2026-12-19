@@ -1,11 +1,14 @@
-"""Post nieuwe GameBanana-mods voor 3DS-games in een Discord-forum via een webhook.
+"""Post GameBanana-mods voor 3DS-games in een Discord-forum via een webhook.
+
+Ongeveer 6 posts per dag, verspreid: telkens de nieuwste mod die nog niet gepost is,
+en als er geen nieuwe is een populaire oudere.
+
+python bot.py             post een mod als het weer tijd is
+python bot.py --post-one  post er nu een, zonder te wachten
+python bot.py --test 3    toon de nieuwe mods van de laatste 3 dagen en een paar oudere, post niets
 
 Elke mod wordt een eigen forumpost. Eindigt de webhook-URL op ?thread_id=<id>,
 dan komen alle mods als berichten in die ene thread.
-
-python bot.py             nieuwe mods posten (eerste keer: alleen startpunt vastleggen)
-python bot.py --post-one  post nu een willekeurige mod van de laatste 3 dagen, als test
-python bot.py --test 3    toon wat er de laatste 3 dagen gepost zou zijn, post niets
 """
 import json, os, random, re, sys, time, urllib.error, urllib.request
 from pathlib import Path
@@ -14,13 +17,15 @@ HERE = Path(__file__).resolve().parent
 STATE = Path(os.environ.get("GAMEBANANA_STATE") or HERE / "state.json")
 WEBHOOK, GAMES, TAGS = HERE / "webhook.txt", HERE / "games_3ds.txt", HERE / "tags.txt"
 API = "https://gamebanana.com/apiv11/Mod/Index?_nPage={}&_nPerpage=50&_sSort=Generic_Newest"
-OVERLAP = 6 * 3600   # opnieuw bekijken: mods die iets later zichtbaar worden
+POPULAR = "https://gamebanana.com/apiv11/Mod/Index?_nPage=1&_nPerpage=50&_sSort=Generic_MostLiked&_aFilters%5BGeneric_Game%5D={}"
+INTERVAL = 235 * 60  # tijd tussen twee posts; met een run per kwartier wordt dat 4 uur, dus 6 per dag
+NEW = 3 * 86400      # zo lang telt een mod als nieuw
 DELAY = 3600         # pas na een uur posten, zodat een label voor 18+ nog kan volgen
 MAX_PAGES = 200      # ongeveer 3 weken aan mods
 HEADERS = {"User-Agent": "gamebanana-3ds-feed/1.0", "Content-Type": "application/json"}
 
 # Vangnet voor NSFW-mods zonder label ("Naked Snake" is een personage).
-NSFW = re.compile(r"\b(nsfw|nudes?|nudity|naked(?! snake)|topless|uncensor\w*|hentai|ecchi|porn\w*|lewds?|sex|sexy|sexual|r-?18)\b|\b18\+", re.I)
+NSFW = re.compile(r"\b(nsfw|nudes?|nudity|naked(?! snake)|topless|thicc|busty|lingerie|bikinis?|uncensor\w*|hentai|ecchi|porn\w*|lewds?|sex|sexy|sexual|r-?18)\b|\b18\+", re.I)
 
 # Soort mod -> forumtag. De eerste regel die past wint; "titel" kijkt ook naar de naam van de mod.
 KINDS = [
@@ -78,6 +83,11 @@ def tag_names(m):
     return ["Untested"]
 
 
+def is_safe(m):
+    # GameBanana zet mods met naakt of seks op "warn" of "hide", nooit op "show".
+    return m.get("_sInitialVisibility") == "show" and not NSFW.search(m["_sName"])
+
+
 def new_mods(since, games):
     """3DS-mods toegevoegd na `since`, oudste eerst."""
     found = {}
@@ -86,9 +96,7 @@ def new_mods(since, games):
         for m in records:
             game = m.get("_aGame") or {}
             is_3ds = game.get("_idRow") in games or re.search(r"\b3ds\b", game.get("_sName", ""), re.I)
-            # GameBanana zet mods met naakt of seks op "warn" of "hide", nooit op "show".
-            safe = m.get("_sInitialVisibility") == "show" and not NSFW.search(m["_sName"])
-            if is_3ds and safe and m["_tsDateAdded"] >= since:
+            if is_3ds and is_safe(m) and m["_tsDateAdded"] >= since:
                 found[m["_idRow"]] = m
         if not records or records[-1]["_tsDateAdded"] < since:
             break
@@ -96,6 +104,17 @@ def new_mods(since, games):
     else:
         print("Let op: te lang niet gedraaid, de oudste mods zijn overgeslagen.")
     return sorted(found.values(), key=lambda m: m["_tsDateAdded"])
+
+
+def old_mod(games, posted):
+    """Een oudere mod uit de populairste van een paar willekeurige games; meer likes geeft meer kans."""
+    ids = random.sample(sorted(games), len(games))
+    for start in range(0, len(ids), 8):
+        pool = []
+        for game in ids[start:start + 8]:
+            pool += [m for m in request(POPULAR.format(game))["_aRecords"] if is_safe(m) and m["_idRow"] not in posted]
+        if pool:
+            return random.choices(pool, [(m.get("_nLikeCount") or 0) + 1 for m in pool])[0]
 
 
 def message(m):
@@ -146,45 +165,31 @@ def save(state):
 
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
-    games = load_games()
+    games, now = load_games(), int(time.time())
     if sys.argv[1:2] == ["--test"]:
         days = float(sys.argv[2]) if len(sys.argv) > 2 else 3
-        mods = new_mods(time.time() - days * 86400, games)
-        for m in mods:
+        mods = new_mods(now - days * 86400, games)
+        for m in mods + [old_mod(games, []) for _ in range(3)]:
             print(f"[{m['_aGame']['_sName']}] {m['_sName']}  {m['_sProfileUrl']}  {', '.join(tag_names(m))}")
-        print(f"{len(mods)} 3DS-mods in {days:g} dagen (niets gepost)")
+        print(f"{len(mods)} 3DS-mods in {days:g} dagen, plus 3 oudere (niets gepost)")
         return
     hook = os.environ.get("GAMEBANANA_WEBHOOK", "").strip()
     if not hook and WEBHOOK.exists():
         hook = WEBHOOK.read_text(encoding="utf-8-sig").strip()
     if not hook:
         sys.exit("Zet eerst de webhook-URL van je channel in webhook.txt of GAMEBANANA_WEBHOOK")
-    started = int(time.time())
-    first = not STATE.exists()
-    state = {"since": started, "posted": []} if first else json.loads(STATE.read_text(encoding="utf-8"))
-    if sys.argv[1:2] == ["--post-one"]:
-        if first:
-            sys.exit("Draai eerst een keer zonder --post-one, om het startpunt vast te leggen.")
-        choices = [m for m in new_mods(started - 3 * 86400, games) if m["_tsDateAdded"] <= started - DELAY]
-        if not choices:
-            sys.exit("Geen geschikte mod gevonden.")
-        m = random.choice(choices)
-        post(hook, m)
-        state["posted"] = (state["posted"] + [m["_idRow"]])[-1000:]
-        save(state)
+    state = json.loads(STATE.read_text(encoding="utf-8")) if STATE.exists() else {}
+    posted, wait = state.get("posted", []), state.get("last", 0) + INTERVAL - now
+    if wait > 0 and sys.argv[1:2] != ["--post-one"]:
+        print(f"Nog niet aan de beurt, volgende post over {wait // 60} minuten.")
         return
-    mods = [m for m in new_mods(state["since"] - OVERLAP, games) if m["_idRow"] not in state["posted"]]
-    if not first:
-        mods = [m for m in mods if m["_tsDateAdded"] <= started - DELAY]
-    for m in mods:
-        if not first:
-            post(hook, m)
-            time.sleep(1)
-        state["posted"] = (state["posted"] + [m["_idRow"]])[-1000:]
-        save(state)
-    state["since"] = started
-    save(state)
-    print("Startpunt vastgelegd; vanaf nu worden nieuwe mods gepost." if first else f"Klaar, {len(mods)} gepost.")
+    fresh = [m for m in new_mods(now - NEW, games) if m["_idRow"] not in posted and m["_tsDateAdded"] <= now - DELAY]
+    m = fresh[-1] if fresh else old_mod(games, posted)
+    if not m:
+        sys.exit("Geen geschikte mod gevonden.")
+    print("Nieuwe mod" if fresh else "Geen nieuwe mods, dus een oudere")
+    post(hook, m)
+    save({"posted": (posted + [m["_idRow"]])[-20000:], "last": now})
 
 
 if __name__ == "__main__":
