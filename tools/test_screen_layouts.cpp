@@ -158,6 +158,26 @@ int main() {
                 }
             }
 
+    // the Wii Remote's pointer touches the bottom screen where the TV shows it, corner to corner, and nothing elsewhere
+    for (int layout = 0; layout < screens::kTvLayouts; layout++)
+        for (uint32_t tw : {1280u, 1920u}) {
+            const uint32_t th = tw * 9 / 16;
+            screens::Rect b;
+            uint32_t x, y;
+            const bool shown = screens::tv_rect(layout, 1, tw, th, b);
+            if (!shown) {
+                for (uint32_t py = 0; py < th; py += 37)
+                    for (uint32_t px = 0; px < tw; px += 41) CHECK(!screens::tv_touch(layout, px, py, tw, th, x, y), "TV %d touched without the bottom screen", layout);
+                continue;
+            }
+            // a quarter turn puts another of the screen's corners at the rect's own
+            const uint32_t cx = b.turn == 3 ? 319 : 0, cy = b.turn == 1 ? 239 : 0;
+            CHECK(screens::tv_touch(layout, b.x, b.y, tw, th, x, y) && x == cx && y == cy, "TV %d pointer corner %u,%u", layout, x, y);
+            CHECK(screens::tv_touch(layout, b.x + b.w - 1, b.y + b.h - 1, tw, th, x, y) && x == 319 - cx && y == 239 - cy, "TV %d far corner %u,%u", layout, x, y);
+            CHECK(!screens::tv_touch(layout, b.x + b.w, b.y, tw, th, x, y), "TV %d touched right of the bottom screen", layout);
+            if (b.y) CHECK(!screens::tv_touch(layout, b.x, b.y - 1, tw, th, x, y), "TV %d touched above the bottom screen", layout);
+        }
+
     if (failures) {
         printf("%d checks failed\n", failures);
         return 1;

@@ -165,6 +165,23 @@ inline bool pad_rect(int layout, int which, uint32_t dw, uint32_t dh, Rect &r, R
     }
 }
 
+// the Wii Remote's pointer at TV pixel (x, y) as the bottom screen's point (tx, ty) in its 320x240; false where the TV doesn't show the
+// bottom screen there
+inline bool tv_touch(int layout, uint32_t x, uint32_t y, uint32_t tw, uint32_t th, uint32_t &tx, uint32_t &ty) {
+    Rect r;
+    if (!tv_rect(layout, 1, tw, th, r) || x < r.x || x >= r.x + r.w || y < r.y || y >= r.y + r.h) return false;
+    if (r.turn) {  // held like a book: as pad_touch, by the pixel's centre
+        float sx, sy;
+        screen_point(r.turn, (x - r.x + 0.5f) / r.w, (y - r.y + 0.5f) / r.h, sx, sy);
+        tx = std::min((uint32_t)(sx * 320), 319u);
+        ty = std::min((uint32_t)(sy * 240), 239u);
+        return true;
+    }
+    tx = (x - r.x) * 320 / r.w;
+    ty = (y - r.y) * 240 / r.h;
+    return true;
+}
+
 // a touch at GamePad pixel (x, y) as the bottom screen's point (tx, ty) in its 320x240; false where the GamePad doesn't show the bottom screen
 inline bool pad_touch(int layout, uint32_t x, uint32_t y, uint32_t dw, uint32_t dh, uint32_t &tx, uint32_t &ty) {
     Rect r, own;

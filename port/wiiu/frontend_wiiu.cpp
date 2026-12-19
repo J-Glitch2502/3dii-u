@@ -52,6 +52,7 @@
 #include "network_settings.h"
 #include "wup_update_guard.h"
 #include "motion_input.h"
+#include "gc_adapter.h"
 #include "service.h"
 #include "services/services.h"
 #include "settings.h"
@@ -389,6 +390,145 @@ static u32 map_pro(u32 h, bool z_too) {
     return b;
 }
 
+// A Wii Remote, with a Nunchuk or a Classic Controller or alone, as the Pro Controller it stands in for (players asked, 2026-12-17): its
+// buttons in a Pro Controller's bits and its sticks, so map_pro, the menu and the rest take it as they take one. False for a controller
+// that isn't one of these (a Pro Controller, a Balance Board, a guitar).
+// - With a Nunchuk, held upright: the Nunchuk's stick is the Circle Pad, A and B are A and B, 1 and 2 are X and Y, Z and C are L and R.
+// - With a Classic Controller (Pro): its buttons are a Pro Controller's, which share their bits.
+// - Alone, held sideways as for an NES game: the D-pad turned with it, 2 and 1 are A and B, A and B are X and Y.
+// + and - are START and SELECT. Holding both opens the options menu (the left stick's click on the others), which a Wii Remote has no other
+// button for: HOME is the console's. a_touches: its A touches the bottom screen where its pointer is (pointer_to_bottom), and isn't a button.
+static bool remote_as_pro(const KPADStatus &ks, u32 &hold, float &x, float &y, float &rx, float &ry, bool a_touches = false) {
+    const u32 h = ks.hold & ~(a_touches ? (u32)WPAD_BUTTON_A : 0u);
+    hold = 0;
+    x = y = rx = ry = 0;
+    auto map = [&](u32 from, u32 to) { if (h & from) hold |= to; };
+    switch (ks.extensionType) {
+    case WPAD_EXT_NUNCHUK:
+    case WPAD_EXT_MPLUS_NUNCHUK:
+        map(WPAD_BUTTON_UP, WPAD_PRO_BUTTON_UP), map(WPAD_BUTTON_DOWN, WPAD_PRO_BUTTON_DOWN);
+        map(WPAD_BUTTON_LEFT, WPAD_PRO_BUTTON_LEFT), map(WPAD_BUTTON_RIGHT, WPAD_PRO_BUTTON_RIGHT);
+        map(WPAD_BUTTON_A, WPAD_PRO_BUTTON_A), map(WPAD_BUTTON_B, WPAD_PRO_BUTTON_B);
+        map(WPAD_BUTTON_1, WPAD_PRO_BUTTON_X), map(WPAD_BUTTON_2, WPAD_PRO_BUTTON_Y);
+        map(WPAD_BUTTON_Z, WPAD_PRO_BUTTON_L), map(WPAD_BUTTON_C, WPAD_PRO_BUTTON_R);
+        x = ks.nunchuk.stick.x, y = ks.nunchuk.stick.y;
+        break;
+    case WPAD_EXT_CLASSIC:
+    case WPAD_EXT_MPLUS_CLASSIC:
+        hold = ks.classic.hold & ~(u32)WPAD_CLASSIC_BUTTON_HOME;
+        x = ks.classic.leftStick.x, y = ks.classic.leftStick.y;
+        rx = ks.classic.rightStick.x, ry = ks.classic.rightStick.y;
+        break;
+    case WPAD_EXT_CORE:
+    case WPAD_EXT_MPLUS:
+        map(WPAD_BUTTON_UP, WPAD_PRO_BUTTON_LEFT), map(WPAD_BUTTON_DOWN, WPAD_PRO_BUTTON_RIGHT);  // sideways, the D-pad on the left
+        map(WPAD_BUTTON_LEFT, WPAD_PRO_BUTTON_DOWN), map(WPAD_BUTTON_RIGHT, WPAD_PRO_BUTTON_UP);
+        map(WPAD_BUTTON_2, WPAD_PRO_BUTTON_A), map(WPAD_BUTTON_1, WPAD_PRO_BUTTON_B);
+        map(WPAD_BUTTON_A, WPAD_PRO_BUTTON_X), map(WPAD_BUTTON_B, WPAD_PRO_BUTTON_Y);
+        break;
+    default:
+        return false;
+    }
+    if (ks.extensionType != WPAD_EXT_CLASSIC && ks.extensionType != WPAD_EXT_MPLUS_CLASSIC)
+        map(WPAD_BUTTON_PLUS, WPAD_PRO_BUTTON_PLUS), map(WPAD_BUTTON_MINUS, WPAD_PRO_BUTTON_MINUS);
+    constexpr u32 both = WPAD_PRO_BUTTON_PLUS | WPAD_PRO_BUTTON_MINUS;
+    if ((hold & both) == both) hold = (hold & ~both) | WPAD_PRO_BUTTON_STICK_L;
+    return true;
+}
+
+static bool remote_is_remote(const KPADStatus &ks) {
+    switch (ks.extensionType) {
+    case WPAD_EXT_CORE: case WPAD_EXT_NUNCHUK: case WPAD_EXT_CLASSIC:
+    case WPAD_EXT_MPLUS: case WPAD_EXT_MPLUS_NUNCHUK: case WPAD_EXT_MPLUS_CLASSIC:
+        return true;
+    default:
+        return false;
+    }
+}
+
+// A Wii MotionPlus, or a Wii Remote Plus's own, gives the 3DS's gyro: KPAD reads it once asked to, in a mode that keeps the Nunchuk or Classic
+// Controller beside it. Asked again whenever what's plugged into the Wii Remote changes (KPAD then leaves MotionPlus off); a Wii Remote without
+// one just stays as it was.
+static u8 mpls_asked[4] = {0xff, 0xff, 0xff, 0xff};
+static void enable_motion_plus(int ch, u8 ext) {
+    if (ext == WPAD_EXT_MPLUS || ext == WPAD_EXT_MPLUS_NUNCHUK || ext == WPAD_EXT_MPLUS_CLASSIC || ext == mpls_asked[ch]) return;
+    static void *work = [] {
+        void *w = memalign(64, KPADGetMplsWorkSize());
+        if (w) KPADSetMplsWorkarea(w);
+        return w;
+    }();
+    if (!work) return;
+    mpls_asked[ch] = ext;
+    KPADEnableMpls((KPADChan)ch, ext == WPAD_EXT_NUNCHUK ? WPAD_MPLS_MODE_MPLS_NUNCHUK
+                                 : ext == WPAD_EXT_CLASSIC ? WPAD_MPLS_MODE_MPLS_CLASSIC : WPAD_MPLS_MODE_MPLS_ONLY);
+}
+
+// A Wii Remote's motion as the 3DS's (motion_input), turned so the way it's held is the 3DS held up in front of you: upright with a Nunchuk
+// (pointing at the TV), sideways alone (the D-pad on the left). Its accelerometer is in every Wii Remote; the gyro only with MotionPlus
+// (enable_motion_plus), else none. A Wii Remote with a Classic Controller lies aside: false, and the GamePad's motion stays.
+// Axes: KPAD's x right, y out of the pointer end, z out of the buttons' face; the GamePad's x right, y up its screen, z out of its screen.
+static bool remote_motion(const KPADStatus &ks, s16 (&accel)[3], s16 (&gyro)[3]) {
+    struct V { float x, y, z; };
+    const u8 e = ks.extensionType;
+    if (e == WPAD_EXT_CLASSIC || e == WPAD_EXT_MPLUS_CLASSIC) return false;
+    const bool mpls = e == WPAD_EXT_MPLUS || e == WPAD_EXT_MPLUS_NUNCHUK;
+    const V a{ks.acc.x, ks.acc.y, ks.acc.z}, g = mpls ? V{ks.mplus.vel.x, ks.mplus.vel.y, ks.mplus.vel.z} : V{0, 0, 0};
+    const bool sideways = e == WPAD_EXT_CORE || e == WPAD_EXT_MPLUS;
+    auto turn = [&](const V &v) { return sideways ? V{-v.y, v.z, -v.x} : V{v.x, v.z, -v.y}; };
+    wiiu::motion_input(turn(a), turn(g), accel, gyro);
+    return true;
+}
+
+// The Wii Balance Board as the 3DS's gyro, while someone stands on it: leaning turns the 3DS, steadily, as far as one leans, so a game aimed
+// by turning the 3DS (a bow, a camera) is aimed by leaning: left and right turn it left and right, forward and back tilt it down and up.
+// Its tilt (the accelerometer) stays the Wii Remote's or the GamePad's, and a Wii Remote's gyro gives way to it. KPAD never finishes the
+// board's calibration, so its weights are its own uncounted units: only their balance is used, and whether anyone stands on it is judged
+// against the board empty (the least it has read). The sensors: top right, bottom right, top left, bottom left (the power button's side
+// is the bottom). false when nobody stands on it.
+static bool board_gyro(const KPADStatus &ks, s16 (&gyro)[3]) {
+    const double *w = ks.balance.weights;
+    const double total = w[0] + w[1] + w[2] + w[3];
+    static double empty = 1e30, peak = 0;
+    empty = std::min(empty, total);
+    peak = std::max(peak, total);
+    static OSTime last_report;
+    if (OSTicksToMilliseconds(OSGetSystemTime() - last_report) > 5000) {  // for tuning on the console: what it reads
+        last_report = OSGetSystemTime();
+        LOG("[board] total %.1f empty %.1f peak %.1f (%.1f %.1f %.1f %.1f)\n", total, empty, peak, w[0], w[1], w[2], w[3]);
+    }
+    const double load = total - empty;
+    if (peak - empty < 1e-6 || load < 0.3 * (peak - empty) || load <= 0) return false;  // empty, or only stepping on or off
+    // the lean: -1 to 1 each way, past a dead middle where standing still sways
+    auto lean = [](double v) {
+        const double a = std::fabs(v), dead = 0.08, full = 0.5;
+        if (a <= dead) return 0.0;
+        return std::copysign(std::min(1.0, (a - dead) / (full - dead)), v);
+    };
+    const double sideways = lean(((w[0] + w[1]) - (w[2] + w[3])) / load), forward = lean(((w[0] + w[2]) - (w[1] + w[3])) / load);
+    constexpr float turns = 0.4f;  // a full lean: turns per second, as the GamePad's gyro reports them (motion_input)
+    struct V { float x, y, z; };
+    s16 accel[3];
+    wiiu::motion_input(V{0, 0, 0}, V{(float)-forward * turns, (float)-sideways * turns, 0}, accel, gyro);
+    return true;
+}
+
+// A GameCube controller (gc_adapter.h) as a Pro Controller: A, B, X, Y and the D-pad as they are, L and R (pressed or pushed far), START
+// as START, Z as SELECT, the C-stick as the New 3DS's. START and Z together open the options menu, as + and - do on a Wii Remote.
+static u32 gc_as_pro(const gc::Pad &p) {
+    static constexpr struct { u16 from; u32 to; } k_map[] = {
+        {gc::A, WPAD_PRO_BUTTON_A},       {gc::B, WPAD_PRO_BUTTON_B},         {gc::X, WPAD_PRO_BUTTON_X},
+        {gc::Y, WPAD_PRO_BUTTON_Y},       {gc::UP, WPAD_PRO_BUTTON_UP},       {gc::DOWN, WPAD_PRO_BUTTON_DOWN},
+        {gc::LEFT, WPAD_PRO_BUTTON_LEFT}, {gc::RIGHT, WPAD_PRO_BUTTON_RIGHT}, {gc::L, WPAD_PRO_BUTTON_L},
+        {gc::R, WPAD_PRO_BUTTON_R},       {gc::START, WPAD_PRO_BUTTON_PLUS},  {gc::Z, WPAD_PRO_BUTTON_MINUS},
+    };
+    u32 hold = 0;
+    for (const auto &m : k_map)
+        if (p.buttons & m.from) hold |= m.to;
+    constexpr u32 both = WPAD_PRO_BUTTON_PLUS | WPAD_PRO_BUTTON_MINUS;
+    if ((hold & both) == both) hold = (hold & ~both) | WPAD_PRO_BUTTON_STICK_L;
+    return hold;
+}
+
 // Its buttons as the GamePad's for the options menu, keyboard and Mii selector.
 static u32 pro_as_gamepad(u32 t) {
     u32 v = 0;
@@ -481,16 +621,21 @@ static int hid_thread(int, void *) {
     const bool hold_mii_picker = wiiu::debug_flag("hold_mii_picker");  // scripted capture of the picker itself
     // Pro Controllers beside the GamePad: what either holds counts, and the stick pushed further is the circle pad
     KPADInit();
+    wiiu::gc_adapter_start();
     WPADEnableURCC(TRUE);
+    WPADEnableWBC();  // the Wii Balance Board, whose leaning turns the 3DS (board_gyro)
     u32 tick = 0;
     bool touch_was = false, leaving = false;
     VPADStatus st{};
     VPADTouchData cal{};
-    u32 buttons = 0, pad_held = 0, pro_hold[4] = {};
-    float pad_x = 0, pad_y = 0, pro_x[4] = {}, pro_y[4] = {};
-    float pad_rx = 0, pad_ry = 0, pro_rx[4] = {}, pro_ry[4] = {};  // the right sticks: the C-stick
+    // a Pro Controller's buttons, or a Wii Remote's as one (remote_as_pro), for the 4 controller channels; then the 4 ports of a GameCube
+    // adapter (gc_as_pro)
+    constexpr int kSlots = 8;
+    u32 buttons = 0, pad_held = 0, pro_hold[kSlots] = {};
+    float pad_x = 0, pad_y = 0, pro_x[kSlots] = {}, pro_y[kSlots] = {};
+    float pad_rx = 0, pad_ry = 0, pro_rx[kSlots] = {}, pro_ry[kSlots] = {};  // the right sticks: the C-stick
     s16 cx = 0, cy = 0;
-    bool touch = false;
+    bool touch = false, remote_touching = false;  // remote_touching: the touch is the Wii Remote pointer's (pointer_to_bottom)
     u16 tx = 0, ty = 0;
     u16 network_px=0,network_py=0;
     bool network_touch=false;
@@ -500,6 +645,9 @@ static int hid_thread(int, void *) {
         float network_ry = pad_ry;
         bool tap = false;  // a touch on the GamePad began, at px, py
         u16 px = 0, py = 0;
+        bool pad_motion = false;  // a fresh GamePad sample: its motion, unless a Wii Remote's is used (remote_motion)
+        s16 pad_accel[3] = {}, pad_gyro[3] = {};
+        if (remote_touching) touch = false;  // last time's touch by the pointer: the GamePad's own reading or the pointer's anew
         VPADReadError err = VPAD_READ_SUCCESS;
         VPADRead(VPAD_CHAN_0, &st, 1, &err);
         gamepad_there = err != VPAD_READ_INVALID_CONTROLLER;
@@ -523,7 +671,9 @@ static int hid_thread(int, void *) {
             pad_y = st.leftStick.y;
             s16 accel[3], gyro[3];
             wiiu::motion_input(st.accelerometer.acc, st.gyro, accel, gyro);
-            kernel::hid_motion(accel, gyro);
+            memcpy(pad_accel, accel, sizeof accel);
+            memcpy(pad_gyro, gyro, sizeof gyro);
+            pad_motion = true;
             touch = false;
             bool down = false;
             if (st.tpNormal.touched && !st.tpNormal.validity) {
@@ -541,6 +691,10 @@ static int hid_thread(int, void *) {
         const bool z_too = !kernel::extra_pad_connected();
         buttons = map_buttons(pad_held, z_too);
         float sx = pad_x, sy = pad_y;
+        bool pointed = false, remote_touch = false, moved = false, leaned = false;
+        s16 board_turn[3] = {};
+        u16 touch_x = 0, touch_y = 0;
+        s16 remote_accel[3] = {}, remote_gyro[3] = {};
         for (int ch = 0; ch < 4; ch++) {
             KPADStatus ks{};
             KPADError kerr = KPAD_ERROR_OK;
@@ -555,6 +709,27 @@ static int hid_thread(int, void *) {
                 const u32 down = pro_as_gamepad(ks.pro.trigger);
                 presses |= down;
                 toggle_menu |= overlay_pressed(down, pro_as_gamepad(pro_hold[ch]));
+            } else if (u32 hold; read && remote_is_remote(ks)) {
+                enable_motion_plus(ch, ks.extensionType);
+                // the first Wii Remote that sees the sensor bar points; its A touches where it points at the bottom screen on the TV
+                u16 ptx = 0, pty = 0;
+                const bool on_bottom = !pointed && ks.posValid > 0 && wiiu::pointer_to_bottom(true, ks.pos.x, ks.pos.y, ptx, pty);
+                pointed |= ks.posValid > 0;
+                // an A that began as a touch stays one until it's let go, wherever the pointer goes meanwhile: never the game's A halfway
+                static bool a_touching[4];
+                a_touching[ch] = (ks.hold & WPAD_BUTTON_A) && (a_touching[ch] || on_bottom);
+                if (a_touching[ch] && on_bottom && !touch) remote_touch = true, touch_x = ptx, touch_y = pty;
+                remote_as_pro(ks, hold, pro_x[ch], pro_y[ch], pro_rx[ch], pro_ry[ch], a_touching[ch] || on_bottom);
+                if (!moved) moved = remote_motion(ks, remote_accel, remote_gyro);
+                const u32 down = pro_as_gamepad(hold & ~pro_hold[ch]);  // (KPAD's trigger is in the Wii Remote's own bits)
+                pro_hold[ch] = hold;
+                if(std::abs(pro_ry[ch])>std::abs(network_ry))network_ry=pro_ry[ch];
+                presses |= down;
+                toggle_menu |= overlay_pressed(down, pro_as_gamepad(hold));
+            } else if (read && ks.extensionType == WPAD_EXT_BALANCE_BOARD) {
+                pro_hold[ch] = 0;
+                pro_x[ch] = pro_y[ch] = pro_rx[ch] = pro_ry[ch] = 0;
+                if (!leaned) leaned = board_gyro(ks, board_turn);
             } else if (read || kerr == KPAD_ERROR_INVALID_CONTROLLER) {  // another kind of controller there, or none
                 pro_hold[ch] = 0;
                 pro_x[ch] = pro_y[ch] = pro_rx[ch] = pro_ry[ch] = 0;
@@ -565,9 +740,28 @@ static int hid_thread(int, void *) {
                 sy = pro_y[ch];
             }
         }
+        for (int port = 0; port < 4; port++) {  // a GameCube adapter's controllers, as Pro Controllers
+            const int i = 4 + port;
+            gc::Pad gp;
+            const u32 hold = wiiu::gc_pad(port, gp) ? gc_as_pro(gp) : 0;
+            const u32 down = pro_as_gamepad(hold & ~pro_hold[i]);
+            pro_hold[i] = hold;
+            pro_x[i] = gp.x, pro_y[i] = gp.y, pro_rx[i] = gp.cx, pro_ry[i] = gp.cy;
+            presses |= down;
+            toggle_menu |= overlay_pressed(down, pro_as_gamepad(hold));
+            buttons |= map_pro(hold, z_too);
+            if (std::fabs(pro_x[i]) + std::fabs(pro_y[i]) > std::fabs(sx) + std::fabs(sy)) sx = pro_x[i], sy = pro_y[i];
+        }
+        if (!pointed) wiiu::pointer_to_bottom(false, 0, 0, touch_x, touch_y);  // no cursor
+        remote_touching = remote_touch;
+        if (remote_touch) touch = true, tx = touch_x, ty = touch_y;
+        // a Wii Remote in the hand moves the 3DS, not a GamePad left lying; someone on the Balance Board turns it, the tilt staying the hand's
+        s16 *accel = moved ? remote_accel : pad_accel, *gyro = moved ? remote_gyro : pad_gyro;
+        if (leaned) gyro = board_turn;
+        if (moved || pad_motion || leaned) kernel::hid_motion(*(s16(*)[3])accel, *(s16(*)[3])gyro);
         float rx = pad_rx, ry = pad_ry;
         bool zl = pad_held & VPAD_BUTTON_ZL, zr = pad_held & VPAD_BUTTON_ZR, r = pad_held & VPAD_BUTTON_R;
-        for (int ch = 0; ch < 4; ch++) {
+        for (int ch = 0; ch < kSlots; ch++) {
             if (std::fabs(pro_rx[ch]) + std::fabs(pro_ry[ch]) > std::fabs(rx) + std::fabs(ry)) {
                 rx = pro_rx[ch];
                 ry = pro_ry[ch];
