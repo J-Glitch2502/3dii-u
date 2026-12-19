@@ -1,0 +1,9 @@
+# Tags van het Discord-forum mods-sharing: <tag-id> <naam zoals in bot.py>
+# Een tag die hier ontbreekt, geeft de bot niet. Na verwijderen en opnieuw maken in Discord is het id anders.
+1583867412741230622 Textures
+1583867452893302954 Characters
+1583867499215061196 Levels & Tracks
+1583867536296906874 Music & Sound
+1583867576369414296 Gameplay
+1583878702863753236 Translation
+1583867701154291772 Untested
