@@ -12,7 +12,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 STATE = Path(os.environ.get("GAMEBANANA_STATE") or HERE / "state.json")
-WEBHOOK, GAMES = HERE / "webhook.txt", HERE / "games_3ds.txt"
+WEBHOOK, GAMES, TAGS = HERE / "webhook.txt", HERE / "games_3ds.txt", HERE / "tags.txt"
 API = "https://gamebanana.com/apiv11/Mod/Index?_nPage={}&_nPerpage=50&_sSort=Generic_Newest"
 OVERLAP = 6 * 3600   # opnieuw bekijken: mods die iets later zichtbaar worden
 DELAY = 3600         # pas na een uur posten, zodat een label voor 18+ nog kan volgen
@@ -20,7 +20,22 @@ MAX_PAGES = 200      # ongeveer 3 weken aan mods
 HEADERS = {"User-Agent": "gamebanana-3ds-feed/1.0", "Content-Type": "application/json"}
 
 # Vangnet voor NSFW-mods zonder label ("Naked Snake" is een personage).
-NSFW = re.compile(r"\b(nsfw|nudes?|nudity|naked(?! snake)|topless|hentai|ecchi|porn\w*|lewds?|sex|sexy|sexual|r-?18)\b|\b18\+", re.I)
+NSFW = re.compile(r"\b(nsfw|nudes?|nudity|naked(?! snake)|topless|uncensor\w*|hentai|ecchi|porn\w*|lewds?|sex|sexy|sexual|r-?18)\b|\b18\+", re.I)
+
+# Soort mod -> forumtag. De eerste regel die past wint; "titel" kijkt ook naar de naam van de mod.
+KINDS = [
+    # Ook een taal in de titel telt, behalve bij stemmen ("Japanese Voice") en de meme "Italian Brainrot".
+    ("Translation", "titel", r"translat|tradu[cçz]|localization|übersetzung|перевод|русификатор|\b(yama|undub"
+     r"|pt-?br|español|espanol|castellano|català|português|portugues|français|francais|deutsch|italiano|nederlands"
+     r"|polski|türkçe|turkce|русский|українська|(spanish|portuguese|brazilian|french|german|italian|dutch|russian"
+     r"|ukrainian|turkish|arabic|chinese|korean|vietnamese|indonesian|catalan)(?! (voice|brainrot|dub)))\b"),
+    ("Music & Sound", "titel", r"\b(music|sounds?|audio|voices?|songs?|soundtrack|ost|bgm|covers?)\b"),
+    ("Textures", "titel", r"\btextures?\b"),
+    ("Levels & Tracks", "soort", r"\b(maps?|tracks?|levels?|stages?|courses?|public works|house)\b"),
+    ("Textures", "soort", r"texture|\b(huds?|guis?|ui|effects|items?|clothes|hats?|wig|karts?|wings|flowers|portraits)\b"),
+    ("Characters", "soort", r"\b(skins?|characters?|villagers?)\b"),
+    ("Gameplay", "soort", r"code|gameplay|mechanics|quality of life|animations?"),
+]
 
 
 def request(url, body=None):
@@ -45,6 +60,22 @@ def request(url, body=None):
 def load_games():
     lines = (l.strip() for l in GAMES.read_text(encoding="utf-8").splitlines())
     return {int(l.split()[0]) for l in lines if l and not l.startswith("#")}
+
+
+def load_tags():
+    """Forumtags uit tags.txt: {naam: id}."""
+    if not TAGS.exists():
+        return {}
+    lines = (l.split(maxsplit=1) for l in TAGS.read_text(encoding="utf-8-sig").splitlines())
+    return {l[1].strip(): l[0] for l in lines if len(l) == 2 and l[0].isdigit()}
+
+
+def tag_names(m):
+    category = " ".join((m.get(k) or {}).get("_sName") or "" for k in ("_aRootCategory", "_aSubCategory"))
+    for name, where, pattern in KINDS:
+        if re.search(pattern, f"{category} {m['_sName']}" if where == "titel" else category, re.I):
+            return [name, "Untested"]
+    return ["Untested"]
 
 
 def new_mods(since, games):
@@ -92,8 +123,18 @@ def post(hook, m):
     body = message(m)
     if "thread_id=" not in hook:
         body["thread_name"] = f"{m['_aGame']['_sName']} | {m['_sName']}"[:100]
+        tags = load_tags()
+        body["applied_tags"] = [tags[n] for n in tag_names(m) if n in tags]
     # wait=true: Discord antwoordt pas als het bericht er echt staat, en meldt anders een fout.
-    request(hook + ("&" if "?" in hook else "?") + "wait=true", body)
+    url = hook + ("&" if "?" in hook else "?") + "wait=true"
+    try:
+        request(url, body)
+    except urllib.error.HTTPError as e:
+        # Bijvoorbeeld een verwijderde tag: dan liever zonder tags dan helemaal niet.
+        if e.code != 400 or not body.get("applied_tags"):
+            raise
+        print("Let op: Discord weigert de tags, controleer tags.txt.")
+        request(url, {**body, "applied_tags": []})
     print("Gepost:", m["_sName"], m["_sProfileUrl"])
 
 
@@ -110,7 +151,7 @@ def main():
         days = float(sys.argv[2]) if len(sys.argv) > 2 else 3
         mods = new_mods(time.time() - days * 86400, games)
         for m in mods:
-            print(f"[{m['_aGame']['_sName']}] {m['_sName']}  {m['_sProfileUrl']}")
+            print(f"[{m['_aGame']['_sName']}] {m['_sName']}  {m['_sProfileUrl']}  {', '.join(tag_names(m))}")
         print(f"{len(mods)} 3DS-mods in {days:g} dagen (niets gepost)")
         return
     hook = os.environ.get("GAMEBANANA_WEBHOOK", "").strip()
