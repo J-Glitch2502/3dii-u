@@ -4219,6 +4219,11 @@ void present() {
     publish_draw_trace();
     st_flips++;
     if (st_flips == 1) OSReport("[3dii-u startup] first GPU present submitted\n");
+    if (wiiu::heap_low.load(std::memory_order_acquire)) {  // an allocation found the heap full and spent the reserve (wiiu.h)
+        LOG("[gx2] the heap ran out: emptying the caches\n");
+        relieve_memory(8u << 20);
+        wiiu::heap_relieved();
+    }
     use_counter++;
     texpack::flip(st_flips, draw_done);
     turn_budget = TURN_BYTES;
@@ -7441,6 +7446,7 @@ void gfx_reacquire() {
 
 void gfx_note_busy(u32 us) { gpu_busy_us = gpu_busy_us + us; }
 
+void gfx_relieve_heap() { gpu::relieve_memory(8u << 20); }
 u64 gfx_flips() { return st_flips; }
 
 // (net thread) a switch from the PC, from now on
@@ -7574,6 +7580,11 @@ static void write_report() {
             (u32)(vtx_cache_size >> 10), (u32)(vtx_retired.size()), (u32)(surf >> 10), (u32)surfaces.size());
         LOG("[renderer-memory] texture budget %u KB, recovery calls %u, texture retries %u, budget drops %u\n",
             (u32)(texture_memory_budget >> 10), memory_recovery_calls, memory_texture_retries, memory_budget_drops);
+        {  // what is left of the heap that operator new and the caches share (wiiu.h heap_low)
+            const MEMHeapHandle h = MEMGetBaseHeapHandle(MEM_BASE_HEAP_MEM2);
+            LOG("[heap] MEM2 free %u KB, largest block %u KB, reserve spent %u\n", (u32)(MEMGetTotalFreeSizeForExpHeap(h) >> 10),
+                (u32)(MEMGetAllocatableSizeForExpHeapEx(h, 64) >> 10), (u32)wiiu::heap_low.load());
+        }
         LOG("[vertex-memory] failed cache allocations %llu, %llu KB streamed after allocation failure\n",
             (unsigned long long)st_vtx_alloc_failures, (unsigned long long)(st_vtx_failed_bytes >> 10));
         // vertices the CPU shaded instead of the GPU, by why (vertex.cpp)

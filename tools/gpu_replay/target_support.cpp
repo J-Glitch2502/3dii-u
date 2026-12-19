@@ -66,6 +66,8 @@ void host_free(void *pointer) { free(pointer); }
 
 namespace wiiu {
 volatile u32 last_vs, last_ps;
+std::atomic<bool> heap_low;  // (frontend_wiiu.cpp's new handler on a console; a replay never sets it)
+void heap_relieved() { heap_low = false; }
 volatile bool settings_due;
 const std::string &data_dir() { static const std::string path = "fs:/vol/save/common"; return path; }
 void fs_begin(u32) {}
