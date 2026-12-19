@@ -4,6 +4,21 @@
 3Dii U Builder turns your own 3DS game dumps into games you install on your Wii U. There's nothing else to install: this folder is the whole program.
 
 
+NEW IN 2.3
+
+- Wii Remotes and GameCube controllers. Play with a Wii Remote, alone or with a Nunchuk or Classic Controller, or with GameCube
+  controllers on Nintendo's adapter for the Wii U. Point a Wii Remote at the bottom screen on the TV and press A to touch it.
+  Tilting it moves the 3DS, and so does leaning on a Wii Balance Board. The in-game menu opens with + and - together on a Wii Remote,
+  and with START and Z together on a GameCube controller.
+- More screen layouts. On the GamePad: one large screen with the other small beside it, the touch screen stretched to fill the
+  GamePad, and both screens turned like a book. The TV has the book layouts too.
+- Get logs. Beside your Wii U's address, this button copies your games' logs and crash reports from the console to your PC.
+- When a game's memory fills up it makes room and keeps playing, where it used to stop with "Out of memory".
+- The Single Screen Experience mod for Ocarina of Time 3D now builds, with its character and environment shadows. It has been played
+  in Cemu; its final version hasn't been checked on a Wii U.
+- Build your games again to get these changes in them.
+
+
 NEW IN 2.2
 
 - Mac source support. Compile 3Dii U Builder from source on Apple silicon Macs (M1 or newer) with macOS 13 or later.

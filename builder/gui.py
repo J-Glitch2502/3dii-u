@@ -212,22 +212,18 @@ LIBRARY_FILTERS = ('all', 'favorites', 'plays', 'built', 'notbuilt', 'outdated')
 COLOR_THEMES = ('default', 'ocean', 'forest', 'sunset', 'berry', 'console', 'handheld')
 # What's new: shown once, after an update, to a player who used an earlier version (never on a first start, which has the setup wizard).
 # English here; each window translates it (lang/<code>.json). 'cs': only in the C# window, the one it is about.
-NEWS_VERSION = '2.2.0'
+NEWS_VERSION = '2.3.0'
 NEWS = (
-    ('', 'Mac source support',
-     'Build 3Dii U Builder from source on Apple silicon Macs (M1 or newer) with macOS 13 or later. Mac downloads will be listed on the releases page when available.'),
-    ('', 'Mods',
-     "Give a game mods in its Mods section: for Luma3DS, Azahar or Citra, loose game files, .xdelta patches and texture packs. A mod's code is recompiled with the game. Compatibility and performance depend on the game and mod."),
-    ('', 'Mods from GameBanana',
-     "Under More mods, find a game's mods on GameBanana and download them straight into its list."),
-    ('', 'Mods for your version',
-     'A mod with a folder for each version of the game gets the right one, and the Builder warns when a mod was made for another version.'),
-    ('', 'The Wii U keyboard',
-     "When a game asks for text, it now opens the Wii U's own keyboard. The GamePad overlay can still be chosen in the game's menu."),
-    ('', 'Start-up sound',
-     "A game's start-up sound now plays as it starts, on the Wii U and in Cemu."),
-    ('', 'Game menu button',
-     'The game menu opens with a click of the left stick, so ZL+ZR stays with the game (drifting in Mario Kart 7). ZL+ZR can still be chosen in Settings.'),
+    ('', 'Wii Remote and GameCube controllers',
+     "Play with a Wii Remote, alone or with a Nunchuk or Classic Controller, or with GameCube controllers on Nintendo's adapter. A Wii Remote's pointer touches the bottom screen on the TV. Tilting it, or leaning on a Wii Balance Board, moves the 3DS."),
+    ('', 'More screen layouts',
+     'New GamePad layouts: one large screen with the other small beside it, the touch screen stretched to fill the GamePad, and both screens turned like a book. The TV can show the book layouts too.'),
+    ('', 'Logs from your Wii U',
+     "Get logs, beside your Wii U's address, copies your games' logs and crash reports from the console to your PC, ready to send with a report."),
+    ('', "When a game's memory fills up",
+     'The game now makes room and keeps playing, where it used to stop with "Out of memory". Build your games again to get this and the new controllers.'),
+    ('', 'Single screen mod for Ocarina of Time 3D',
+     'The Single Screen Experience mod now builds, with its character and environment shadows. It has been played in Cemu; tell us how it runs on your Wii U.'),
 )
 COMPAT_URL = 'https://raw.githubusercontent.com/J-Glitch2502/3dii-u/main/builder/compat.json'
 HISTORY_MAX = 40  # builds the Builds page remembers, besides each game's last one (trim_history)
