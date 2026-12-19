@@ -14,8 +14,12 @@ STATE = Path(os.environ.get("GAMEBANANA_STATE") or HERE / "state.json")
 WEBHOOK, GAMES = HERE / "webhook.txt", HERE / "games_3ds.txt"
 API = "https://gamebanana.com/apiv11/Mod/Index?_nPage={}&_nPerpage=50&_sSort=Generic_Newest"
 OVERLAP = 6 * 3600   # opnieuw bekijken: mods die iets later zichtbaar worden
+DELAY = 3600         # pas na een uur posten, zodat een label voor 18+ nog kan volgen
 MAX_PAGES = 200      # ongeveer 3 weken aan mods
 HEADERS = {"User-Agent": "gamebanana-3ds-feed/1.0", "Content-Type": "application/json"}
+
+# Vangnet voor NSFW-mods zonder label ("Naked Snake" is een personage).
+NSFW = re.compile(r"\b(nsfw|nudes?|nudity|naked(?! snake)|topless|hentai|ecchi|porn\w*|lewds?|sex|sexy|sexual|r-?18)\b|\b18\+", re.I)
 
 
 def request(url, body=None):
@@ -50,8 +54,9 @@ def new_mods(since, games):
         for m in records:
             game = m.get("_aGame") or {}
             is_3ds = game.get("_idRow") in games or re.search(r"\b3ds\b", game.get("_sName", ""), re.I)
-            # "hide" = door GameBanana verborgen (meestal 18+)
-            if is_3ds and m["_tsDateAdded"] >= since and m.get("_sInitialVisibility") != "hide":
+            # GameBanana zet mods met naakt of seks op "warn" of "hide", nooit op "show".
+            safe = m.get("_sInitialVisibility") == "show" and not NSFW.search(m["_sName"])
+            if is_3ds and safe and m["_tsDateAdded"] >= since:
                 found[m["_idRow"]] = m
         if not records or records[-1]["_tsDateAdded"] < since:
             break
@@ -77,7 +82,7 @@ def message(m):
     if category:
         embed["description"] = category
     images = (m.get("_aPreviewMedia") or {}).get("_aImages") or []
-    if images and m.get("_sInitialVisibility") == "show":
+    if images:
         embed["image"] = {"url": f"{images[0]['_sBaseUrl']}/{images[0].get('_sFile530') or images[0]['_sFile']}"}
     return {"username": "GameBanana 3DS", "embeds": [embed], "allowed_mentions": {"parse": []}}
 
@@ -107,6 +112,8 @@ def main():
     first = not STATE.exists()
     state = {"since": started, "posted": []} if first else json.loads(STATE.read_text(encoding="utf-8"))
     mods = [m for m in new_mods(state["since"] - OVERLAP, games) if m["_idRow"] not in state["posted"]]
+    if not first:
+        mods = [m for m in mods if m["_tsDateAdded"] <= started - DELAY]
     for m in mods:
         if not first:
             body = message(m)
