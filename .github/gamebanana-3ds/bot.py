@@ -16,8 +16,9 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 STATE = Path(os.environ.get("GAMEBANANA_STATE") or HERE / "state.json")
 WEBHOOK, GAMES, TAGS = HERE / "webhook.txt", HERE / "games_3ds.txt", HERE / "tags.txt"
-API = "https://gamebanana.com/apiv11/Mod/Index?_nPage={}&_nPerpage=50&_sSort=Generic_Newest"
-POPULAR = "https://gamebanana.com/apiv11/Mod/Index?_nPage=1&_nPerpage=50&_sSort=Generic_MostLiked&_aFilters%5BGeneric_Game%5D={}"
+SITE = "https://gamebanana.com/apiv11/"
+API = SITE + "Mod/Index?_nPage={}&_nPerpage=50&_sSort=Generic_Newest"
+POPULAR = SITE + "Mod/Index?_nPage=1&_nPerpage=50&_sSort=Generic_MostLiked&_aFilters%5BGeneric_Game%5D={}"
 INTERVAL = 235 * 60  # tijd tussen twee posts; met een run per kwartier wordt dat 4 uur, dus 6 per dag
 NEW = 3 * 86400      # zo lang telt een mod als nieuw
 DELAY = 3600         # pas na een uur posten, zodat een label voor 18+ nog kan volgen
@@ -41,6 +42,10 @@ KINDS = [
     ("Characters", "soort", r"\b(skins?|characters?|villagers?)\b"),
     ("Gameplay", "soort", r"code|gameplay|mechanics|quality of life|animations?"),
 ]
+
+MARIO_KART_7 = 5955
+# "Non-replacer" is een extra personage, en dat kan alleen met CTGP-7.
+CTGP = re.compile(r"ctgp|ctpg|chpack|non-?\s?replacer|mystuff", re.I)
 
 
 def request(url, body=None):
@@ -88,6 +93,22 @@ def is_safe(m):
     return m.get("_sInitialVisibility") == "show" and not NSFW.search(m["_sName"])
 
 
+def needs_ctgp(m):
+    """Mods voor CTGP-7 (Mario Kart 7) werken niet met 3Dii U. Vaak staat dat niet in de titel, wel in de tekst of de zip."""
+    if m["_aGame"]["_idRow"] != MARIO_KART_7:
+        return False
+    try:
+        page = request(f"{SITE}Mod/{m['_idRow']}/ProfilePage")
+        about = [m["_sName"], m.get("_aRootCategory"), m.get("_aSubCategory")]
+        about += [page.get(k) for k in ("_sDescription", "_sText", "_aFiles", "_aTags", "_aRequirements")]
+        if CTGP.search(json.dumps(about, ensure_ascii=False)):
+            return True
+        files = [request(f"{SITE}File/{f['_idRow']}") for f in page.get("_aFiles") or []]
+        return bool(CTGP.search(json.dumps([f.get("_aArchiveFileTree") for f in files], ensure_ascii=False)))
+    except urllib.error.HTTPError:
+        return True  # niet te controleren, dus liever een andere mod
+
+
 def new_mods(since, games):
     """3DS-mods toegevoegd na `since`, oudste eerst."""
     found = {}
@@ -113,8 +134,11 @@ def old_mod(games, posted):
         pool = []
         for game in ids[start:start + 8]:
             pool += [m for m in request(POPULAR.format(game))["_aRecords"] if is_safe(m) and m["_idRow"] not in posted]
-        if pool:
-            return random.choices(pool, [(m.get("_nLikeCount") or 0) + 1 for m in pool])[0]
+        while pool:
+            m = random.choices(pool, [(m.get("_nLikeCount") or 0) + 1 for m in pool])[0]
+            if not needs_ctgp(m):
+                return m
+            pool.remove(m)
 
 
 def message(m):
@@ -170,7 +194,7 @@ def main():
         days = float(sys.argv[2]) if len(sys.argv) > 2 else 3
         mods = new_mods(now - days * 86400, games)
         for m in mods + [old_mod(games, []) for _ in range(3)]:
-            print(f"[{m['_aGame']['_sName']}] {m['_sName']}  {m['_sProfileUrl']}  {', '.join(tag_names(m))}")
+            print(f"[{m['_aGame']['_sName']}] {m['_sName']}  {m['_sProfileUrl']}  {', '.join(tag_names(m))}{'  (CTGP-7, overgeslagen)' if needs_ctgp(m) else ''}")
         print(f"{len(mods)} 3DS-mods in {days:g} dagen, plus 3 oudere (niets gepost)")
         return
     hook = os.environ.get("GAMEBANANA_WEBHOOK", "").strip()
@@ -184,10 +208,11 @@ def main():
         print(f"Nog niet aan de beurt, volgende post over {wait // 60} minuten.")
         return
     fresh = [m for m in new_mods(now - NEW, games) if m["_idRow"] not in posted and m["_tsDateAdded"] <= now - DELAY]
-    m = fresh[-1] if fresh else old_mod(games, posted)
+    new = next((m for m in reversed(fresh) if not needs_ctgp(m)), None)
+    m = new or old_mod(games, posted)
     if not m:
         sys.exit("Geen geschikte mod gevonden.")
-    print("Nieuwe mod" if fresh else "Geen nieuwe mods, dus een oudere")
+    print("Nieuwe mod" if new else "Geen nieuwe mods, dus een oudere")
     post(hook, m)
     save({"posted": (posted + [m["_idRow"]])[-20000:], "last": now})
 
