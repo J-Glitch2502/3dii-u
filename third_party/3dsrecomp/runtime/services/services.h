@@ -15,6 +15,9 @@ extern int g_host_my_mii;  // the current account's, or -1
 bool mii_3ds(const std::array<u8, 0x60> &host, std::array<u8, 0x60> &out);  // false: not a usable Mii
 const std::vector<std::array<u8, 0x60>> &console_miis(int *mine);  // the ones a game can take, each once; mine: the current account's number among them, or -1
 int mii_maker_place(u32 n);            // where the nth of console_miis() lies in the game's Mii Maker database (fs.cpp), or -1: no place was free
+int mii_maker_keep(u32 n);             // the same, for one the player picked: past the automatic import it is given a free place now
+// what else the game's Mii Maker holds (made in a game, or from a 3DS's own database), with the place of each
+std::vector<std::pair<int, std::array<u8, 0x60>>> mii_maker_others();
 std::array<u8, 0x60> console_mii(u32 n);  // the nth of console_miis(), as a game reads it: where its Mii Maker has it, and its checksum
 std::array<u8, 0x60> player_mii();     // the current account's Mii, or a stand-in "Mario" when it has no usable one
 u16 mii_crc16(const u8 *p, size_t n);  // CRC-16/XMODEM, as Mii data and Mii Maker's database use

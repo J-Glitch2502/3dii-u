@@ -204,12 +204,16 @@ static bool swkbd_run(u32 id, std::vector<u8> &cfg, ObjPtr mem) {
     return false;
 }
 
-// The game's MiiSelectorConf, held until the player picks a console Mii or cancels.
-// The 3DS whitelist addresses 100 database slots. An unrestricted request can also select the Wii U's extra Miis.
+// The game's MiiSelectorConf, held until the player picks a Mii or cancels. The list is the console's Miis and whatever else the game's Mii
+// Maker holds. The 3DS whitelist addresses 100 database slots. An unrestricted request can also select the Wii U's extra Miis.
 namespace {
+struct MiiRow {
+    int console;                // which of console_miis(), or -1: one only the game's Mii Maker has
+    std::array<u8, 0x60> data;  // that one
+};
 std::mutex mii_m;  // guards the immutable request published to the port
 std::shared_ptr<const mii_select::Request> mii_req;
-std::vector<u32> mii_rows;  // the list's rows: which of console_miis() each is
+std::vector<MiiRow> mii_rows;  // the list's rows
 u32 mii_wait_id = 0;
 }  // namespace
 
@@ -219,7 +223,8 @@ static void mii_select_run(u32 id, const std::vector<u8> &cfg) {
     const bool show = mii_select_shown();
     const u8 *allowed = cfg.size() >= 0xFE ? cfg.data() + 0x9A : nullptr;
     const bool all_allowed = !allowed || std::all_of(allowed, allowed + 100, [](u8 flag) { return flag != 0; });
-    if ((!show && all_allowed) || miis.empty() || cfg.size() < 0x94) {
+    const auto others = mii_maker_others();
+    if ((!show && all_allowed) || (miis.empty() && others.empty()) || cfg.size() < 0x94) {
         LOG("[apt] Mii selector: returning the player's Mii\n");
         const auto mii = player_mii();
         send_parameter({id, 0x300, 10, nullptr, mii_selector_result(&mii)});
@@ -229,44 +234,50 @@ static void mii_select_run(u32 id, const std::vector<u8> &cfg) {
     std::u16string title;
     for (size_t o = 0x08; o + 1 < 0x88 && (cfg[o] | cfg[o + 1]); o += 2) title += (char16_t)(cfg[o] | cfg[o + 1] << 8);
     r.title = utf8(title);
-    std::vector<int> slots(miis.size());
-    std::vector<u32> rows;
-    rows.reserve(miis.size());
-    for (u32 i = 0; i < miis.size(); i++) {
-        const int slot = slots[i] = mii_maker_place(i);
-        if (all_allowed || (slot >= 0 && slot < 100 && allowed[slot])) rows.push_back(i);
-    }
-    if (rows.empty()) {
+    struct Row { int slot, console; const std::array<u8, 0x60> *mii; };
+    std::vector<Row> rows;
+    rows.reserve(miis.size() + others.size());
+    const auto add = [&](int slot, int console, const std::array<u8, 0x60> &mii) {
+        if (all_allowed || (slot >= 0 && slot < 100 && allowed[slot])) rows.push_back({slot, console, &mii});
+    };
+    for (u32 i = 0; i < miis.size(); i++) add(mii_maker_place(i), (int)i, miis[i]);
+    for (const auto &[slot, mii] : others) add(slot, -1, mii);
+    if (rows.empty()) LOG("[apt] Mii selector: the game takes none of the %zu Miis\n", miis.size() + others.size());
+    if (rows.empty() && !show) {
         send_parameter({id, 0x300, 10, nullptr, mii_selector_result(nullptr)});
         return;
     }
     // Bounded guest database order first, followed by overflow in console order.
-    const auto place = [&](u32 i) { return slots[i] < 0 ? INT_MAX : slots[i]; };
-    std::stable_sort(rows.begin(), rows.end(), [&](u32 a, u32 b) { return place(a) < place(b); });
+    const auto place = [](const Row &row) { return row.slot < 0 ? INT_MAX : row.slot; };
+    std::stable_sort(rows.begin(), rows.end(), [&](const Row &a, const Row &b) { return place(a) < place(b); });
     const u32 first = cfg[0x90] | cfg[0x91] << 8 | cfg[0x92] << 16 | (u32)cfg[0x93] << 24;
     std::vector<int> places;
     places.reserve(rows.size());
-    for (const u32 i : rows) places.push_back(slots[i]);
-    const auto own = std::find(rows.begin(), rows.end(), (u32)personal);
+    for (const auto &row : rows) places.push_back(row.slot);
+    const auto own = std::find_if(rows.begin(), rows.end(), [&](const Row &row) { return row.console >= 0 && row.console == personal; });
     r.initial = mii_select::initial_row(places, first, (int)(own - rows.begin()));
     if (!show) {
-        const auto mii = console_mii(rows[r.initial]);
+        const Row &row = rows[r.initial];
+        const auto mii = row.console >= 0 ? console_mii((u32)row.console) : *row.mii;
         send_parameter({id, 0x300, 10, nullptr, mii_selector_result(&mii)});
         return;
     }
+    std::vector<MiiRow> held;
+    held.reserve(rows.size());
     r.entries.reserve(rows.size());
-    for (const u32 i : rows) {
-        const auto &m = miis[i];
+    for (const auto &row : rows) {
+        const auto &m = *row.mii;
         std::u16string name;
         for (size_t o = 0x1A; o < 0x2E && (m[o] | m[o + 1]); o += 2) name += (char16_t)(m[o] | m[o + 1] << 8);
         r.entries.push_back({utf8(name), m});
+        held.push_back({row.console, m});
     }
-    r.can_cancel = cfg[0] != 0;
+    r.can_cancel = cfg[0] != 0 || rows.empty();  // an empty list can only be left
     LOG("[apt] Mii selector: waiting for the player (%zu Miis, \"%s\")\n", rows.size(), r.title.c_str());
     mii_wait_id = id;
-    mii_rows = std::move(rows);
     auto request = std::make_shared<const mii_select::Request>(std::move(r));
     std::lock_guard<std::mutex> g(mii_m);
+    mii_rows = std::move(held);
     mii_req = std::move(request);
 }
 
@@ -323,7 +334,7 @@ void mii_select::finish(const Request &request, int index) {
     using namespace kernel;
     Lock lk(kmutex);
     std::string name;
-    int mii = -1;  // which of console_miis()
+    MiiRow mii{-1, {}};
     {
         std::lock_guard<std::mutex> g(mii_m);
         if (mii_req.get() != &request || index < -1 ||
@@ -332,14 +343,15 @@ void mii_select::finish(const Request &request, int index) {
         mii_req.reset();
         if (index >= 0) {
             name = request.entries[index].name;
-            mii = (int)mii_rows[index];
+            mii = mii_rows[index];
         }
+        std::vector<MiiRow>().swap(mii_rows);
     }
-    LOG("[apt] Mii selector: %s\n", mii >= 0 ? name.c_str() : "cancelled");
+    LOG("[apt] Mii selector: %s\n", index >= 0 ? name.c_str() : "cancelled");
     const u32 id = mii_wait_id;
-    run_when_quiescent([id, mii] {
-        const auto data = mii >= 0 ? console_mii((u32)mii) : std::array<u8, 0x60>{};
-        send_parameter({id, 0x300, 10, nullptr, mii_selector_result(mii >= 0 ? &data : nullptr)});  // WakeupByExit
+    run_when_quiescent([id, mii, picked = index >= 0] {
+        const auto data = mii.console >= 0 ? console_mii((u32)mii.console) : mii.data;
+        send_parameter({id, 0x300, 10, nullptr, mii_selector_result(picked ? &data : nullptr)});  // WakeupByExit
     });
     schedule_async();
 }

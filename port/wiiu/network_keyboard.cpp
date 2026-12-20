@@ -11,23 +11,51 @@
 #include <optional>
 #include <algorithm>
 #include <cstring>
+namespace kernel { int cfg_language(); }
 namespace wiiu::network_keyboard {
 namespace {
 std::mutex mutex;
-bool requested,opened,fallback,finished,ok,native_created;
+bool requested,opened,finished,ok,native_created;
 std::string heading,text,original;
 unsigned maximum=128;
 bool password,numpad;
 std::optional<swkbd::Request> guest_request;
 VPADStatus pad{};
+unsigned other_hold;  // held on the other controllers
 void *memory;
 FSClient *client;
+bool can_state,can_mute;  // what this swkbd.rpl has: Cemu's own lacks some
+unsigned closing;  // frames since the player was done, while the keyboard goes away
+constexpr unsigned CLOSE_LEAST=15,CLOSE_MOST=120;
 char16_t initial_text[513]{};
 void release_native() {
+    // Destroy unloads swkbd.rpl and its memory goes back to the heap, so nothing may still draw or play from them
     if(native_created){GX2DrawDone();nn::swkbd::Destroy();}
-    native_created=false;
+    native_created=false;closing=0;
     if(client){FSDelClient(client,FS_ERROR_FLAG_NONE);free(client);client=nullptr;}
     free(memory);memory=nullptr;
+}
+// Without the Wii U's keyboard the game goes on with a text it will take, and the network menu keeps what it had.
+bool unavailable(const char *why) {
+    wiiu::log_soon=true;
+    release_native();
+    ok=guest_request.has_value();
+    text=ok?swkbd::stand_in(*guest_request):std::string{};
+    LOG("[keyboard] %s: %s\n",why,ok?"the game gets a text of its own":"cancelled");
+    opened=false;finished=true;
+    return false;
+}
+// The Wii U's keyboard for a language, which goes with the region it was sold in
+nn::swkbd::RegionType region_of(int language) {
+    using R=nn::swkbd::RegionType;
+    switch(language){
+    case 0:return R::Japan;
+    case 3:case 4:case 8:case 10:return R::Europe;
+    case 6:return R::China;
+    case 7:return R::Korea;
+    case 11:return R::Taiwan;
+    default:return R::USA;
+    }
 }
 }
 namespace {
@@ -65,7 +93,7 @@ static bool queue(const std::string &title,const std::string &value,unsigned len
     heading=title;original=value;maximum=std::min(512u,length);password=hidden;numpad=digits;
     if(guest)guest_request=*guest;
     else guest_request.reset();
-    requested=true;fallback=false;ok=false;pad={};
+    requested=true;ok=false;pad={};
     return true;
 }
 void request(const std::string &title,const std::string &value,unsigned length,bool hidden,bool digits) {
@@ -75,6 +103,8 @@ bool request(const swkbd::Request &guest) {
     return queue(guest.hint,guest.initial,guest.max_len>0?guest.max_len:63,guest.password,guest.numpad,&guest);
 }
 void input(const VPADStatus &p){std::lock_guard lock(mutex);const auto trigger=pad.trigger;pad=p;pad.trigger|=trigger;}
+void buttons(unsigned trigger,unsigned hold){std::lock_guard lock(mutex);pad.trigger|=trigger;other_hold=hold;}
+void no_gamepad(){input({});}
 bool active(){std::lock_guard lock(mutex);return requested||opened||finished;}
 bool take(std::string &out,bool &accepted,bool guest){
     std::lock_guard lock(mutex);
@@ -82,35 +112,42 @@ bool take(std::string &out,bool &accepted,bool guest){
     out=text;accepted=ok;finished=false;
     return true;
 }
-bool draw(void (*target)(bool)){
+bool draw(void (*target)()){
     std::lock_guard lock(mutex);
     if(!requested&&!opened)return false;
-    if(fallback)return false;
     if(requested){
         requested=false;
-        if(guest_request && guest_request->valid==4 && guest_request->max_len>static_cast<int>(maximum)){
-            fallback=opened=true;
-            return false;
-        }
+        if(guest_request && guest_request->valid==4 && guest_request->max_len>static_cast<int>(maximum))return unavailable("a longer text than the Wii U keyboard takes");
         // WUT dynamically loads swkbd.rpl and restores its temporary allocator.
-        // Cemu and consoles without that system module use the existing overlay.
         OSDynLoad_Module module{};void *entry=nullptr;
-        if(wiiu::debug_flag("cemu") || OSDynLoad_Acquire("swkbd.rpl",&module)!=OS_DYNLOAD_OK){wiiu::log_soon=true;LOG("[keyboard] no swkbd.rpl: the overlay\n");fallback=opened=true;return false;}
+        if(wiiu::debug_flag("cemu") || OSDynLoad_Acquire("swkbd.rpl",&module)!=OS_DYNLOAD_OK)return unavailable("no swkbd.rpl");
         const bool available=OSDynLoad_FindExport(module,OS_DYNLOAD_EXPORT_FUNC,"SwkbdCreate__3RplFPUcQ3_2nn5swkbd10RegionTypeUiP8FSClient",&entry)==OS_DYNLOAD_OK&&entry;
+        void *other=nullptr;
+        can_state=OSDynLoad_FindExport(module,OS_DYNLOAD_EXPORT_FUNC,"SwkbdGetStateInputForm__3RplFv",&other)==OS_DYNLOAD_OK&&other;
+        other=nullptr;
+        can_mute=OSDynLoad_FindExport(module,OS_DYNLOAD_EXPORT_FUNC,"SwkbdMuteAllSound__3RplFb",&other)==OS_DYNLOAD_OK&&other;
         OSDynLoad_Release(module);
-        if(!available){wiiu::log_soon=true;LOG("[keyboard] swkbd.rpl has no SwkbdCreate: the overlay\n");fallback=opened=true;return false;}
+        if(!available)return unavailable("swkbd.rpl has no SwkbdCreate");
+        // 26 MB (WUT's fixed 0x1980000), held only while the keyboard is up
         const auto bytes=nn::swkbd::GetWorkMemorySize(0);
-        // WUT asks a fixed 0x1980000 (26 MB, nn::swkbd::GetWorkMemorySize): a cap at 16 MB had every request fall back to the overlay (2026-12-12)
-        if(bytes<=32*1024*1024)memory=memalign(64,bytes);
+        memory=wiiu::gfx_memalign(64,bytes);
         client=static_cast<FSClient*>(memalign(64,sizeof(FSClient)));
-        if(!memory||!client){wiiu::log_soon=true;LOG("[keyboard] no %u bytes for the Wii U keyboard: the overlay\n",(unsigned)bytes);if(client){free(client);client=nullptr;}free(memory);memory=nullptr;fallback=opened=true;return false;}
+        if(!memory||!client){if(client){free(client);client=nullptr;}return unavailable("no memory for the Wii U keyboard");}
         std::memset(client,0,sizeof *client);
-        if(FSAddClient(client,FS_ERROR_FLAG_NONE)<0){free(client);client=nullptr;free(memory);memory=nullptr;fallback=opened=true;return false;}
-        nn::swkbd::CreateArg create;create.workMemory=memory;create.fsClient=client;create.regionType=nn::swkbd::RegionType::USA;
+        if(FSAddClient(client,FS_ERROR_FLAG_NONE)<0){free(client);client=nullptr;return unavailable("no file client for the Wii U keyboard");}
+        int language=guest_request?kernel::cfg_language():1;
+        nn::swkbd::CreateArg create;create.workMemory=memory;create.fsClient=client;create.regionType=region_of(language);
         native_created=nn::swkbd::Create(create);
-        if(!native_created){wiiu::log_soon=true;LOG("[keyboard] the Wii U keyboard couldn't be made (%u bytes of work memory): the overlay\n",(unsigned)bytes);release_native();fallback=opened=true;return false;}
+        if(!native_created&&create.regionType!=nn::swkbd::RegionType::USA){  // a console without that region's keyboard
+            LOG("[keyboard] no keyboard for language %d, the American one\n",language);
+            language=1;create.regionType=nn::swkbd::RegionType::USA;
+            native_created=nn::swkbd::Create(create);
+        }
+        if(!native_created)return unavailable("the Wii U keyboard couldn't be made");
+        if(can_mute)nn::swkbd::MuteAllSound(true);  // its click for OK would still play when its samples are freed
         nn::swkbd::AppearArg appear{};
-        appear.keyboardArg.configArg.keyboardMode=numpad?nn::swkbd::KeyboardMode::Numpad:nn::swkbd::KeyboardMode::Utf8;
+        appear.keyboardArg.configArg.keyboardMode=numpad?nn::swkbd::KeyboardMode::Numpad:guest_request?nn::swkbd::KeyboardMode::Full:nn::swkbd::KeyboardMode::Utf8;
+        appear.keyboardArg.configArg.languageType=static_cast<nn::swkbd::LanguageType>(language);  // numbered as the 3DS numbers them
         appear.keyboardArg.configArg.disableNewLine=true;
         appear.keyboardArg.configArg.showWordSuggestions=false;
         appear.inputFormArg.maxTextLength=maximum;
@@ -120,15 +157,33 @@ bool draw(void (*target)(bool)){
         if(guest_request)widen(original,initial_text,maximum);
         else for(size_t i=0;i<std::min<size_t>(original.size(),maximum);i++)initial_text[i]=static_cast<unsigned char>(original[i]);
         appear.inputFormArg.initialText=initial_text;
-        if(!nn::swkbd::AppearInputForm(appear)){wiiu::log_soon=true;LOG("[keyboard] the Wii U keyboard didn't appear: the overlay\n");release_native();fallback=opened=true;return false;}
+        if(!nn::swkbd::AppearInputForm(appear))return unavailable("the Wii U keyboard didn't appear");
         wiiu::log_soon=true;LOG("[keyboard] the Wii U keyboard\n");
         opened=true;
         if(guest_request)nn::swkbd::SetEnableOkButton(swkbd::confirmable(*guest_request,narrow(initial_text,maximum)));
     }
-    nn::swkbd::ControllerInfo info;info.vpad=&pad;
+    VPADStatus all=pad;all.hold|=other_hold;
+    if(closing)all={};  // the player is done
+    nn::swkbd::ControllerInfo info;info.vpad=&all;
     nn::swkbd::Calc(info);pad.trigger=0;
     if(nn::swkbd::IsNeedCalcSubThreadFont())nn::swkbd::CalcSubThreadFont();
     if(nn::swkbd::IsNeedCalcSubThreadPredict())nn::swkbd::CalcSubThreadPredict();
+    if(closing){
+        // Consoles crashed the moment a name was confirmed, when the keyboard was destroyed in that same frame (issues #319, #386, #480):
+        // it fades out first, as in the console's own software
+        ++closing;
+        const bool hidden=can_state&&nn::swkbd::GetStateInputForm()==nn::swkbd::State::Hidden;
+        if(closing>CLOSE_LEAST&&(hidden||!can_state||closing>CLOSE_MOST)){
+            LOG("[keyboard] closing after %u frames%s\n",closing,hidden||!can_state?"":", still not hidden");
+            release_native();
+            wiiu::log_soon=true;LOG("[keyboard] closed\n");
+            opened=false;finished=true;
+            return true;
+        }
+        if(target)target();
+        nn::swkbd::DrawDRC();
+        return true;
+    }
     bool accept=nn::swkbd::IsDecideOkButton(nullptr);
     const bool cancel=nn::swkbd::IsDecideCancelButton(nullptr) && (!guest_request || guest_request->can_cancel);
     std::string submitted;
@@ -147,18 +202,11 @@ bool draw(void (*target)(bool)){
     }
     if(accept||cancel){
         text=accept?std::move(submitted):std::string{};
-        ok=accept;nn::swkbd::DisappearInputForm();release_native();opened=false;finished=true;return true;
+        ok=accept;nn::swkbd::DisappearInputForm();closing=1;
+        wiiu::log_soon=true;LOG("[keyboard] the player is done: fading out\n");  // kept by the card thread before it closes
     }
-    if(target)target(true);
-    nn::swkbd::DrawTV();
-    if(target)target(false);
-    nn::swkbd::DrawDRC();pad.trigger=0;return true;
+    // DrawTV draws nothing for a keyboard worked from the GamePad: the caller puts the GamePad's picture on the TV
+    if(target)target();
+    nn::swkbd::DrawDRC();return true;
 }
-bool fallback_pending(){std::lock_guard lock(mutex);return fallback&&opened;}
-void fallback_finish(const std::string &value,bool accepted){std::lock_guard lock(mutex);text=value;ok=accepted;opened=requested=fallback=false;finished=true;}
-std::string label(){std::lock_guard lock(mutex);return heading;}
-std::string initial(){std::lock_guard lock(mutex);return original;}
-unsigned limit(){std::lock_guard lock(mutex);return maximum;}
-bool secret(){std::lock_guard lock(mutex);return password;}
-bool numeric(){std::lock_guard lock(mutex);return numpad;}
 }

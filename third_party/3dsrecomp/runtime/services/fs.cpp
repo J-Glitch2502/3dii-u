@@ -1562,6 +1562,62 @@ int mii_maker_place(u32 n) {
     return n < mii_places.size() ? mii_places[n] : -1;
 }
 
+// The database as it is now, with what the game wrote to it and storage doesn't have yet
+static bool load_mii_db(const std::string &path, std::vector<u8> &db) {
+    if (!SAVE_SETTLE(path, false)) return false;
+    FILE *f = fopen(path.c_str(), "rb");
+    return f && read_mii_db(f, db) && !memcmp(db.data(), "CFOG", 4);
+}
+
+// A Mii picked from past the automatic import goes to a free place, so that the game finds it again by the place it names. While the game
+// has the database open it isn't touched: the Mii then names the free place, never one where another Mii lies.
+int mii_maker_keep(u32 n) {
+    const int place = mii_maker_place(n);
+    if (place >= 0 || n >= mii_places.size()) return place;
+    const std::string path = g_save_base + "/shared/extdata/00000000f000000b/CFL_DB.dat";
+    std::vector<u8> db(0x4BD20);
+    if (!load_mii_db(path, db)) return -1;
+    const auto &mii = console_miis(nullptr)[n];
+    int slot = -1;
+    for (int i = 0; i < 100; i++) {
+        const u8 *s = &db[8 + i * 0x5C];
+        if (!memcmp(s + 0x0C, &mii[0x0C], 10)) return mii_places[n] = i;
+        if (slot < 0 && mii_id_empty(s + 0x0C)) slot = i;
+    }
+    if (slot < 0) return -1;
+    u8 *s = &db[8 + slot * 0x5C];
+    memcpy(s, mii.data(), 0x5C);
+    s[0x02] = (u8)(slot / 10 | slot % 10 << 4);
+    const u16 c = mii_crc16(db.data(), 0xC81E);
+    db[0xC81E] = (u8)(c >> 8);
+    db[0xC81F] = (u8)c;
+    if (SAVE_SETTLE(path, true) && write_mii_db(path, db, true)) mii_places[n] = slot;
+    else LOG("[fs] Mii Maker's database is in use: the Mii picked isn't kept in it\n");
+    return slot;
+}
+
+std::vector<std::pair<int, std::array<u8, 0x60>>> mii_maker_others() {
+    const std::string dir = g_save_base + "/shared/extdata/00000000f000000b";
+    sync_mii_db(dir);
+    std::vector<std::pair<int, std::array<u8, 0x60>>> others;
+    std::vector<u8> db(0x4BD20);
+    if (!load_mii_db(dir + "/CFL_DB.dat", db)) return others;
+    const auto &miis = console_miis(nullptr);
+    for (int i = 0; i < 100; i++) {
+        const u8 *s = &db[8 + i * 0x5C];
+        if (s[0] != 3 || mii_id_empty(s + 0x0C)) continue;
+        if (std::any_of(miis.begin(), miis.end(), [&](const auto &m) { return !memcmp(&m[0x0C], s + 0x0C, 10); })) continue;
+        std::array<u8, 0x60> m{};
+        memcpy(m.data(), s, 0x5C);
+        m[0x02] = (u8)(i / 10 | i % 10 << 4);
+        const u16 c = mii_crc16(m.data(), 0x5E);
+        m[0x5E] = (u8)(c >> 8);
+        m[0x5F] = (u8)c;
+        others.push_back({i, m});
+    }
+    return others;
+}
+
 // ---- fs:USER
 struct FsUser : Service {
     SERVICE_CHECKPOINT(FsUser)

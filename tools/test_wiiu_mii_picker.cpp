@@ -37,6 +37,8 @@ const std::vector<Mii> &console_miis(int *mine) { *mine = personal; return miis;
 Mii console_mii(u32 row) { return miis.at(row); }
 Mii player_mii() { return miis.at(personal); }
 int mii_maker_place(u32 row) { return database_slots.at(row); }
+static std::vector<std::pair<int, Mii>> others;  // only in the game's own Mii Maker
+std::vector<std::pair<int, Mii>> mii_maker_others() { return others; }
 void run_when_quiescent(auto f) { f(); }
 void schedule_async() {}
 
@@ -150,5 +152,26 @@ int main() {
     mii_selector_input(0, false, 0, 0);
     mii_selector_input(VPAD_BUTTON_A, false, 0, 0);
     reply(true, 1);
+
+    cfg.resize(0x104);
+    kernel::Mii guest{};
+    guest[0x0C] = 0x77;
+    guest[0x1A] = 'G';
+    kernel::others = {{50, guest}};
+    cfg[0x9A + 50] = 1;  // the only Mii this request allows was made in the game
+    kernel::mii_select_run(0x402, cfg);
+    assert(mii_select::pending()->entries.size() == 1 && mii_select::pending()->entries[0].name == "G");
+    mii_selector_input(0, false, 0, 0);
+    mii_selector_input(VPAD_BUTTON_A, false, 0, 0);
+    reply(true, 0x7700);
+
+    cfg[0] = 0;
+    cfg[0x9A + 50] = 0;  // none at all: the player is told, and leaves the list
+    kernel::mii_select_run(0x402, cfg);
+    mii_selector_input(0, false, 0, 0);
+    assert(mii_selector_open() && kernel::applet_reply.empty());
+    mii_selector_input(VPAD_BUTTON_RIGHT, false, 0, 0);
+    mii_selector_input(VPAD_BUTTON_A, false, 0, 0);
+    reply(false);
     puts("Mii applet whitelist, grid browsing, sorting, UTF-8 names, cancel and request identity passed");
 }

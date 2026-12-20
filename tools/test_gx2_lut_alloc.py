@@ -80,7 +80,7 @@ constexpr int P_SYNC = 0, P_TEXFL = 1;
 #define free free_vertex
 #define memalign test_allocate
 ''' + source[source.index('struct LutTex {'):source.index('constexpr u32 LIGHT_POOL')] + function(source, 'bool find_lut(') + '\n' + function(source, 'u64 trim_idle_textures(u32 wanted, bool exhaust) {') + r'''
-''' + function(source, 'void relieve_memory(u32 wanted) {') + '\n' + function(source, 'void evict_textures(') + '\n' + function(source, 'void *allocate_texture_image(') + '\n' + function(source, 'bool replace_image(') + '\n' + function(source, 'void *gpu_memalign(') + r'''
+''' + function(source, 'void relieve_memory(u32 wanted) {') + '\n' + 'constexpr u32 TEX_IDLE_PRESENTS = 3600;\n' + function(source, 'void expire_textures() {') + '\n' + function(source, 'void evict_textures(') + '\n' + function(source, 'void *allocate_texture_image(') + '\n' + function(source, 'bool replace_image(') + '\n' + function(source, 'void *gpu_memalign(') + r'''
 static void pressure_retry() {
     use_counter = 10;
     for (u32 i = 0; i < 4; ++i) {
@@ -98,6 +98,19 @@ static void pressure_retry() {
 }
 
 static void texture_pressure_retry() {
+    textures.clear(); tex_index.clear(); tex_memory = 0;
+    use_counter = 6400;
+    for (u32 i = 0; i < 3; ++i) {  // long unused, just within the limit, in use
+        auto t = std::make_unique<Tex>(Tex{i == 0 ? u64(100) : i == 1 ? use_counter - TEX_IDLE_PRESENTS : use_counter, 128, i});
+        tex_index[i] = t.get();
+        tex_memory += t->mem;
+        textures.push_back(std::move(t));
+    }
+    expire_textures();
+    assert(textures.size() == 2 && tex_memory == 256 && !tex_index.contains(0) && tex_index.contains(1));
+    use_counter += 2;
+    expire_textures();  // looked at now and then only
+    assert(textures.size() == 2);
     textures.clear(); tex_index.clear(); tex_memory = 0;
     freed_images = allocation_attempts = 0;
     allocation_threshold = 9;

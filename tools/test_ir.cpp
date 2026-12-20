@@ -65,6 +65,7 @@ void register_gsp() { assert(false); }
 void register_ro() { assert(false); }
 void register_y2r() {}
 int mii_maker_place(u32) { assert(false); return -1; }
+int mii_maker_keep(u32) { assert(false); return -1; }
 std::vector<u8> system_archive_file(u64, const std::string &) { assert(false); return {}; }
 }
 using namespace kernel;

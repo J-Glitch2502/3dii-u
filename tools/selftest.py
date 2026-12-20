@@ -41,8 +41,8 @@ def wiiu_keyboard():
         'FSStatus FSDelClient(FSClient *, FSErrorFlag);\n', encoding='utf-8')
     source = Path(build3ds.PORT, 'wiiu', 'gx2_backend.cpp').read_text(encoding='utf-8')
     start = source.index('// ---- the software keyboard')
-    end = source.index('static void native_keyboard_target', start)
-    (work / 'keyboard_overlay.inc').write_text(source[start:end], encoding='utf-8')
+    end = source.index("// the GamePad's buffer, cleared", start)
+    (work / 'keyboard_requests.inc').write_text(source[start:end], encoding='utf-8')
     exe = str(work / 'test_wiiu_keyboard.exe')
     return [build3ds.HOST_CXX + ['-std=c++20', '-O1', '-static', f'-I{work}', f'-I{sdk}',
                                 f'-I{build3ds.RT}', ROOT + '/tools/test_wiiu_keyboard.cpp', '-lpthread', '-o', exe], [exe]]

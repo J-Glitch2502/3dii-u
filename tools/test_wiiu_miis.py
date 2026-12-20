@@ -128,7 +128,7 @@ def main():
             (work / "mii_requests.inc").write_text(block(
                 apt, "std::shared_ptr<const mii_select::Request> mii_select::pending()", "namespace kernel {\n\nvoid apt_notify"), encoding="utf-8")
             (work / "mii_input.inc").write_text(block(
-                gx2, "static constexpr float MS_X", "static bool draw_mii_selector("), encoding="utf-8")
+                gx2, "static constexpr float MS_X", "static void draw_mii_selector_on("), encoding="utf-8")
             subprocess.run([str(build("test_wiiu_mii_picker"))], cwd=work, check=True, timeout=10)
 
         if args.only in (None, "io"):
@@ -141,7 +141,7 @@ def main():
                 "short-write", "flush", "write-close", "readback-short", "readback-corrupt",
                 "readback-close", "backup-rename", "publish-rename", "rollback-rename",
                 "late-arrival", "recovery", "extra-byte", "retry", "slow-retry",
-                "directory-retry", "create", "guest-save", "full", "coin-open", "coin-write", "coin-flush", "coin-close", "coin-rename",
+                "directory-retry", "create", "guest-save", "pick", "full", "coin-open", "coin-write", "coin-flush", "coin-close", "coin-rename",
             )
             for case in (args.case,) if args.case else cases:
                 folder = work / case

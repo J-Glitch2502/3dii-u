@@ -22,6 +22,8 @@ static std::string g_save_base = "save";
 static u32 le32(u32 value) { return value; }
 static u16 le16(u16 value) { return value; }
 #include "mii_id.inc"
+static bool database_open;  // the game has it open: it can't be replaced
+#define SAVE_SETTLE(path, forget) (!(forget) || !database_open)
 
 
 static std::vector<Mii> host;
@@ -30,7 +32,7 @@ static std::string fault;
 static int main_reads;
 static bool coin_file;
 static std::vector<u8> arriving_database;
-static const std::vector<Mii> &console_miis(int *mine) { *mine = personal; return host; }
+static const std::vector<Mii> &console_miis(int *mine) { if (mine) *mine = personal; return host; }
 
 // Polynomial division with the implicit 16 zero bits appended to the message.
 static u16 mii_crc16(const u8 *data, size_t size) {
@@ -247,7 +249,7 @@ static int verify_create(const std::string &scenario) {
         CHECK(!fsys::exists(dir / "gamecoin.dat.3diiu-new"));
         fault.clear();
     }
-    if (scenario != "create" && scenario != "guest-save") {
+    if (scenario != "create" && scenario != "guest-save" && scenario != "pick") {
         CHECK(mii_maker_place(personal) == -1 && !fsys::exists(database));
         std::this_thread::sleep_for(std::chrono::milliseconds(1100));
     }
@@ -259,6 +261,26 @@ static int verify_create(const std::string &scenario) {
     CHECK(db.size() == DB_SIZE && mii_crc16(db.data(), CRC + 2) == 0);
     CHECK(empty_slots(db) == 10);
     CHECK(mii_places.size() == host.size() && mii_places[personal] == 0);
+    if (scenario == "pick") {
+        CHECK(mii_maker_others().empty());
+        guest_record(db, 95);  // one the game made itself
+        crc(db, 0, CRC);
+        CHECK(write(database, db));
+        const auto others = mii_maker_others();
+        CHECK(others.size() == 1 && others[0].first == 95 && others[0].second[0x1A] == 'G' && others[0].second[2] == 0x59);
+        CHECK(mii_crc16(others[0].second.data(), 0x60) == 0);
+        const u32 far = 2000;  // past the automatic import
+        CHECK(mii_maker_place(far) == -1);
+        database_open = true;
+        CHECK(mii_maker_keep(far) == 90 && mii_maker_place(far) == -1 && bytes(database) == db);
+        database_open = false;
+        CHECK(mii_maker_keep(far) == 90 && mii_maker_place(far) == 90);
+        db = bytes(database);
+        CHECK(mii_crc16(db.data(), CRC + 2) == 0 && empty_slots(db) == 8 && db[record_at(90) + 2] == 9);
+        CHECK(std::equal(host[far].begin() + 0x0C, host[far].begin() + 0x16, db.begin() + record_at(90) + 0x0C));
+        CHECK(mii_maker_keep(far) == 90 && mii_maker_keep(personal) == 0 && bytes(database) == db);
+        return 0;
+    }
     if (scenario == "guest-save") {
         CHECK(mii_id_empty(db.data() + record_at(99) + 0x0C));
         guest_record(db, 99);
@@ -285,7 +307,7 @@ int main(int argc, char **argv) {
         host[i][0x1A] = 'A';
     }
     if (scenario == "create" || scenario == "directory-retry" || scenario.starts_with("coin-") ||
-        scenario == "guest-save" || scenario == "guest-reopen")
+        scenario == "guest-save" || scenario == "guest-reopen" || scenario == "pick")
         return verify_create(scenario);
     CHECK(write("gamecoin.dat", {0x39, 0x72}));
     auto prior = fixture();
