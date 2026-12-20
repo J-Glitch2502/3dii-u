@@ -14,6 +14,11 @@ COMPAT = ROOT / "builder" / "compat.json"
 REPO = "https://github.com/J-Glitch2502/3dii-u"
 DISCORD = "https://discord.com/api/v10"
 ART = "libretro-thumbnails/Nintendo_-_Nintendo_3DS"
+# the second source, for games that are not in the first: covers by product code, and the list that gives the code for a title ID
+COVERS = "https://art.gametdb.com/3ds/coverM"
+TITLES = "https://raw.githubusercontent.com/hax0kartik/3dsdb/master/jsons/list_{}.json"
+REGIONS = {"E": "US", "P": "EN", "J": "JA", "K": "KO", "W": "ZHTW"}  # a code's last letter -> the covers' folder
+CODES = {"00040000000C6600": "JKZE"}  # Flipnote Studio 3D, not in the list
 NO_ART = "https://raw.githubusercontent.com/J-Glitch2502/3dii-u/main/.github/compat-forum/no-box-art.png"
 STATUSES = {"Complete": ("\U0001F3C6", 0xF1C40F), "Plays": ("\u2705", 0x2ECC71), "Limited": ("\u26A0\uFE0F", 0xE67E22), "Untested": ("\u2753", 0x95A5A6)}
 BEST = list(STATUSES)  # best first
@@ -29,6 +34,8 @@ ART_NAMES = {
     "Rhythm Heaven Megamix": "Rhythm Paradise Megamix",
     "Dragon Quest VIII": "Dragon Quest VIII - Journey of the Cursed King",
     "New Super Mario Bros. 2: Gold Edition": "New Super Mario Bros. 2",
+    "METAL GEAR SOLID SNAKE EATER 3D": "Metal Gear Solid 3D - Snake Eater",
+    "PES 2013 3D": "Pro Evolution Soccer 2013 3D",
 }
 
 
@@ -70,6 +77,34 @@ def box_art():
     return art
 
 
+def covers(wanted):
+    """{title ID: cover} for these title IDs, from the second source; None if it can't be reached"""
+    try:
+        codes = {}
+        for region in ("US", "GB", "JP", "KR", "TW"):
+            for title in http("GET", TITLES.format(region), headers={"User-Agent": "compat-forum"}):
+                codes.setdefault(title["TitleID"].upper(), (title.get("Product Code") or "").split("-")[-1])
+        found = {}
+        for program_id, code in {**codes, **CODES}.items():
+            if program_id not in wanted or not re.fullmatch("[A-Z0-9]{4}", code):
+                continue
+            url = f"{COVERS}/{REGIONS.get(code[-1], 'EN')}/{code}.jpg"
+            try:
+                urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "compat-forum"}, method="HEAD"), timeout=30).close()
+                found[program_id] = url
+            except urllib.error.HTTPError as e:
+                if e.code != 404:
+                    raise
+        return found
+    except Exception as e:  # pictures are no reason to leave the results out of date
+        print("The second source of covers failed, so posts keep the picture they have:", repr(e))
+        return None
+
+
+def first_source(game, art):
+    return art.get(plain(ART_NAMES.get(game["name"], game["name"])))
+
+
 def games(compat):
     """[{name, ids, results: {platform: [(status, edition, note)]}}]: the Builder's list (gui.build_compat_list), one entry per name"""
     profiles = {k: g for k, g in compat.items() if not k.startswith("_")}
@@ -97,7 +132,7 @@ def rank(result):
     return BEST.index(result[0]) if result[0] in BEST else len(BEST)
 
 
-def card(game, art):
+def card(game, art, more=None):
     """the post for a game: its title, its tags' names and its embed"""
     tested = {p: [r for r in rs if r[0] != "Untested"] for p, rs in game["results"].items()}
     main = tested.get("Wii U") or tested.get("Cemu") or [("Untested", "", "")]
@@ -113,8 +148,8 @@ def card(game, art):
             parts.append(f"### {sign} {platform}\n" + "\n".join(lines))
     embed = {"title": game["name"][:256], "description": "\n".join(parts)[:4096].strip(), "color": STATUSES.get(status, (0, 0x95A5A6))[1],
              "footer": {"text": "3DS title ID " + ", ".join(game["ids"])}}
-    embed["image"] = {"url": art.get(plain(ART_NAMES.get(game["name"], game["name"])), NO_ART)}
-    return {"name": game["name"][:100], "tags": [status] + [p for p in PLATFORMS if tested.get(p)], "ids": game["ids"], "embed": embed}
+    embed["image"] = {"url": first_source(game, art) or next((more[i] for i in game["ids"] if i in (more or {})), NO_ART)}
+    return {"name": game["name"][:100], "tags": [status] + [p for p in PLATFORMS if tested.get(p)], "ids": game["ids"], "embed": embed, "unsure": more is None}
 
 
 def same(a, b):
@@ -173,6 +208,11 @@ def update(cards):
             continue
         posts.remove(post)
         thread, embed, _ = post
+        picture = embed.get("image") or {}
+        if c["unsure"] and c["embed"]["image"]["url"] == NO_ART and picture.get("url"):
+            c["embed"]["image"] = {"url": picture["url"]}
+        if picture.get("url") == c["embed"]["image"]["url"] and not picture.get("width"):
+            print("Discord shows no picture for:", c["name"], picture["url"])
         change = {}
         if thread["name"] != c["name"]:
             change["name"] = c["name"]
@@ -197,7 +237,9 @@ def update(cards):
 def main():
     sys.stdout.reconfigure(encoding="utf-8")
     art = box_art()
-    cards = [card(g, art) for g in games(json.loads(COMPAT.read_text(encoding="utf-8")))]
+    listed = games(json.loads(COMPAT.read_text(encoding="utf-8")))
+    more = covers({i for g in listed if not first_source(g, art) for i in g["ids"]})
+    cards = [card(g, art, more) for g in listed]
     if sys.argv[1:] == ["--test"]:
         for c in cards:
             print(f"{c['name']}  {c['tags']}{'  (no box art)' if c['embed']['image']['url'] == NO_ART else ''}")
