@@ -76,6 +76,7 @@
 #include "shadergen.h"
 #include "mii_face.h"
 #include "mii_accounts.h"
+#include "mii_heads.h"
 #include "mii_select.h"
 #include "swkbd.h"
 #include "ui_font.h"
@@ -7109,10 +7110,83 @@ static GX2Texture ms_tex[MP_COUNT], ms_face[13];  // the faces by their account'
 static bool ms_face_tried[13];
 static std::vector<mii_accounts::Account> ms_accounts;
 
+// the other Miis' heads, by their row: the shown page's and those next to it, as mii_heads draws them
+struct MsHead {
+    GX2Texture tex{};
+    int side = 0;     // the picture's, 0 while there's none
+    bool none = false;  // it couldn't be drawn
+    OSTime made = 0;
+};
+static std::vector<MsHead> ms_heads;
+static MiiList ms_heads_of;  // the view they were last asked for
+
 static void ms_free_pictures() {
+    mii_heads::close();
+    for (MsHead &h : ms_heads) free(h.tex.surface.image);
+    ms_heads.clear();
+    ms_heads_of = {};
     for (GX2Texture &t : ms_tex) free(t.surface.image), t = {};
     for (GX2Texture &t : ms_face) free(t.surface.image), t = {};
     memset(ms_face_tried, 0, sizeof ms_face_tried);
+}
+
+static const mii_accounts::Account *ms_account(const mii_select::Request::Entry &entry) {
+    for (const auto &a : ms_accounts)
+        if (!memcmp(&entry.store_data[0x0C], a.mii_id, sizeof a.mii_id)) return &a;
+    return nullptr;
+}
+
+// Asks for the heads a view needs, and makes pictures of those that are done. old: pictures to be freed once nothing draws them
+static void ms_load_heads(const MiiList &view, std::vector<void *> &linear, std::vector<void *> &old) {
+    const auto &entries = view.request->entries;
+    const int n = (int)entries.size();
+    if (view.request != ms_heads_of.request) {
+        mii_heads::close();
+        for (MsHead &h : ms_heads)
+            if (h.tex.surface.image) old.push_back(h.tex.surface.image);
+        ms_heads.assign(n, {});
+    }
+    if (view.request != ms_heads_of.request || view.by_name != ms_heads_of.by_name || view.grid != ms_heads_of.grid || view.top() != ms_heads_of.top()) {
+        ms_heads_of = view;
+        const int side = std::min(((int)(k_ms_grids[view.grid].k * 200 * 1.25f) + 15) & ~15, 192);
+        const int page = view.page(), first = std::max(view.top() - page, 0), last = std::min(view.top() + 2 * page, n);
+        std::vector<mii_heads::Want> want;
+        std::vector<bool> near(n);
+        const auto ask = [&](int from, int to) {
+            for (int i = std::max(from, 0); i < std::min(to, n); i++) {
+                const int row = view.row(i);
+                near[row] = true;
+                const auto *account = ms_account(entries[row]);
+                if ((account && ms_face[account->slot].surface.image) || ms_heads[row].none || ms_heads[row].side >= side) continue;
+                want.push_back({row, side, entries[row].store_data});
+            }
+        };
+        ask(view.top(), view.top() + page);
+        ask(view.top() + page, last);
+        ask(first, view.top());
+        for (int i = 0; i < n; i++)
+            if (!near[i] && ms_heads[i].tex.surface.image) {
+                old.push_back(ms_heads[i].tex.surface.image);
+                ms_heads[i] = {};
+            }
+        mii_heads::want(std::move(want));
+    }
+    mii_heads::Head head;
+    for (int i = 0; i < 3 && mii_heads::take(head); i++) {  // a few a picture, so the list stays smooth
+        if (head.row < 0 || head.row >= n) continue;
+        MsHead &h = ms_heads[head.row];
+        if (h.side >= head.side) continue;
+        GX2Texture made{};
+        if (head.tex.empty() || !vc_texture(head.tex, made, linear)) {
+            h.none = !h.side;
+            continue;
+        }
+        if (h.tex.surface.image) old.push_back(h.tex.surface.image);
+        else h.made = OSGetSystemTime();
+        h.tex = made;
+        h.side = head.side;
+        // (one that was asked for before the player went on is dropped when the next page is asked for)
+    }
 }
 
 // (GPU thread) the pictures, as the list opens, and the faces of the accounts whose Miis the page shows; gone again once it has closed
@@ -7153,11 +7227,14 @@ static void ms_load_pictures(const MiiList *view) {
             const bool made = vc_texture(mii_accounts::face(a.slot), ms_face[a.slot], linear);
             LOG("[mii] account %u's face: %s\n", a.slot, made ? "shown" : "none from the console");
         }
-    if (!linear.empty()) {  // the copies done, the linear rows go
+    std::vector<void *> old;
+    if (ok) ms_load_heads(*view, linear, old);
+    if (!linear.empty() || !old.empty()) {  // the copies done, the linear rows go
         restore_context();
         state_lost = true;
         draw_done();
         for (void *p : linear) free(p);
+        for (void *p : old) free(p);
     }
     if (!ok) {
         none = true;
@@ -7312,13 +7389,15 @@ static void draw_mii_pictures_on(GX2ColorBuffer *cb, const MiiList &view, const 
         pictures();
         shade(1, alpha);
         middle(art(chosen ? MP_CARD_ON : MP_CARD), x, y, 220 * k, 220 * k);
-        const mii_accounts::Account *account = nullptr;
-        for (const auto &a : ms_accounts)
-            if (!memcmp(&entry.store_data[0x0C], a.mii_id, sizeof a.mii_id)) account = &a;
+        const mii_accounts::Account *account = ms_account(entry);
+        const MsHead &head = ms_heads[list.row(list.top() + i)];
         if (account && ms_face[account->slot].surface.image) {
             shade(1, seen);
             put(ms_face[account->slot], x - 100 * k, y - 100 * k, x + 100 * k, y + 100 * k, 0, hop, 1, 1 + hop);
-        } else {  // no picture of this one: a head's shape, and its name under it
+        } else if (head.side) {
+            shade(1, seen * ms_ramp(show.since(head.made), 8));
+            put(head.tex, x - 100 * k, y - 100 * k, x + 100 * k, y + 100 * k, 0, hop, 1, 1 + hop);
+        } else if (head.none) {  // no picture of this one: a head's shape, and its name under it
             const float want = std::max(27 * k, 15.0f), band = std::max(40 * k, want * 1.3f), bottom = y + 94 * k, side = 188 * k - band;
             if (chosen) set_blit_tint(0.45f, 0.66f, 0.80f, seen);
             else shade(0.80f, seen);
