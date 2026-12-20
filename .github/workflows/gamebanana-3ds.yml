@@ -1,8 +1,10 @@
 # Posts GameBanana mods for 3DS games to the Discord forum, about 6 a day: new ones first, else a popular older one.
-# It runs every 15 minutes, but only posts when the last post is about 4 hours old.
+# GitHub runs the schedule hours late, so each run starts the next one itself, and the environment gamebanana-timer holds that one for
+# its wait timer (235 minutes). The schedule is the spare: it posts when the last post is about 4 hours old, and starts a lost timer again.
 # Independent of the project: it never commits; what was posted is kept in the Actions cache.
 # Needs the repository secret GAMEBANANA_WEBHOOK (a Discord webhook URL).
 name: GameBanana 3DS mods
+run-name: ${{ inputs.timer && 'Next mod (timer)' || '' }}
 
 on:
   schedule:
@@ -13,6 +15,10 @@ on:
         description: "Post one mod now, without waiting for the next turn"
         type: boolean
         default: false
+      timer:
+        description: "Used by the workflow itself: wait about 4 hours first"
+        type: boolean
+        default: false
   pull_request:
     paths:
       - ".github/gamebanana-3ds/**"
@@ -20,9 +26,6 @@ on:
 
 permissions:
   contents: read
-
-concurrency:
-  group: gamebanana-3ds-${{ github.event_name == 'pull_request' && github.ref || 'feed' }}
 
 jobs:
   dry-run:
@@ -35,10 +38,27 @@ jobs:
           sparse-checkout: .github
       - run: python3 .github/gamebanana-3ds/bot.py --test 1
 
+  wait:
+    if: inputs.timer && github.repository == 'J-Glitch2502/3dii-u' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: gamebanana-timer
+    steps:
+      - run: echo "The wait is over."
+
   post:
-    if: github.event_name != 'pull_request' && github.repository == 'J-Glitch2502/3dii-u' && github.ref == 'refs/heads/main'
+    needs: wait
+    if: >-
+      !cancelled() && (needs.wait.result == 'success' || needs.wait.result == 'skipped')
+      && github.event_name != 'pull_request' && github.repository == 'J-Glitch2502/3dii-u' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # Only this job, so that a waiting timer does not hold up the other runs.
+    concurrency:
+      group: gamebanana-3ds-feed
+    permissions:
+      contents: read
+      actions: write # to start the next run
     env:
       GAMEBANANA_WEBHOOK: ${{ secrets.GAMEBANANA_WEBHOOK }}
       GAMEBANANA_STATE: ${{ github.workspace }}/gamebanana-state.json
@@ -56,10 +76,39 @@ jobs:
           key: gamebanana-3ds-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: gamebanana-3ds-
       - if: env.GAMEBANANA_WEBHOOK != ''
-        run: python3 .github/gamebanana-3ds/bot.py ${{ inputs.test_post && '--post-one' || '' }}
+        id: bot
+        shell: bash
+        run: |
+          python3 -u .github/gamebanana-3ds/bot.py ${{ inputs.test_post && '--post-one' || '' }} | tee bot.log
+          if grep -q '^Gepost:' bot.log; then echo "posted=1" >> "$GITHUB_OUTPUT"; fi
       # Also after a failure, so mods that did get posted are not posted twice.
       - if: always() && hashFiles('gamebanana-state.json') != ''
         uses: actions/cache/save@v4
         with:
           path: gamebanana-state.json
           key: gamebanana-3ds-${{ github.run_id }}-${{ github.run_attempt }}
+      # One timer at a time, counted from the last post.
+      - if: always() && env.GAMEBANANA_WEBHOOK != ''
+        name: Start the timer for the next mod
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          POSTED: ${{ steps.bot.outputs.posted }}
+        run: |
+          minutes=$(gh api "repos/$GH_REPO/environments/gamebanana-timer" -q '[.protection_rules[]|select(.type=="wait_timer").wait_timer][0] // 0')
+          if [ "$minutes" -lt 60 ]; then
+            echo "::error::The environment gamebanana-timer has no wait timer of an hour or more, so no new run was started."
+            exit 1
+          fi
+          timers=$(gh api "repos/$GH_REPO/actions/workflows/gamebanana-3ds.yml/runs?event=workflow_dispatch&per_page=50" \
+            -q ".workflow_runs[]|select(.display_title==\"Next mod (timer)\" and .status!=\"completed\" and .id!=$GITHUB_RUN_ID)|\"\(.id) \(.status)\"")
+          if [ -n "$timers" ] && [ "$POSTED" != 1 ]; then
+            echo "A timer is already running: $timers"
+            exit 0
+          fi
+          while read -r id status; do
+            if [ "$status" = waiting ]; then gh run cancel "$id"; fi
+          done <<< "$timers"
+          gh workflow run gamebanana-3ds.yml --ref main -f timer=true
+          echo "The next mod is due in about $minutes minutes."
