@@ -601,5 +601,7 @@
   "Single screen mod for Ocarina of Time 3D": "시간의 오카리나 3D 단일 화면 모드",
   "The Single Screen Experience mod now builds, with its character and environment shadows. It has been played in Cemu; tell us how it runs on your Wii U.": "이제 Single Screen Experience 모드를 캐릭터와 배경 그림자까지 포함해 빌드할 수 있습니다. Cemu에서 플레이해 보았습니다. Wii U에서는 어떻게 실행되는지 알려 주세요.",
   "Controller fixes": "컨트롤러 수정",
-  "A Nunchuk's stick, Classic Controllers, Nintendo's GameCube adapter and the Wii Balance Board didn't work for some players in 2.3.0. This version fixes the faults we found. Build your games again to get the fixes, and tell us how it goes.": "2.3.0에서 일부 플레이어의 눈차크 스틱, 클래식 컨트롤러, Nintendo GameCube 어댑터, Wii 밸런스 보드가 작동하지 않았습니다. 이 버전은 발견된 문제를 수정합니다. 수정 사항을 적용하려면 게임을 다시 빌드하고 결과를 알려 주세요."
+  "A Nunchuk's stick, Classic Controllers, Nintendo's GameCube adapter and the Wii Balance Board didn't work for some players in 2.3.0. This version fixes the faults we found. Build your games again to get the fixes, and tell us how it goes.": "2.3.0에서 일부 플레이어의 눈차크 스틱, 클래식 컨트롤러, Nintendo GameCube 어댑터, Wii 밸런스 보드가 작동하지 않았습니다. 이 버전은 발견된 문제를 수정합니다. 수정 사항을 적용하려면 게임을 다시 빌드하고 결과를 알려 주세요.",
+  "Updates on Linux": "Linux 업데이트",
+  "The Linux Builder now updates itself too: when a new version is out, choose Update, then Restart now. Your games and settings stay.": "이제 Linux용 Builder도 앱에서 업데이트할 수 있습니다. 새 버전이 나오면 '업데이트'을(를) 선택한 다음 '지금 다시 시작'을(를) 선택하세요. 게임과 설정은 그대로 유지됩니다."
 }

@@ -1,5 +1,5 @@
-"""Updates the standalone app from its GitHub releases: finds a newer release, downloads its zip and checks it against the SHA-256 GitHub
-publishes, and unpacks it into the app's own data folder (home()). The folder the person unzipped the app into is never written to: the app
+"""Updates the standalone app from its GitHub releases: finds a newer release, downloads its zip (on Linux its .tar.gz) and checks it against the SHA-256
+GitHub publishes, and unpacks it into the app's own data folder (home()). The folder the person unzipped the app into is never written to: the app
 there hands over to the newest unpacked version when its window starts (current(), hand_over()), and a launch record (launch.json) lets it
 stop doing so when that version never came up. Asking GitHub sends nothing about the person or the PC. Everything here fails with UpdateError,
 a message a person can read; a check that can't reach GitHub just finds nothing.
@@ -12,7 +12,8 @@ What a later build must keep, for apps already out there to find it, take it and
   neither draft nor prerelease, among the repository's 100 newest. The release's own tag is free: a release's zip is replaced as games
   are finished, and an app takes the newest build it finds under any release. Its title and notes are what the app shows for the build,
   so they are brought up to date with the zip. (A zip named otherwise, like 3Dii U Builder*.zip, is the build its release's tag names.)
-- the zip's one top folder "3Dii U Builder", holding "3Dii U Builder.exe"
+- for Linux, since 2.3.1: 3Dii-U-Builder-<version>-linux-<date>[.<n>].tar.gz, whose name must hold -linux-, under the same rules
+- the zip's one top folder "3Dii U Builder", holding "3Dii U Builder.exe" (on Linux "3Dii U Builder")
 - _internal/files.txt (the number of files), _internal/stamp.txt equal to engine/stamp.txt, and _internal/release.txt holding the tag
 - launch.json format 1: tag, exe relative to home(), state, since, failed; and launch.lock as the lock around it"""
 import contextlib
@@ -24,6 +25,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tarfile
 import threading
 import time
 import zipfile
@@ -37,11 +39,15 @@ DOWNLOADS = SOURCE + '/releases/download/'  # the only place a zip is fetched fr
 HEADERS = {'User-Agent': '3DiiU-Builder', 'Accept': 'application/vnd.github+json'}
 TIMEOUT, MAX_LIST, PIECE = 8, 2 << 20, 1 << 20
 TOP = '3Dii U Builder'  # the zip's one top folder
-EXE = TOP + '.exe'
+LINUX = sys.platform.startswith('linux')
+EXE = TOP + ('' if LINUX else '.exe')
+ARCHIVE = '.tar.gz' if LINUX else '.zip'  # a .tar.gz keeps the programs' permissions and links, which a zip unpacked on Linux loses
 TAG = re.compile(r'builder-([0-9]+(?:\.[0-9]+)*)(?:-[a-z]+)?-([0-9]{4})-([0-9]{2})-([0-9]{2})(?:\.([0-9]+))?')
 DIGEST = re.compile(r'sha256:([0-9a-f]{64})')
-ASSET = re.compile(r'3Dii[-. ]U[-. ]Builder.*\.zip', re.IGNORECASE)
-NAMED = re.compile(r'3Dii-U-Builder-(.+)\.zip')  # a zip named after its build's tag, as make_app.py names a release's
+# each system's own download, and one named after its build's tag, as make_app.py names a release's
+WINDOWS_NAMES = re.compile(r'3Dii[-. ]U[-. ]Builder.*\.zip', re.IGNORECASE), re.compile(r'3Dii-U-Builder-(.+)\.zip')
+LINUX_NAMES = re.compile(r'3Dii-U-Builder-.+-linux-.+\.tar\.gz'), re.compile(r'3Dii-U-Builder-(.+)\.tar\.gz')
+ASSET, NAMED = LINUX_NAMES if LINUX else WINDOWS_NAMES
 RECORD, RECORD_LOCK = 'launch.json', 'launch.lock'
 TRYING = 120  # seconds a handed-over version has to show its window: a fresh 620 MB app's first start under an antivirus is slow
 DIED = 4  # seconds after a hand-over in which the version exiting means it failed: a window that comes up stays up far longer
@@ -105,9 +111,9 @@ def newest(releases, skip=()):
 def check(own_tag, opener=None, skip_failed=True):
     """The release to offer, if one is newer than own_tag (an app with no tag is a development build: any release is newer). None when up to
     date, offline, or GitHub answers anything unexpected. A release that failed to start here before is passed over for the next newer one,
-    unless skip_failed is False (the person asked to try it again). Only on Windows: a release's zip is the Windows app, which a Linux app
-    must never download and hand over to; on Linux the new .tar.gz is downloaded by hand."""
-    if os.name != 'nt':
+    unless skip_failed is False (the person asked to try it again). On Windows and Linux, each finding only its own system's download (ASSET);
+    a Mac app's new version is downloaded by hand."""
+    if os.name != 'nt' and not LINUX:
         return None
     try:
         import urllib.request  # here, not above: app.py imports this module at every start, and ssl is slow to load
@@ -150,9 +156,30 @@ def long_path(path):
     return '\\\\?\\' + path if os.name == 'nt' and not path.startswith('\\\\') else path
 
 
+def lock_free(path):
+    """Linux: whether no running process holds this version lock (hold_version). One that can't be read counts as held."""
+    import fcntl
+    try:
+        with open(path) as f:
+            fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)  # let go as the file closes
+        return True
+    except OSError:
+        return False
+
+
+def in_use(folder):
+    """Linux, which lets a running version's folder be renamed and removed from under it: whether a running process holds a lock there"""
+    try:
+        return any(not lock_free(os.path.join(folder, n)) for n in os.listdir(folder) if n.startswith('in-use-') and n.endswith('.lock'))
+    except OSError:
+        return False
+
+
 def discard(path, tag):
     """Removes a version's folder by renaming it to trash-<tag>-<pid> first: Windows refuses that while any file in it is open, so a version
-    that is running is left alone. Whether it was taken."""
+    that is running is left alone; on Linux its locks say so (in_use). Whether it was taken."""
+    if LINUX and in_use(path):
+        return False
     trash = os.path.join(os.path.dirname(path), f'trash-{tag}-{os.getpid()}')
     remove(long_path(trash))
     try:
@@ -172,12 +199,12 @@ def need_room(folder, size, what):
 
 
 def download(release, folder, progress=None, cancelled=None, opener=None):
-    """Downloads the release's zip into folder as <tag>.zip and returns its path, once its size and SHA-256 match what GitHub published.
+    """Downloads the release's archive into folder as <tag>.zip (<tag>.tar.gz on Linux) and returns its path, once its size and SHA-256 match what GitHub published.
     None when cancelled before the last piece. A part file is never left behind, and two windows never write the same one. A whole
-    <tag>.zip already there (an update whose unpacking was cut short) is used without downloading it again."""
+    one already there (an update whose unpacking was cut short) is used without downloading it again."""
     if not release.url.startswith(DOWNLOADS) or not tag_key(release.tag):
         raise UpdateError('That update doesn\'t come from the 3Dii U repository, so it wasn\'t downloaded.')
-    path = os.path.join(folder, release.tag + '.zip')
+    path = os.path.join(folder, release.tag + ARCHIVE)
     if whole(path, release):  # downloaded before, and its unpacking was cut short: used as it is
         if progress:
             progress(release.size, release.size)
@@ -187,7 +214,7 @@ def download(release, folder, progress=None, cancelled=None, opener=None):
         need_room(folder, 4 * release.size, 'the update')  # the zip, and the app unpacked from it at about three times its size
     except OSError as e:
         raise UpdateError(f'The update can\'t be saved in {folder}: {e}')
-    part = os.path.join(folder, f'{release.tag}.{os.getpid()}.zip.part')
+    part = os.path.join(folder, f'{release.tag}.{os.getpid()}{ARCHIVE}.part')
     done, sha, stopped = 0, hashlib.sha256(), False
     try:
         import urllib.request  # here, not above: app.py imports this module at every start, and ssl is slow to load
@@ -248,6 +275,8 @@ def verify(app):
         raise UpdateError('The update is incomplete: files the app needs are missing from it.')
     if not os.path.isfile(os.path.join(app, EXE)):
         raise UpdateError('The update is incomplete: the app itself is missing from it.')
+    if LINUX and not os.access(os.path.join(app, EXE), os.X_OK):
+        raise UpdateError('The update can\'t be started from its folder: programs aren\'t allowed to run there.')
     if sum(len(fs) for _, _, fs in os.walk(app)) < want:
         raise UpdateError('The update is incomplete: some of its files are missing. An antivirus may have removed them.')
     if not same:
@@ -260,23 +289,36 @@ def safe_name(name):
     return parts[0] == TOP and ':' not in name and '..' not in parts and not name.startswith(('/', '\\'))
 
 
+@contextlib.contextmanager
+def opened(path):
+    """An update's archive, as its members' names, their size unpacked and a function that unpacks it into a folder. A .tar.gz is unpacked
+    with Python's 'data' filter: no device, and no link or file that leads outside the folder."""
+    if path.endswith('.zip'):
+        with zipfile.ZipFile(path) as z:
+            members = z.infolist()
+            yield [m.filename for m in members], sum(m.file_size for m in members), z.extractall
+    else:
+        with tarfile.open(path, 'r:gz') as t:
+            members = t.getmembers()
+            yield [m.name for m in members], sum(m.size for m in members), lambda folder: t.extractall(folder, filter='data')
+
+
 def unpack(zip_path, folder):
-    """Unpacks <tag>.zip into folder/<tag>/ and returns the app folder inside, once it passes verify() and says it is that release. It is
+    """Unpacks <tag>.zip (<tag>.tar.gz on Linux) into folder/<tag>/ and returns the app folder inside, once it passes verify() and says it is that release. It is
     unpacked beside, as <tag>.unpacking-<pid>, and renamed into place, so a failure leaves nothing behind, and a version of the same tag
     that is running is never taken from under it. A zip with any member that could land outside its folder is refused whole."""
-    tag = os.path.basename(zip_path)[:-len('.zip')]
-    if not zip_path.endswith('.zip') or not tag_key(tag):
+    tag = os.path.basename(zip_path)[:-len(ARCHIVE)]
+    if not zip_path.endswith(ARCHIVE) or not tag_key(tag):
         raise UpdateError('That file isn\'t a 3Dii U Builder update.')
     dest, work = os.path.join(folder, tag), os.path.join(folder, f'{tag}.unpacking-{os.getpid()}')
     remove(long_path(work))
     try:
         os.makedirs(folder, exist_ok=True)
-        with zipfile.ZipFile(zip_path) as z:
-            members = z.infolist()
-            if not members or not all(safe_name(m.filename) for m in members):
+        with opened(zip_path) as (names, size, extract):
+            if not names or not all(map(safe_name, names)):
                 raise UpdateError('The update\'s zip holds files outside the app\'s folder, so it wasn\'t used.')
-            need_room(folder, sum(m.file_size for m in members) + (256 << 20), 'unpacking the update')
-            z.extractall(long_path(work))
+            need_room(folder, size + (256 << 20), 'unpacking the update')
+            extract(long_path(work))
         verify(long_path(os.path.join(work, TOP)))
         try:
             with open(long_path(os.path.join(work, TOP, '_internal', 'release.txt'))) as f:
@@ -441,7 +483,7 @@ def activate(app):
     if not written:
         raise UpdateError('The update couldn\'t be made the version to run: its folder can\'t be written to, or another window of the app is '
                           'busy with it. Try again.')
-    remove(os.path.join(home(), tag + '.zip'))
+    remove(os.path.join(home(), tag + ARCHIVE))
 
 
 def activated():
@@ -525,17 +567,24 @@ held_version = None  # the lock file this process keeps open in its own version 
 def hold_version():
     """A downloaded version keeps a file open in its own folder while it runs: Windows then refuses to rename the folder, so discard() and
     unpack() leave it alone, whatever Windows would do with the running exe itself. Locks other processes left behind are removed: one
-    still open can't be. The app the person unzipped holds nothing and writes nothing. Never fails."""
+    still open can't be. Linux refuses nothing, so there the file is locked too, which in_use() looks for and the system undoes when the
+    process ends. The app the person unzipped holds nothing and writes nothing. Never fails."""
     global held_version
     try:
         folder = os.path.dirname(running_from())
         if held_version or not runs_from_home() or not tag_key(os.path.basename(folder)):
             return
-        if os.name == 'nt':  # elsewhere an open file can be deleted, so another process's lock is never touched
+        if os.name == 'nt' or LINUX:
             for name in os.listdir(folder):
-                if name.startswith('in-use-') and name.endswith('.lock'):
-                    remove(os.path.join(folder, name))
+                path = os.path.join(folder, name)
+                # Linux deletes an open file too: only one nobody holds goes, and not one so new its process may be about to lock it
+                if name.startswith('in-use-') and name.endswith('.lock') and (
+                        os.name == 'nt' or (time.time() - os.path.getmtime(path) > 60 and lock_free(path))):
+                    remove(path)
         held_version = open(os.path.join(folder, f'in-use-{os.getpid()}.lock'), 'a')
+        if LINUX:
+            import fcntl
+            fcntl.flock(held_version.fileno(), fcntl.LOCK_SH | fcntl.LOCK_NB)
     except Exception:
         pass
 
@@ -567,9 +616,9 @@ def tidy():
                     if stale:  # another window's unfinished work while fresh
                         remove(long_path(path))
                     continue
-                base = name[:-len('.zip.part')] if name.endswith('.zip.part') else name[:-len('.zip')] if name.endswith('.zip') else name
+                base = name.removesuffix('.part').removesuffix(ARCHIVE)
                 head, _, pid = base.rpartition('.')
-                tag = head if name.endswith('.zip.part') and pid.isdigit() and tag_key(head) else base
+                tag = head if name.endswith(ARCHIVE + '.part') and pid.isdigit() and tag_key(head) else base
                 # a version newer than any known here may be arriving in another window of the app: it's only cleared once it has lain a day
                 if tag_key(tag) and tag not in keep and (stale or (newest and tag_key(tag) < newest)):
                     if os.path.isdir(path):
@@ -587,7 +636,20 @@ def fresh_env():
     not inherit, nor the engine and work folders this one chose"""
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith(('_PYI_', 'THREEDII_')) and k.upper() != '_MEIPASS2'}
     env['PYINSTALLER_RESET_ENVIRONMENT'] = '1'
+    if LINUX:  # PyInstaller's bootloader points it at this copy's own libraries, and keeps what the person had in _ORIG
+        before = env.pop('LD_LIBRARY_PATH_ORIG', None)
+        env.pop('LD_LIBRARY_PATH', None)
+        if before:
+            env['LD_LIBRARY_PATH'] = before
     return env
+
+
+def same_mode(exe):
+    """Linux: the new version's safe mode program for an app started as its own, which needs it to draw; else exe. (On Windows exe opens the
+    C# window.)"""
+    name = os.path.basename(sys.executable)
+    safe = os.path.join(os.path.dirname(exe), name)
+    return safe if LINUX and '(safe mode)' in name and os.access(safe, os.X_OK) else exe
 
 
 def hand_over(exe, argv):
@@ -595,7 +657,7 @@ def hand_over(exe, argv):
     seconds, or ended cleanly before that (the person closed its window at once). A version that couldn't start, or ended at once with an
     error, has failed: the record says so, and the caller carries on as itself."""
     try:
-        child = subprocess.Popen([exe] + list(argv), env={**fresh_env(), HANDED_OVER: '1'})
+        child = subprocess.Popen([same_mode(exe)] + list(argv), env={**fresh_env(), HANDED_OVER: '1'})
     except Exception:
         return False
     try:

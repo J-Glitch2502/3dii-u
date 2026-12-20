@@ -180,12 +180,14 @@ def hand_over():
     if not FROZEN:
         return
     try:
-        import ctypes
         import updater
         args = sys.argv[1:]
         while args and args[0] in PYTHON_FLAGS:
             args = args[1:]
-        shift = os.name == 'nt' and ctypes.windll.user32.GetAsyncKeyState(0x10) & 0x8000
+        shift = False
+        if os.name == 'nt':
+            import ctypes
+            shift = ctypes.windll.user32.GetAsyncKeyState(0x10) & 0x8000
         if updater.may_hand_over(args, os.environ) and not shift:
             exe = updater.current(updater.own_tag())
             if exe and updater.hand_over(exe, sys.argv[1:]):

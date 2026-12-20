@@ -216,6 +216,8 @@ NEWS_VERSION = '2.3.1'
 NEWS = (
     ('', 'Controller fixes',
      "A Nunchuk's stick, Classic Controllers, Nintendo's GameCube adapter and the Wii Balance Board didn't work for some players in 2.3.0. This version fixes the faults we found. Build your games again to get the fixes, and tell us how it goes."),
+    ('', 'Updates on Linux',
+     'The Linux Builder now updates itself too: when a new version is out, choose Update, then Restart now. Your games and settings stay.'),
     ('', 'Wii Remote and GameCube controllers',
      "Play with a Wii Remote, alone or with a Nunchuk or Classic Controller, or with GameCube controllers on Nintendo's adapter. A Wii Remote's pointer touches the bottom screen on the TV. Tilting it, or leaning on a Wii Balance Board, moves the 3DS."),
     ('', 'More screen layouts',

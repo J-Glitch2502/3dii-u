@@ -8,7 +8,8 @@ NEW IN 2.3.1
 
 - Controller fixes. A Nunchuk's stick, Classic Controllers, Nintendo's GameCube adapter and the Wii Balance Board didn't work for some
   players in 2.3.0. This version fixes the faults we found; the fixes haven't been checked on a Wii U yet.
-- Build your games again to get these changes in them.
+- Build your games again to get these fixes in them.
+- The Linux Builder updates itself, as the Windows one does.
 
 
 NEW IN 2.3
@@ -141,7 +142,8 @@ UPDATES
 - If an update goes wrong: hold Shift while starting the builder to open the copy you unzipped, or delete the folder
   %LOCALAPPDATA%\3Dii U Builder\app and the copy you unzipped runs again. A version that fails to start is set aside by itself, and
   Help > Check for updates offers it again.
-- On Linux the builder doesn't update itself: download the new .tar.gz from the releases page and unpack it in place of the old folder.
+- The builder updates itself on Windows and, from 2.3.1 on, on Linux. An older Linux builder needs 2.3.1 downloaded by hand once: unpack
+  its .tar.gz in place of the old folder.
   Your games and settings are kept elsewhere and stay.
 
 

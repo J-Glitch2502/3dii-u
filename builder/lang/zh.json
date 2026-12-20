@@ -601,5 +601,7 @@
   "Single screen mod for Ocarina of Time 3D": "《时之笛 3D》单屏模组",
   "The Single Screen Experience mod now builds, with its character and environment shadows. It has been played in Cemu; tell us how it runs on your Wii U.": "现在可以构建 Single Screen Experience 模组，包括人物和环境阴影。该模组已在 Cemu 中试玩；请告诉我们它在你的 Wii U 上运行得如何。",
   "Controller fixes": "手柄修复",
-  "A Nunchuk's stick, Classic Controllers, Nintendo's GameCube adapter and the Wii Balance Board didn't work for some players in 2.3.0. This version fixes the faults we found. Build your games again to get the fixes, and tell us how it goes.": "在 2.3.0 中，部分玩家的双节棍摇杆、经典手柄、任天堂 GameCube 转接器和 Wii 平衡板无法使用。此版本修复了我们找到的问题。请重新构建游戏以获得修复，并告诉我们效果如何。"
+  "A Nunchuk's stick, Classic Controllers, Nintendo's GameCube adapter and the Wii Balance Board didn't work for some players in 2.3.0. This version fixes the faults we found. Build your games again to get the fixes, and tell us how it goes.": "在 2.3.0 中，部分玩家的双节棍摇杆、经典手柄、任天堂 GameCube 转接器和 Wii 平衡板无法使用。此版本修复了我们找到的问题。请重新构建游戏以获得修复，并告诉我们效果如何。",
+  "Updates on Linux": "Linux 更新",
+  "The Linux Builder now updates itself too: when a new version is out, choose Update, then Restart now. Your games and settings stay.": "Linux 版 Builder 现在也能自行更新：有新版本时，选择“更新”，然后选择“立即重启”。你的游戏和设置会保留。"
 }

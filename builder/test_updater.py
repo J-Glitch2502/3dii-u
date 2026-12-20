@@ -1,5 +1,6 @@
 """Self-check for updater: finding a release in a canned GitHub answer, downloading from a fake server, refusing bad zips, and choosing,
 handing over to and tidying away downloaded versions in a stand-in for the app's data folder. No network. Run: python builder/test_updater.py"""
+import contextlib
 import hashlib
 import io
 import json
@@ -8,6 +9,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -21,7 +23,7 @@ assert "ssl" not in sys.modules and "urllib.request" not in sys.modules, "app.py
 from unittest import mock
 
 up.LOCK_WAIT, up.DIED = 0.3, 1  # short waits keep this quick
-TOP, P = up.TOP, up.DOWNLOADS
+TOP, P, Z = up.TOP, up.DOWNLOADS, up.ARCHIVE
 
 
 def raises(f, *args, says='', **kw):
@@ -43,7 +45,10 @@ for t in ('deps-1', '', None, 'builder-1.0-beta-2026-11-12/../x', 'builder-x-202
 print('tag_key ok')
 
 
-# newest
+# newest: first as the Windows app looks, on any system
+up.ASSET, up.NAMED = up.WINDOWS_NAMES
+
+
 def release(tag, digest='sha256:' + 'a' * 64, url=None, draft=False, name='3Dii U Builder.zip', prerelease=False):
     return {'tag_name': tag, 'name': 'Title ' + tag, 'body': 'notes', 'draft': draft, 'prerelease': prerelease, 'assets': [
         {'name': 'notes.txt', 'size': 3, 'digest': digest, 'browser_download_url': P + tag + '/notes.txt'},
@@ -77,6 +82,16 @@ assert up.newest([both]).tag == 'builder-1.0.1-2026-11-27', 'the newer of two zi
 both['assets'][2]['state'] = 'open'
 assert up.newest([both]).tag == 'builder-1.0.1-2026-11-20', 'a zip still being uploaded is not taken'
 assert up.build_tag('v1.0.1', '3Dii-U-Builder-../x.zip') is None and up.build_tag('deps-1', '3Dii U Builder.zip') is None
+# one release holds both systems' downloads, and each finds only its own
+pair = release('v2.3.1', name='3Dii-U-Builder-2.3.1-windows-2026-12-20.1.zip')
+pair['assets'] += [dict(pair['assets'][1], name=n, browser_download_url=P + 'v2.3.1/' + n) for n in (
+    '3Dii-U-Builder-2.3.1-linux-2026-12-20.2.tar.gz', '3Dii-U-Builder-2.3.1-linux-2026-12-20.2.tar.gz.sha256', '3Dii-U-Builder-2.3.1-mac-2026-12-20.3.tar.gz')]
+assert up.newest([pair]).tag == 'builder-2.3.1-windows-2026-12-20.1'
+up.ASSET, up.NAMED = up.LINUX_NAMES
+r = up.newest([pair])
+assert r.tag == 'builder-2.3.1-linux-2026-12-20.2' and r.url.endswith('/v2.3.1/3Dii-U-Builder-2.3.1-linux-2026-12-20.2.tar.gz'), r
+assert up.newest(LIST) is None and up.newest(KEPT) is None, 'a Windows zip is never a Linux update'
+up.ASSET, up.NAMED = up.WINDOWS_NAMES
 print('newest ok')
 
 
@@ -116,6 +131,8 @@ def offline(request, timeout):
 assert up.check('', offline) is None
 assert up.check('', serve(b'<html>not json')) is None
 assert up.check('', serve(b'[' + b' ' * (3 << 20) + b']')) is None, 'an answer past 2 MB is not read'
+with mock.patch.multiple(up, LINUX=False), mock.patch.object(up.os, 'name', 'posix'):
+    assert up.check('', api) is None, 'a Mac is offered nothing'
 print('check ok')
 
 with tempfile.TemporaryDirectory() as tmp:
@@ -125,13 +142,13 @@ with tempfile.TemporaryDirectory() as tmp:
     dl = os.path.join(tmp, 'downloads')
     seen = []
     path = up.download(good, dl, progress=lambda d, t: seen.append((d, t, os.listdir(dl))), opener=serve(data))
-    assert path == os.path.join(dl, good.tag + '.zip') and open(path, 'rb').read() == data
-    assert os.listdir(dl) == [good.tag + '.zip'] and len(seen) == 4 and seen[-1][:2] == (len(data), len(data))
-    assert seen[0][2] == [f'{good.tag}.{os.getpid()}.zip.part'], 'a part file of its own, so two windows never write the same one'
+    assert path == os.path.join(dl, good.tag + Z) and open(path, 'rb').read() == data
+    assert os.listdir(dl) == [good.tag + Z] and len(seen) == 4 and seen[-1][:2] == (len(data), len(data))
+    assert seen[0][2] == [f'{good.tag}.{os.getpid()}{Z}.part'], 'a part file of its own, so two windows never write the same one'
     os.remove(path)
     late = []
     path = up.download(good, dl, progress=lambda d, t: late.append(d), cancelled=lambda: len(late) == 4, opener=serve(data))
-    assert path and open(path, 'rb').read() == data and os.listdir(dl) == [good.tag + '.zip'], 'a cancel after the last piece keeps it'
+    assert path and open(path, 'rb').read() == data and os.listdir(dl) == [good.tag + Z], 'a cancel after the last piece keeps it'
     os.remove(path)
     for bad, says in ((up.Release(**{**good.__dict__, 'sha256': '0' * 64}), 'doesn\'t match'),
                       (up.Release(**{**good.__dict__, 'size': len(data) + 1}), 'doesn\'t match'),
@@ -179,12 +196,28 @@ with tempfile.TemporaryDirectory() as tmp:
             os.makedirs(os.path.dirname(os.path.join(folder, name)), exist_ok=True)
             with open(os.path.join(folder, name), 'w') as f:
                 f.write(body)
+        os.chmod(os.path.join(folder, up.EXE), 0o755)
         with open(os.path.join(folder, '_internal', 'files.txt'), 'w') as f:
             f.write(str(len(files) + 1 + extra))
         return folder
 
+    def running(folder, file):
+        """a window of the version in folder: Windows minds any of its files open, Linux the lock hold_version takes"""
+        if not up.LINUX:
+            return open(file)
+        import fcntl
+        f = open(os.path.join(folder, 'in-use-1.lock'), 'a')
+        fcntl.flock(f.fileno(), fcntl.LOCK_SH | fcntl.LOCK_NB)
+        return f
+
     def zipped(src, name, also=()):
-        path = os.path.join(tmp, name + '.zip')
+        path = os.path.join(tmp, name + Z)
+        if up.LINUX:
+            with tarfile.open(path, 'w:gz') as t:
+                t.add(src, TOP)
+                for member in also:
+                    t.addfile(tarfile.TarInfo(member))
+            return path
         with zipfile.ZipFile(path, 'w') as z:
             for d, _, fs in os.walk(src):
                 for f in fs:
@@ -207,9 +240,9 @@ with tempfile.TemporaryDirectory() as tmp:
     with open(os.path.join(tmp, 'mixed', 'engine', 'stamp.txt'), 'w') as f:
         f.write('other')
     raises(up.unpack, zipped(os.path.join(tmp, 'mixed'), 'builder-1.0-beta-2026-11-17'), out, says='two versions')
-    with open(os.path.join(tmp, 'builder-1.0-beta-2026-11-18.zip'), 'wb') as f:
+    with open(os.path.join(tmp, 'builder-1.0-beta-2026-11-18' + Z), 'wb') as f:
         f.write(b'not a zip')
-    raises(up.unpack, os.path.join(tmp, 'builder-1.0-beta-2026-11-18.zip'), out, says='couldn\'t be unpacked')
+    raises(up.unpack, os.path.join(tmp, 'builder-1.0-beta-2026-11-18' + Z), out, says='couldn\'t be unpacked')
     raises(up.unpack, zipped(new, 'deps-1'), out)
     raises(up.unpack, zipped(new, 'builder-1.0-beta-2026-11-20'), out, says='labelled as another version')
     unlabelled = tree(os.path.join(tmp, 'unlabelled'), tag='builder-1.0-beta-2026-11-21')
@@ -219,7 +252,7 @@ with tempfile.TemporaryDirectory() as tmp:
     raises(up.unpack, zipped(unlabelled, 'builder-1.0-beta-2026-11-21'), out, says='labelled as another version')
     assert sorted(os.listdir(out)) == [tag], os.listdir(out)
     # the same version again, while a window of it runs: refused, and the running one stays whole
-    held = open(os.path.join(app, '_internal', 'lib.dll'))
+    held = running(os.path.join(out, tag), os.path.join(app, '_internal', 'lib.dll'))
     try:
         raises(up.unpack, zipped(new, tag), out, says='in use')
         assert sorted(os.listdir(out)) == [tag] and open(os.path.join(app, up.EXE)).read() == 'new', os.listdir(out)
@@ -233,6 +266,23 @@ with tempfile.TemporaryDirectory() as tmp:
     with open(os.path.join(later, '_internal', 'files.txt'), 'w') as f:
         f.write(str(sum(len(fs) for _, _, fs in os.walk(later))))
     assert os.path.isfile(os.path.join(up.unpack(zipped(later, 'builder-1.0-beta-2026-11-19'), os.path.join(tmp, 'unpacked_later')), 'Something new.txt'))
+    if up.LINUX:
+        # the programs stay programs, and links inside the app stay links; a link leading out of it is refused, and so is a device
+        linked = tree(os.path.join(tmp, 'linked'), tag='builder-1.0-beta-2026-11-22')
+        os.symlink('lib.dll', os.path.join(linked, '_internal', 'lib.so'))
+        got = up.unpack(zipped(linked, 'builder-1.0-beta-2026-11-22'), os.path.join(tmp, 'unpacked_linked'))
+        assert os.access(os.path.join(got, up.EXE), os.X_OK) and os.readlink(os.path.join(got, '_internal', 'lib.so')) == 'lib.dll'
+        for target in ('/etc/passwd', '../../../outside'):
+            os.remove(os.path.join(linked, '_internal', 'lib.so'))
+            os.symlink(target, os.path.join(linked, '_internal', 'lib.so'))
+            raises(up.unpack, zipped(linked, 'builder-1.0-beta-2026-11-22'), out, says='couldn\'t be unpacked')
+        os.remove(os.path.join(linked, '_internal', 'lib.so'))
+        os.mkfifo(os.path.join(linked, '_internal', 'pipe'))
+        raises(up.unpack, zipped(linked, 'builder-1.0-beta-2026-11-22'), out, says='couldn\'t be unpacked')
+        os.remove(os.path.join(linked, '_internal', 'pipe'))
+        os.chmod(os.path.join(linked, up.EXE), 0o644)
+        raises(up.unpack, zipped(linked, 'builder-1.0-beta-2026-11-22'), out, says='aren\'t allowed to run')
+        assert not [n for n in os.listdir(out) if n.startswith('builder-1.0-beta-2026-11-22')]
     print('unpack ok')
 
     # activate and the launch record: in a stand-in for the app's data folder
@@ -248,12 +298,12 @@ with tempfile.TemporaryDirectory() as tmp:
 
     def put(**fields):
         if os.path.exists(launch):
-            os.chmod(launch, stat.S_IWRITE)
+            os.chmod(launch, stat.S_IREAD | stat.S_IWRITE)
         with open(launch, 'w') as f:
             json.dump({'format': 1, 'tag': NEW, 'exe': os.path.join(NEW, TOP, up.EXE), 'state': 'new', 'since': time.time(), **fields}, f)
 
     os.makedirs(home)
-    zip_new = os.path.join(home, NEW + '.zip')
+    zip_new = os.path.join(home, NEW + Z)
     shutil.copy(zipped(new, NEW), zip_new)
     v = up.unpack(zip_new, home)
     exe = os.path.join(v, up.EXE)
@@ -306,9 +356,10 @@ with tempfile.TemporaryDirectory() as tmp:
             f.write(garbage)
         assert up.current(OLD) is None, garbage
     put()
-    os.chmod(launch, stat.S_IREAD)
-    assert up.current(OLD) is None, 'never handed over without being recorded'
-    os.chmod(launch, stat.S_IWRITE)
+    with mock.patch.object(up, 'write_record', lambda *_: False) if up.LINUX else contextlib.nullcontext():  # Linux replaces a read-only file
+        os.chmod(launch, stat.S_IREAD)
+        assert up.current(OLD) is None, 'never handed over without being recorded'
+    os.chmod(launch, stat.S_IREAD | stat.S_IWRITE)
     assert record()['state'] == 'new'
     print('current ok')
 
@@ -344,8 +395,8 @@ with tempfile.TemporaryDirectory() as tmp:
     assert up.check(OLD, api) is None, 'or nothing'
     assert up.check(OLD, api, skip_failed=False).tag == NEW, 'unless the person asks'
     other = 'builder-1.0-beta-2026-11-19'
-    shutil.copy(zipped(later, other), os.path.join(home, other + '.zip'))
-    up.activate(up.unpack(os.path.join(home, other + '.zip'), home))
+    shutil.copy(zipped(later, other), os.path.join(home, other + Z))
+    up.activate(up.unpack(os.path.join(home, other + Z), home))
     assert record()['tag'] == other and up.failed_tags() == [NEW], 'kept when another version is activated'
     up.activate(v)
     assert record()['tag'] == NEW and record()['state'] == 'new' and up.failed_tags() == [], 'activating it again is a deliberate retry'
@@ -379,16 +430,18 @@ with tempfile.TemporaryDirectory() as tmp:
     # hold_version: a running downloaded version keeps its folder from being cleared
     lock = os.path.join(os.path.dirname(v), f'in-use-{os.getpid()}.lock')
     open(os.path.join(os.path.dirname(v), 'in-use-1.lock'), 'w').close()  # left by a process that has ended
+    os.utime(os.path.join(os.path.dirname(v), 'in-use-1.lock'), (time.time() - 120,) * 2)
     up.hold_version()
     assert up.held_version and os.path.isfile(lock) and not os.path.exists(os.path.join(os.path.dirname(v), 'in-use-1.lock'))
     assert not up.discard(os.path.dirname(v), NEW) and os.path.isfile(exe), 'a running version is left alone'
     up.held_version.close()
     up.held_version = None
     other_lock = os.path.join(os.path.dirname(v), 'in-use-other.lock')
-    holder = subprocess.Popen([sys.executable, '-c', f'import time; f = open({other_lock!r}, "a"); time.sleep(30)'])
+    holder = subprocess.Popen([sys.executable, '-c', ('import time; f = open(%r, "a")' + ('; import fcntl; fcntl.flock(f, fcntl.LOCK_SH)' if up.LINUX else '') + '; open(%r, "w").close(); time.sleep(30)')
+                               % (other_lock, other_lock + '.ready')])
     try:
         for _ in range(200):
-            if os.path.exists(other_lock):
+            if os.path.exists(other_lock + '.ready'):
                 break
             time.sleep(0.05)
         assert not up.discard(os.path.dirname(v), NEW) and os.path.isfile(exe), 'nor one another process runs'
@@ -396,6 +449,7 @@ with tempfile.TemporaryDirectory() as tmp:
         holder.kill()
         holder.wait()
     os.remove(other_lock)
+    os.remove(other_lock + '.ready')
     up.running_from = lambda: app  # the app the person unzipped
     outside = sorted(os.listdir(app))
     up.hold_version()
@@ -426,8 +480,8 @@ with tempfile.TemporaryDirectory() as tmp:
     ro = os.path.join(tree(os.path.join(home, 'builder-1.0-beta-2026-11-13', TOP)), '_internal', 'lib.dll')
     os.chmod(ro, stat.S_IREAD)
     tree(os.path.join(home, 'builder-1.0-beta-2026-11-10', TOP))
-    open_old = open(os.path.join(home, 'builder-1.0-beta-2026-11-10', TOP, '_internal', 'lib.dll'))  # a window of it still runs
-    for name in (OLD + '.zip', 'builder-1.0-beta-2026-11-15.999.zip.part', 'launch.json.999.tmp', 'notes.txt', 'deps-1.zip'):
+    open_old = running(os.path.join(home, 'builder-1.0-beta-2026-11-10'), os.path.join(home, 'builder-1.0-beta-2026-11-10', TOP, '_internal', 'lib.dll'))  # a window of it still runs
+    for name in (OLD + Z, 'builder-1.0-beta-2026-11-15.999' + Z + '.part', 'launch.json.999.tmp', 'notes.txt', 'deps-1' + Z):
         open(os.path.join(home, name), 'w').close()
     for name in ('my stuff', 'builder-notes', 'trash-builder-1.0-beta-2026-11-09-999', 'trash-builder-1.0-beta-2026-11-08-998',
                  NEW + '.unpacking-999', NEW + '.unpacking-998'):
@@ -437,15 +491,15 @@ with tempfile.TemporaryDirectory() as tmp:
         """as if it had lain there two days"""
         os.utime(os.path.join(home, name), (time.time() - 2 * 86400,) * 2)
 
-    arriving = 'builder-1.0-beta-2026-11-19.4242.zip.part'  # newer than the current version and fresh: another window may be downloading it
+    arriving = 'builder-1.0-beta-2026-11-19.4242' + Z + '.part'  # newer than the current version and fresh: another window may be downloading it
     open(os.path.join(home, arriving), 'w').close()
-    for name in ('builder-1.0-beta-2026-11-15.999.zip.part', 'launch.json.999.tmp', 'trash-builder-1.0-beta-2026-11-09-999', NEW + '.unpacking-999'):
+    for name in ('builder-1.0-beta-2026-11-15.999' + Z + '.part', 'launch.json.999.tmp', 'trash-builder-1.0-beta-2026-11-09-999', NEW + '.unpacking-999'):
         aged(name)  # abandoned
     try:
         up.tidy()
-        assert sorted(os.listdir(home)) == sorted(['launch.json', 'launch.lock', NEW, arriving, 'notes.txt', 'deps-1.zip', 'my stuff', 'builder-notes',
+        assert sorted(os.listdir(home)) == sorted(['launch.json', 'launch.lock', NEW, arriving, 'notes.txt', 'deps-1' + Z, 'my stuff', 'builder-notes',
                                                    'builder-1.0-beta-2026-11-10', 'trash-builder-1.0-beta-2026-11-08-998', NEW + '.unpacking-998']), os.listdir(home)
-        assert open_old.read() == 'new', 'a version in use is left whole'
+        assert up.LINUX or open_old.read() == 'new', 'a version in use is left whole'
     finally:
         open_old.close()
     up.tidy()
@@ -481,6 +535,19 @@ with tempfile.TemporaryDirectory() as tmp:
     env = up.fresh_env()
     assert env['PYINSTALLER_RESET_ENVIRONMENT'] == '1' and 'PATH' in {k.upper() for k in env}
     assert not [k for k in env if k.upper().startswith(('THREEDII_', '_PYI_')) or k.upper() == '_MEIPASS2'], env.keys()
+    with mock.patch.dict(os.environ, LD_LIBRARY_PATH='/app/_internal:/mine', LD_LIBRARY_PATH_ORIG='/mine'), mock.patch.object(up, 'LINUX', True):
+        env = up.fresh_env()
+        assert env['LD_LIBRARY_PATH'] == '/mine' and 'LD_LIBRARY_PATH_ORIG' not in env
+        del os.environ['LD_LIBRARY_PATH_ORIG']
+        assert 'LD_LIBRARY_PATH' not in up.fresh_env(), 'the person had none'
+        # started in safe mode: the new version starts in it too, when it has one
+        beside = os.path.join(tmp, up.TOP + ' (safe mode)')
+        with mock.patch.object(up.sys, 'executable', '/old/' + up.TOP + ' (safe mode)'):
+            assert up.same_mode(os.path.join(tmp, up.TOP)) == os.path.join(tmp, up.TOP)
+            open(beside, 'w').close()
+            os.chmod(beside, 0o755)
+            assert up.same_mode(os.path.join(tmp, up.TOP)) == beside
+        assert up.same_mode(os.path.join(tmp, up.TOP)) == os.path.join(tmp, up.TOP)
     child, said = os.path.join(tmp, 'child.py'), os.path.join(tmp, 'child.txt')
     with open(child, 'w') as f:
         f.write('import os, sys\n'
