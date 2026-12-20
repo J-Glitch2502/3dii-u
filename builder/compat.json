@@ -21,6 +21,7 @@
     "0004000000061300": {"name": "TALES OF THE ABYSS", "status": "Limited", "note": "Playtest report #173: didn't work."},
     "0004000000062300": {"name": "SONIC GENERATIONS", "status": "Plays", "note": "Playtest report #157: played well. Plays at around 30 fps, plays fine so far. Although, it is a little laggy at some spots though"},
     "0004000000066C00": {"name": "Pokémon Rumble Blast", "status": "Plays", "note": "Playtest report #430: played with issues. It gets freeze in the opening sequence"},
+    "0004000000067600": {"name": "Rhythm Thief & the Emperor's Treasure", "status": "Limited", "note": "Playtest report #474: didn't work. Al abrir el juego se crashea y sale un mensaje de No recompiled Code at 0x00128ef3"},
     "000400000006D600": {"name": "Cars 2", "status": "Limited", "note": "Playtest report #410: didn't work. Graphics do not render properly with many assets not rendering fully and missing polygons. The game also crashes often before you can enter actual gameplay."},
     "0004000000071D00": {"name": "FabStyle", "status": "Plays", "note": "Playtest report #251: played well. It works, and you can add a mod for english translation"},
     "0004000000076500": {"name": "Luigi's Mansion 2", "status": "Plays", "note": "Project playtest, European edition. Gameplay and cutscenes often fell below 30 fps, and the GamePad map could turn black while the HUD remained visible."},
