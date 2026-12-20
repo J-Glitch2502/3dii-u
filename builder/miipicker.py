@@ -19,7 +19,7 @@ import zlib
 
 import vcmenu
 
-VERSION = 1
+VERSION = 2
 ARCHIVE = os.path.join('content', 'arcmain', 'main.cbarc.cmp')
 TITLES = ('1006d10a', '1006d20a', '1006d00a')
 MAX_ARCHIVE = 64 << 20  # 11 MB unpacked
@@ -199,10 +199,9 @@ def parts(bundle):
         raise MiiPickerError(f'this amiibo Settings has no {layout}/{name}')
 
     grey = lambda v, a: (v, v, v, a)  # noqa: E731
-    # a soft gradient, so a small picture does; the grid's lines in it are too faint to miss
-    small = (320, 180)
-    scan = layer(get('MiiSelectBg', 'ScanBg').resize(small), (0, 0x38, 0x13, 0)).convert('RGB')
-    green = layer(get('MiiSelectBg', 'MiiSelGrd').resize(small), (0x38, 0xe0, 0x5c, 0)).convert('RGB')
+    grd = get('MiiSelectBg', 'MiiSelGrd')  # at its own size: the other, twice that, only adds lines one shade in 255 apart
+    scan = layer(get('MiiSelectBg', 'ScanBg').resize(grd.size), (0, 0x38, 0x13, 0)).convert('RGB')
+    green = layer(grd, (0x38, 0xe0, 0x5c, 0)).convert('RGB')
     card, gloss = get('BtnMii', 'BtnMii_01'), get('BtnMii', 'BtnMiiAccount_01')
     out = {
         'bg': ImageChops.multiply(scan, green).convert('RGBA'),
@@ -220,6 +219,11 @@ def parts(bundle):
         'side': stack((319, 112), layer(get('BtnMiiSelectScaleUp', 'BtnSideSdw2'), grey(0x50, 0)),
                       layer(get('BtnMiiSelectScaleUp', 'BtnSide'), grey(0xba, 0), grey(0xf0, 255)),
                       layer(get('BtnMiiSelectScaleUp', 'BtnSideSdw1'), grey(0xc8, 0))),
+        'side_off': layer(get('BtnMiiSelectScaleUp', 'BtnSide'), grey(0x96, 0), grey(0x96, 0x50)),
+        'larger': layer(get('BtnMiiSelectScaleUp', 'BtnScaleUp'), grey(255, 0), grey(0x5c, 255)),
+        'smaller': layer(get('BtnMiiSelectScaleDown', 'BtnScaleDown'), grey(255, 0), grey(0x5c, 255)),
+        'frame': layer(get('SelectFrame', 'SelectFrame_04'), (0, 0xa8, 0xca, 0), (0, 0xd0, 0xe8, 255)),
+        'glow': layer(get('SelectFrame', 'SelectFrameGlow_00'), (0, 0x9d, 0xce, 0), (0, 0xc1, 0xf2, 0x66)),
         'balloon': layer(get('MiiBalloon', 'BalloonCornerLNew'), white=grey(0x3c, 255)),
         'balloon_tip': layer(get('MiiBalloon', 'BalloonCornerC'), white=grey(0x3c, 255)),
     }
@@ -228,6 +232,8 @@ def parts(bundle):
         tri = 'BtnTransTri' + side
         out['arrow_' + way] = stack((212, 106), layer(get(name, tri + '_00'), grey(0x2d, 255), grey(0x2d, 0)),
                                     layer(get(name, tri + '_02'), grey(0xa0, 0), grey(0xf0, 0xf5), 220), layer(get(name, tri + '_01'), white=grey(255, 0xf0)))
+    for name in ('card', 'card_on', 'head', 'crown_me', 'crown_account', 'crown_favourite'):  # the fuller grids draw these at a third of their size
+        out[name + '_half'] = out[name].resize(((out[name].width + 1) // 2, (out[name].height + 1) // 2), Image.LANCZOS)
     return out
 
 
@@ -295,7 +301,7 @@ def pack(source, out, log=print):
         png = io.BytesIO()
         im.save(png, 'PNG')
         png.seek(0)
-        _, blob = vcmenu.texture(png, vcmenu.FMT_RGBA8 if name == 'bg' else None)  # blocks would show as bands in the gradient
+        _, blob = vcmenu.texture(png, vcmenu.FMT_RGBA8)  # as they are: compressed blocks show in soft edges and gradients
         with open(os.path.join(tmp, name + '.tex'), 'wb') as f:
             f.write(blob)
         total += len(blob)

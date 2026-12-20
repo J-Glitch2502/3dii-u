@@ -15,6 +15,7 @@ struct Request {
     bool numpad = false, password = false, multiline = false, can_cancel = false;
     bool digits_limited = false, no_at = false, no_percent = false, no_backslash = false;
     int valid = 0;              // 0 anything, 1 not empty, 2 not empty or blank, 3 not blank, 4 fixed length
+    bool refused = false;       // the game took a look at the last text and wants another; `initial` is that text, `hint` why
     unsigned serial = 0;        // changes with every request
 };
 inline int utf16_units(std::string_view text) {

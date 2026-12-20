@@ -49,8 +49,11 @@ static void send_parameter(Parameter p) {
     apt.param_ev->signal();
 }
 
+static void swkbd_answer(u32 ptr, u32 size);
+
 // Library applets run as HLE: they answer the capture-buffer request and finish at once.
 static void applet_receive(u32 id, u32 signal, u32 ptr, u32 size) {
+    if (signal == 5) swkbd_answer(ptr, size);  // Message: what the game thinks of the text
     if (signal == 2) {  // Request: wants a shared memory block for the screen capture
         u32 cap = size >= 4 ? r32(ptr) : 0x1000;
         if (!cap) cap = 0x1000;
@@ -132,6 +135,7 @@ swkbd::Request swkbd_req;
 bool swkbd_active = false;
 SwkbdPending swkbd_wait;
 unsigned swkbd_serial = 0;
+constexpr u32 SWKBD_CALLBACK = 0x20;  // filter: the game looks at the text itself before the keyboard closes
 }  // namespace
 
 // fills in the text and the button pressed (ok: the confirm button, else the cancel one)
@@ -142,13 +146,16 @@ static void swkbd_result(std::vector<u8> &cfg, ObjPtr mem, std::u16string text, 
     buttons = le32(buttons) + 1;
     auto sm = std::dynamic_pointer_cast<SharedMem>(mem);
     if (max_len && text.size() > max_len) text.resize(max_len);
-    if (sm && (text.size() + 1) * 2 <= sm->size) {
+    // Cancelled: no text (games initialise text_offset to -1 and look at it, not only at the button)
+    const bool none = !ok && buttons > 1;
+    if (!none && sm && (text.size() + 1) * 2 <= sm->size) {
         for (size_t i = 0; i < text.size(); i++) w16(sm->backing + 2 * (u32)i, text[i]);
         w16(sm->backing + 2 * (u32)text.size(), 0);
     }
     // D0_CLICK / D1_CLICK0, D1_CLICK1 / D2_CLICK0, D2_CLICK2: the left button cancels, the right one confirms
     wr32(0x138, buttons >= 3 ? (ok ? 5 : 3) : buttons == 2 ? (ok ? 2 : 1) : 0);
-    wr32(0x144, 0);  // text_offset
+    wr32(0x144, none ? ~0u : 0);  // text_offset
+    if (none) text.clear();
     cfg[0x148] = (u8)text.size();
     cfg[0x149] = (u8)(text.size() >> 8);
     wr32(0x14C, 0);  // callback_result: OK
@@ -156,7 +163,8 @@ static void swkbd_result(std::vector<u8> &cfg, ObjPtr mem, std::u16string text, 
 }
 
 // true if the applet finished (else it waits for the player: swkbd::finish)
-static bool swkbd_run(u32 id, std::vector<u8> &cfg, ObjPtr mem) {
+static bool swkbd_run(u32 id, std::vector<u8> &cfg, ObjPtr mem, const std::string &refusal = {}, bool refused = false,
+                      const std::string &typed = {}) {
     if (cfg.size() < 0x150) return true;
     auto rd32 = [&](size_t o) { u32 v; memcpy(&v, &cfg[o], 4); return le32(v); };
     auto rd16s = [&](size_t o, size_t n) {
@@ -180,8 +188,9 @@ static bool swkbd_run(u32 id, std::vector<u8> &cfg, ObjPtr mem) {
         return true;
     }
     swkbd::Request r;
-    r.hint = utf8(rd16s(0x90, 65));
-    r.initial = utf8(initial);
+    r.refused = refused;
+    r.hint = refusal.empty() ? utf8(rd16s(0x90, 65)) : refusal;
+    r.initial = refused ? typed : utf8(initial);
     r.ok = utf8(rd16s(0x26 + 34 * (std::min(buttons, 3u) - 1), 17));
     r.cancel = buttons > 1 ? utf8(rd16s(0x26, 17)) : "";
     r.can_cancel = buttons > 1;
@@ -202,6 +211,27 @@ static bool swkbd_run(u32 id, std::vector<u8> &cfg, ObjPtr mem) {
     swkbd_req = r;
     swkbd_active = true;
     return false;
+}
+
+// The game looked at the text (SWKBD_CALLBACK): the keyboard closes, or it asks again with the game's message
+static void swkbd_answer(u32 ptr, u32 size) {
+    if (swkbd_active || !swkbd_wait.id) return;
+    SwkbdPending w = std::move(swkbd_wait);
+    swkbd_wait = {};
+    const u32 answer = size >= 0x150 ? r32(ptr + 0x14C) : 0;  // 0 fine, 1 close, 2 ask again
+    if (answer == 2) {
+        std::u16string why;
+        for (u32 o = 0x150; o + 2 <= std::min<u32>(size, 0x352) && r16(ptr + o); o += 2) why += (char16_t)r16(ptr + o);
+        LOG("[apt] software keyboard: the game refuses the text (\"%s\")\n", utf8(why).c_str());
+        std::u16string typed;
+        if (auto sm = std::dynamic_pointer_cast<SharedMem>(w.mem))
+            for (u32 o = 0; o + 2 <= sm->size && r16(sm->backing + o); o += 2) typed += (char16_t)r16(sm->backing + o);
+        if (!swkbd_run(w.id, w.cfg, w.mem, utf8(why), true, utf8(typed))) return;
+    } else if (answer == 1) {
+        const u32 banned = le32(30);
+        memcpy(&w.cfg[0x138], &banned, 4);
+    }
+    send_parameter({w.id, 0x300, 10, nullptr, std::move(w.cfg)});  // WakeupByExit
 }
 
 // The game's MiiSelectorConf, held until the player picks a Mii or cancels. The list is the console's Miis and whatever else the game's Mii
@@ -320,6 +350,11 @@ void swkbd::finish(const std::string &text, bool ok) {
     std::u16string t = utf16(text);
     run_when_quiescent([w, t, ok] {
         swkbd_result(w->cfg, w->mem, t, ok);
+        if (ok && (w->cfg[0x18] & SWKBD_CALLBACK)) {
+            swkbd_wait = *w;
+            send_parameter({w->id, 0x300, 5, nullptr, std::move(w->cfg)});  // Message: swkbd_answer gets the reply
+            return;
+        }
         send_parameter({w->id, 0x300, 10, nullptr, std::move(w->cfg)});  // WakeupByExit
     });
     schedule_async();

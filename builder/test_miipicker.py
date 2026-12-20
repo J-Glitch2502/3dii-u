@@ -14,7 +14,8 @@ PICTURES = {
     'MiiSelectBg': ('ScanBg', 'MiiSelGrd'), 'BtnMii': ('BtnMii_01', 'BtnMiiAccount_01', 'BtnMiiLoading_00'),
     'IconMii': ('IconLoginAccountMii', 'IconAccountMii', 'IconFavoriteMii'), 'BtnCornerSgrSmallBody': ('PictReturnB',),
     'BtnCornerCbnRB': ('PictNextB', 'BtnKeyA_s'), 'BtnCornerSgrSmallLB': ('BtnKeyB_s', 'BtnCornerShadowL', 'BtnCornerL'),
-    'BtnMiiSelectScaleUp': ('BtnSideSdw2', 'BtnSide', 'BtnSideSdw1'), 'MiiBalloon': ('BalloonCornerLNew', 'BalloonCornerC'),
+    'BtnMiiSelectScaleUp': ('BtnSideSdw2', 'BtnSide', 'BtnSideSdw1', 'BtnScaleUp'), 'BtnMiiSelectScaleDown': ('BtnScaleDown',),
+    'SelectFrame': ('SelectFrame_04', 'SelectFrameGlow_00'), 'MiiBalloon': ('BalloonCornerLNew', 'BalloonCornerC'),
     'BtnArrowMiiSelect_03B': ('BtnTransTriB_00', 'BtnTransTriB_01', 'BtnTransTriB_02'),
     'BtnArrowMiiSelect_03T': ('BtnTransTriT_00', 'BtnTransTriT_01', 'BtnTransTriT_02')}
 
@@ -89,15 +90,15 @@ with tempfile.TemporaryDirectory() as tmp:
     assert miipicker.ready(out)
     names = {n[:-4] for n in os.listdir(out) if n.endswith('.tex')}
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'port', 'wiiu', 'gx2_backend.cpp'), encoding='utf-8') as f:
-        wanted = f.read().split('k_ms_pictures[MP_COUNT] = {', 1)[1].split('}', 1)[0]
+        wanted = f.read().split('k_ms_pictures[MP_COUNT] = {', 1)[1].split('}', 1)[0].replace('\n', ' ')
     assert names == {n.strip().strip('"') for n in wanted.split(',')}, 'the game reads other pictures than the pack has'
     for name in names:
         with open(os.path.join(out, name + '.tex'), 'rb') as f:
             b = f.read()
         w, h, fmt, sw, sh, size = struct.unpack_from('>6I', b, 4)
-        assert b[:4] == b'VCT1' and len(b) == 28 + size and size == (sw * sh * 4 if fmt == 0 else sw * sh), name
+        assert b[:4] == b'VCT1' and len(b) == 28 + size and fmt == 0 and size == sw * sh * 4, name
     with open(os.path.join(out, 'bg.tex'), 'rb') as f:
-        assert struct.unpack('>6I', f.read(28)[4:]) == (320, 180, 0, 320, 180, 320 * 180 * 4)
+        assert struct.unpack('>6I', f.read(28)[4:]) == (24, 20, 0, 24, 20, 24 * 20 * 4)
 
     # a damaged or other archive is refused, and leaves the pack there was
     whole = compressed(PICTURES)

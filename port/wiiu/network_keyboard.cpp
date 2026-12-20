@@ -24,6 +24,7 @@ VPADStatus pad{};
 unsigned other_hold;  // held on the other controllers
 void *memory;
 FSClient *client;
+bool drawn;  // its first picture has been made
 bool can_state,can_mute;  // what this swkbd.rpl has: Cemu's own lacks some
 unsigned closing;  // frames since the player was done, while the keyboard goes away
 constexpr unsigned CLOSE_LEAST=15,CLOSE_MOST=120;
@@ -36,10 +37,12 @@ void release_native() {
     free(memory);memory=nullptr;
 }
 // Without the Wii U's keyboard the game goes on with a text it will take, and the network menu keeps what it had.
+void step(const char *what){LOG("[keyboard] %s\n",what);wiiu::log_soon=true;}  // on the card, should the next one never end
 bool unavailable(const char *why) {
     wiiu::log_soon=true;
     release_native();
-    ok=guest_request.has_value();
+    // a text of ours the game has refused already would be refused again, forever
+    ok=guest_request.has_value()&&!(guest_request->refused&&guest_request->can_cancel);
     text=ok?swkbd::stand_in(*guest_request):std::string{};
     LOG("[keyboard] %s: %s\n",why,ok?"the game gets a text of its own":"cancelled");
     opened=false;finished=true;
@@ -116,7 +119,8 @@ bool draw(void (*target)()){
     std::lock_guard lock(mutex);
     if(!requested&&!opened)return false;
     if(requested){
-        requested=false;
+        requested=false;drawn=false;
+        step("opening");
         if(guest_request && guest_request->valid==4 && guest_request->max_len>static_cast<int>(maximum))return unavailable("a longer text than the Wii U keyboard takes");
         // WUT dynamically loads swkbd.rpl and restores its temporary allocator.
         OSDynLoad_Module module{};void *entry=nullptr;
@@ -137,6 +141,7 @@ bool draw(void (*target)()){
         if(FSAddClient(client,FS_ERROR_FLAG_NONE)<0){free(client);client=nullptr;return unavailable("no file client for the Wii U keyboard");}
         int language=guest_request?kernel::cfg_language():1;
         nn::swkbd::CreateArg create;create.workMemory=memory;create.fsClient=client;create.regionType=region_of(language);
+        step("creating");
         native_created=nn::swkbd::Create(create);
         if(!native_created&&create.regionType!=nn::swkbd::RegionType::USA){  // a console without that region's keyboard
             LOG("[keyboard] no keyboard for language %d, the American one\n",language);
@@ -157,6 +162,8 @@ bool draw(void (*target)()){
         if(guest_request)widen(original,initial_text,maximum);
         else for(size_t i=0;i<std::min<size_t>(original.size(),maximum);i++)initial_text[i]=static_cast<unsigned char>(original[i]);
         appear.inputFormArg.initialText=initial_text;
+        // no hintText: the one build that set it hung on a console as the keyboard opened (2026-12-20)
+        step("appearing");
         if(!nn::swkbd::AppearInputForm(appear))return unavailable("the Wii U keyboard didn't appear");
         wiiu::log_soon=true;LOG("[keyboard] the Wii U keyboard\n");
         opened=true;
@@ -207,6 +214,8 @@ bool draw(void (*target)()){
     }
     // DrawTV draws nothing for a keyboard worked from the GamePad: the caller puts the GamePad's picture on the TV
     if(target)target();
-    nn::swkbd::DrawDRC();return true;
+    nn::swkbd::DrawDRC();
+    if(!drawn){drawn=true;step("first picture drawn");}
+    return true;
 }
 }

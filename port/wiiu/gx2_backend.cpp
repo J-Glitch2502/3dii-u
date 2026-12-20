@@ -6835,7 +6835,7 @@ void keyboard_input() {
     swkbd::Request request;
     if (network_keyboard::active() || !swkbd::pending(&request)) return;
     // Keyboard: Off gives the game its own text at once, if it will take that
-    if (g_settings.keyboard == 2 && swkbd::confirmable(request, request.initial)) swkbd::finish(request.initial, true);
+    if (g_settings.keyboard == 2 && !request.refused && swkbd::confirmable(request, request.initial)) swkbd::finish(request.initial, true);
     else kb_native = network_keyboard::request(request);
 }
 
@@ -6887,13 +6887,25 @@ static void tv_shows_pad() {
 }
 
 // ---- the Mii selector the game asks for (mii_select.h), on the GamePad and the TV
+static u32 ms_clock() { return (u32)OSTicksToMilliseconds(OSGetSystemTime()); }
 static constexpr float MS_X = 28, MS_Y = 66, MS_W = 152, MS_H = 172, MS_GAP = 10;
 static constexpr float MS_FOOTER = 442, MS_L = 28, MS_R = 199, MS_SORT = 512, MS_BACK = 641, MS_CHOOSE = 741;
 static constexpr int MS_COLS = 5, MS_ROWS = 2, MS_PAGE = MS_COLS * MS_ROWS;
 // With the Wii U's own pictures (builder/miipicker.py) the list is laid out as amiibo Settings' Mii picker is, in its 1280x720 and with its
 // layouts' numbers: five cards a row, the corners' buttons, and a button at the left edge.
-static constexpr float MP_X = 242, MP_Y = 255.5f, MP_DX = 199, MP_DY = 201, MP_HALF = 90, MP_SIDE_Y = 360;
+static constexpr float MP_UP_Y = 300, MP_DOWN_Y = 414, MP_SIDE_HALF = 52;  // the left edge's two buttons: larger cards, smaller ones
+static constexpr float MP_SORT_Y = 360;                                  // and ours, at the right edge
+// The picker's four sizes of grid (its layout MiiButtonPane): the first card's middle, the steps to the next, and the cards' scale
+struct MsGrid {
+    int cols, rows;
+    float x, y, dx, dy, k;
+};
+static constexpr MsGrid k_ms_grids[] = {{MS_COLS, MS_ROWS, 242, 255.5f, 199, 201, 0.9f}, {7, 3, 211, 212.2f, 143, 145, 0.64f},
+                                        {10, 4, 190, 204.25f, 100, 102, 0.45f}, {12, 5, 178, 184.9f, 84, 86, 0.38f}};
+static constexpr int MS_GRIDS = sizeof k_ms_grids / sizeof k_ms_grids[0], MS_PAGE_MOST = 60;
+static constexpr u32 MS_LEAVE = 420;   // ms the list stays once a Mii is chosen or the player backs out, for its animation
 static std::atomic<bool> ms_pictures;  // the list is drawn with them
+static int ms_grid;                    // the size the player chose last, for the next list too
 static std::mutex ms_m;
 static u32 ms_next_layout;
 static std::atomic<u32> ms_presented_layout;
@@ -6902,14 +6914,99 @@ struct MiiList {
     std::shared_ptr<const std::vector<int>> by_name;
     u32 layout = 0;
     int sel = 0;
+    int grid = 0;               // k_ms_grids; the plain look has the first only
+    int bump = 0, bumps = 0;    // the last push past the first page (-1) or the last (1), and how many there were
+    int picked = -2;            // chosen (a row, or -1 for none): the list is leaving
+    u32 picked_at = 0;
     int row(int pos) const { return by_name ? (*by_name)[pos] : pos; }
-    int top() const { return sel / MS_PAGE * MS_PAGE; }
+    int page() const { return k_ms_grids[grid].cols * k_ms_grids[grid].rows; }
+    int top() const { return sel / page() * page(); }
 };
 static MiiList ms;
 
 bool mii_selector_open() {
     std::lock_guard<std::mutex> lock(ms_m);
     return !!ms.request;
+}
+
+// (with ms_m) what the buttons and the touch do to the open list: a row chosen, -1 for none, or -2 for nothing yet
+static int ms_work(const mii_select::Request &request, u32 pressed, bool touch_began, u16 x, u16 y) {
+    const int n = (int)request.entries.size();
+    const bool layout_visible = ms.layout == ms_presented_layout.load();
+    const bool pictures = ms_pictures.load();
+    if (touch_began && pictures) {
+        const float px = x * 1.5f, py = y * 1.5f;  // the GamePad's pixels as the layout's
+        const auto corner = [&](float from_side) {  // a quarter of an ellipse
+            const float ex = (from_side + 56) / 240, ey = (720 - py) / 180;
+            return ex * ex + ey * ey < 1;
+        };
+        const auto side = [&](float from_side, float middle) { return from_side < 120 && std::abs(py - middle) < MP_SIDE_HALF; };
+        const MsGrid &g = k_ms_grids[ms.grid];
+        if (corner(px)) pressed |= VPAD_BUTTON_B;
+        else if (corner(1280 - px)) pressed |= layout_visible ? VPAD_BUTTON_A : 0;
+        else if (side(px, MP_UP_Y)) pressed |= VPAD_BUTTON_ZL;
+        else if (side(px, MP_DOWN_Y)) pressed |= VPAD_BUTTON_ZR;
+        else if (side(1280 - px, MP_SORT_Y)) pressed |= VPAD_BUTTON_Y;
+        else if (px > 540 && px < 740 && py < 119) pressed |= VPAD_BUTTON_L;
+        else if (px > 540 && px < 740 && py > 601) pressed |= VPAD_BUTTON_R;
+        else if (layout_visible)
+            for (int i = 0; i < std::min(ms.page(), n - ms.top()); ++i)
+                if (std::abs(px - (g.x + i % g.cols * g.dx)) < 100 * g.k && std::abs(py - (g.y + i / g.cols * g.dy)) < 100 * g.k) {
+                    ms.sel = ms.top() + i;
+                    return ms.row(ms.sel);
+                }
+    }
+    if (touch_began && !pictures && layout_visible && x >= MS_X && y >= MS_Y && y < MS_FOOTER) {
+        const float dx = x - MS_X, dy = y - MS_Y;
+        const int col = (int)(dx / (MS_W + MS_GAP)), row = (int)(dy / (MS_H + MS_GAP));
+        const int pos = ms.top() + row * MS_COLS + col;
+        if (col < MS_COLS && row < MS_ROWS && pos < n &&
+            dx - col * (MS_W + MS_GAP) < MS_W && dy - row * (MS_H + MS_GAP) < MS_H)
+            return ms.row(pos);
+    }
+    if (touch_began && !pictures && y >= MS_FOOTER && y < 480) {
+        if (x >= MS_L && x < MS_L + 36) pressed |= VPAD_BUTTON_L;
+        if (x >= MS_R && x < MS_R + 36) pressed |= VPAD_BUTTON_R;
+        if (x >= MS_SORT && x < MS_BACK) pressed |= VPAD_BUTTON_Y;
+        if (x >= MS_BACK && x < MS_CHOOSE) pressed |= VPAD_BUTTON_B;
+        if (layout_visible && x >= MS_CHOOSE && x < 828) pressed |= VPAD_BUTTON_A;
+    }
+    // the game takes none of the Miis there are: the list says so until the player leaves it
+    if (!n) return pressed & (VPAD_BUTTON_A | VPAD_BUTTON_B) ? -1 : -2;
+    const auto old_order = ms.by_name;
+    const int old_top = ms.top(), old_grid = ms.grid;
+    if ((pressed & VPAD_BUTTON_Y) && n > 1) {
+        const int row = ms.row(ms.sel);
+        if (ms.by_name) {
+            ms.by_name.reset();
+            ms.sel = row;
+        } else {
+            auto sorted = std::make_shared<std::vector<int>>(n);
+            for (int i = 0; i < n; ++i) (*sorted)[i] = i;
+            std::stable_sort(sorted->begin(), sorted->end(), [&](int a, int b) {
+                return request.entries[a].name < request.entries[b].name;
+            });
+            ms.sel = (int)(std::find(sorted->begin(), sorted->end(), row) - sorted->begin());
+            ms.by_name = std::move(sorted);
+        }
+    }
+    if (pictures) ms.grid = ms_grid = std::clamp(ms.grid + !!(pressed & VPAD_BUTTON_ZR) - !!(pressed & VPAD_BUTTON_ZL), 0, MS_GRIDS - 1);
+    const int cols = k_ms_grids[ms.grid].cols, page = ms.page(), last_page = (n - 1) / page;
+    const int dx = !!(pressed & VPAD_BUTTON_RIGHT) - !!(pressed & VPAD_BUTTON_LEFT);
+    const int dy = !!(pressed & VPAD_BUTTON_DOWN) - !!(pressed & VPAD_BUTTON_UP);
+    const int pos = ms.sel % page;
+    const int rows = (std::min(page, n - ms.top()) - 1) / cols + 1;
+    const int row = std::clamp(pos / cols + dy, 0, rows - 1);
+    const int col = std::clamp(pos % cols + dx, 0, cols - 1);
+    ms.sel = std::min(ms.top() + row * cols + col, n - 1);
+    int turn = !!(pressed & VPAD_BUTTON_R) - !!(pressed & VPAD_BUTTON_L), place = ms.sel % page;
+    if (pictures && !turn && dy && pos / cols + dy != row) turn = dy, place = col + (dy < 0 ? page - cols : 0);  // past the page, as its arrows say
+    const int next_page = ms.sel / page + turn;
+    if (next_page >= 0 && next_page <= last_page) ms.sel = std::min(next_page * page + place, n - 1);
+    else ms.bump = turn, ms.bumps++;
+    if (old_top != ms.top() || old_order != ms.by_name || old_grid != ms.grid) ms.layout = ++ms_next_layout;
+    if (pressed & VPAD_BUTTON_A) return ms.row(ms.sel);
+    return (pressed & VPAD_BUTTON_B) && request.can_cancel ? -1 : -2;
 }
 
 void mii_selector_input(u32 pressed, bool touch_began, u16 x, u16 y) {
@@ -6923,85 +7020,49 @@ void mii_selector_input(u32 pressed, bool touch_began, u16 x, u16 y) {
                 ms.request = request;
                 ms.layout = ++ms_next_layout;
                 ms.sel = std::clamp(request->initial, 0, std::max(0, (int)request->entries.size() - 1));
+                ms.grid = ms_grid;
             }
             return;
         }
         if (!request) return;
-        const int n = (int)request->entries.size();
-        const bool layout_visible = ms.layout == ms_presented_layout.load();
-        const bool pictures = ms_pictures.load();
-        if (touch_began && pictures) {
-            const float px = x * 1.5f, py = y * 1.5f;  // the GamePad's pixels as the layout's
-            const auto corner = [&](float from_side) {  // a quarter of an ellipse
-                const float ex = (from_side + 56) / 240, ey = (720 - py) / 180;
-                return ex * ex + ey * ey < 1;
-            };
-            if (corner(px)) pressed |= VPAD_BUTTON_B;
-            else if (layout_visible && corner(1280 - px)) pressed |= VPAD_BUTTON_A;
-            else if (px < 120 && py > MP_SIDE_Y - 52 && py < MP_SIDE_Y + 52) pressed |= VPAD_BUTTON_Y;
-            else if (px > 540 && px < 740 && py < 125) pressed |= VPAD_BUTTON_L;
-            else if (px > 540 && px < 740 && py > 595) pressed |= VPAD_BUTTON_R;
-            else if (layout_visible)
-                for (int i = 0; i < std::min(MS_PAGE, n - ms.top()); ++i)
-                    if (std::abs(px - (MP_X + i % MS_COLS * MP_DX)) < MP_HALF && std::abs(py - (MP_Y + i / MS_COLS * MP_DY)) < MP_HALF)
-                        pick = ms.row(ms.top() + i);
-        }
-        if (touch_began && !pictures && layout_visible && x >= MS_X && y >= MS_Y && y < MS_FOOTER) {
-            const float dx = x - MS_X, dy = y - MS_Y;
-            const int col = (int)(dx / (MS_W + MS_GAP)), row = (int)(dy / (MS_H + MS_GAP));
-            const int pos = ms.top() + row * MS_COLS + col;
-            if (col < MS_COLS && row < MS_ROWS && pos < n &&
-                dx - col * (MS_W + MS_GAP) < MS_W && dy - row * (MS_H + MS_GAP) < MS_H)
-                pick = ms.row(pos);
-        }
-        if (touch_began && !pictures && y >= MS_FOOTER && y < 480) {
-            if (x >= MS_L && x < MS_L + 36) pressed |= VPAD_BUTTON_L;
-            if (x >= MS_R && x < MS_R + 36) pressed |= VPAD_BUTTON_R;
-            if (x >= MS_SORT && x < MS_BACK) pressed |= VPAD_BUTTON_Y;
-            if (x >= MS_BACK && x < MS_CHOOSE) pressed |= VPAD_BUTTON_B;
-            if (layout_visible && x >= MS_CHOOSE && x < 828) pressed |= VPAD_BUTTON_A;
-        }
-        if (!n) {  // the game takes none of the Miis there are: the list says so until the player leaves it
-            if (pressed & (VPAD_BUTTON_A | VPAD_BUTTON_B)) pick = -1;
-        } else if (pick == -2) {
-            const auto old_order = ms.by_name;
-            const int top = ms.top();
-            if ((pressed & VPAD_BUTTON_Y) && n > 1) {
-                const int row = ms.row(ms.sel);
-                if (ms.by_name) {
-                    ms.by_name.reset();
-                    ms.sel = row;
-                } else {
-                    auto sorted = std::make_shared<std::vector<int>>(n);
-                    for (int i = 0; i < n; ++i) (*sorted)[i] = i;
-                    std::stable_sort(sorted->begin(), sorted->end(), [&](int a, int b) {
-                        return request->entries[a].name < request->entries[b].name;
-                    });
-                    ms.sel = (int)(std::find(sorted->begin(), sorted->end(), row) - sorted->begin());
-                    ms.by_name = std::move(sorted);
-                }
+        if (ms.picked != -2) {  // the game has its answer once the list has gone
+            if (ms_clock() - ms.picked_at < MS_LEAVE) return;
+            pick = ms.picked;
+        } else {
+            pick = ms_work(*request, pressed, touch_began, x, y);
+            if (pick != -2 && ms_pictures.load()) {
+                ms.picked = pick;
+                ms.picked_at = ms_clock();
+                return;
             }
-            const int dx = !!(pressed & VPAD_BUTTON_RIGHT) - !!(pressed & VPAD_BUTTON_LEFT);
-            const int dy = !!(pressed & VPAD_BUTTON_DOWN) - !!(pressed & VPAD_BUTTON_UP);
-            const int pos = ms.sel % MS_PAGE;
-            const int rows = (std::min(MS_PAGE, n - ms.top()) - 1) / MS_COLS + 1;
-            const int row = std::clamp(pos / MS_COLS + dy, 0, rows - 1);
-            const int col = std::clamp(pos % MS_COLS + dx, 0, MS_COLS - 1);
-            ms.sel = std::min(ms.top() + row * MS_COLS + col, n - 1);
-            int page = !!(pressed & VPAD_BUTTON_R) - !!(pressed & VPAD_BUTTON_L), place = ms.sel % MS_PAGE;
-            if (pictures && !page && dy && pos / MS_COLS + dy != row) {  // up or down past the page, as its arrows say
-                const int next = ms.sel / MS_PAGE + dy;
-                if (next >= 0 && next <= (n - 1) / MS_PAGE) page = dy, place = col + (dy < 0 ? MS_PAGE - MS_COLS : 0);
-            }
-            const int next_page = std::clamp(ms.sel / MS_PAGE + page, 0, (n - 1) / MS_PAGE);
-            ms.sel = std::min(next_page * MS_PAGE + place, n - 1);
-            if (top != ms.top() || old_order != ms.by_name) ms.layout = ++ms_next_layout;
-            if (pressed & VPAD_BUTTON_A) pick = ms.row(ms.sel);
-            else if ((pressed & VPAD_BUTTON_B) && request->can_cancel) pick = -1;
         }
         if (pick != -2) ms = {};
     }
     if (pick != -2) mii_select::finish(*request, pick);
+}
+
+// a rectangle as draw_rect's, turned about a point with the card it belongs to
+struct MsTurn {
+    float x = 0, y = 0, c = 1, s = 0;
+    bool on() const { return s != 0; }
+};
+static MsTurn ms_turn;
+static void ms_rect(u32 w, u32 h, float x0, float y0, float x1, float y1, float u0, float v0, float u1, float v1) {
+    if (!ms_turn.on()) return draw_rect(w, h, x0, y0, x1, y1, u0, v0, u1, v1);
+    const float px[4] = {x0, x1, x0, x1}, py[4] = {y0, y0, y1, y1}, u[4] = {u0, u1, u0, u1}, v[4] = {v0, v0, v1, v1};
+    float data[16];
+    for (int i = 0; i < 4; i++) {
+        const float dx = px[i] - ms_turn.x, dy = py[i] - ms_turn.y;
+        data[i * 4] = (ms_turn.x + dx * ms_turn.c + dy * ms_turn.s) / w * 2 - 1;
+        data[i * 4 + 1] = 1 - (ms_turn.y - dx * ms_turn.s + dy * ms_turn.c) / h * 2;
+        data[i * 4 + 2] = u[i];
+        data[i * 4 + 3] = v[i];
+    }
+    float *q = (float *)ring_alloc(sizeof data, 64);
+    memcpy(q, data, sizeof data);
+    DCFlushRange(q, sizeof data);
+    GX2SetAttribBuffer(0, sizeof data, 16, q);
+    GX2DrawEx(GX2_PRIMITIVE_MODE_TRIANGLE_STRIP, 4, 0, 1);
 }
 
 // the list's words, on a buffer laid out as w x h: the console's font, or without it the menu's small one
@@ -7030,7 +7091,7 @@ struct MsText {
         ui_font::Quad q[64];
         const int count = ui_font::quads(s, size, x, y, q, 64);
         for (int i = 0; i < count; ++i)
-            draw_rect(w, h, q[i].x0, q[i].y0, q[i].x1, q[i].y1, q[i].u0, q[i].v0, q[i].u1, q[i].v1);
+            ms_rect(w, h, q[i].x0, q[i].y0, q[i].x1, q[i].y1, q[i].u0, q[i].v0, q[i].u1, q[i].v1);
     }
     void centered(const char *s, float x, float y, float size) const { draw(s, x - width(s, size) / 2, y, size); }
 };
@@ -7038,9 +7099,12 @@ struct MsText {
 // ---- the list with the pictures of amiibo Settings' Mii picker, from the player's own copy (builder/miipicker.py packs them into
 // content/miipicker, their layers put together). In memory only while the list is open.
 enum MsPicture { MP_BG, MP_CARD, MP_CARD_ON, MP_HEAD, MP_CROWN_ME, MP_CROWN_ACCOUNT, MP_CROWN_FAVOURITE, MP_ARROW_UP, MP_ARROW_DOWN, MP_CORNER,
-                 MP_BACK, MP_NEXT, MP_KEY_A, MP_KEY_B, MP_SIDE, MP_BALLOON, MP_BALLOON_TIP, MP_COUNT };
+                 MP_BACK, MP_NEXT, MP_KEY_A, MP_KEY_B, MP_SIDE, MP_SIDE_OFF, MP_LARGER, MP_SMALLER, MP_BALLOON, MP_BALLOON_TIP, MP_FRAME, MP_GLOW,
+                 MP_HALF,  // the cards' own at half their size, MP_CARD to MP_CROWN_FAVOURITE, for where they're drawn small
+                 MP_COUNT = MP_HALF + 6 };
 static const char *const k_ms_pictures[MP_COUNT] = {"bg", "card", "card_on", "head", "crown_me", "crown_account", "crown_favourite", "arrow_up",
-    "arrow_down", "corner", "back", "next", "key_a", "key_b", "side", "balloon", "balloon_tip"};
+    "arrow_down", "corner", "back", "next", "key_a", "key_b", "side", "side_off", "larger", "smaller", "balloon", "balloon_tip", "frame", "glow",
+    "card_half", "card_on_half", "head_half", "crown_me_half", "crown_account_half", "crown_favourite_half"};
 static GX2Texture ms_tex[MP_COUNT], ms_face[13];  // the faces by their account's number
 static bool ms_face_tried[13];
 static std::vector<mii_accounts::Account> ms_accounts;
@@ -7081,7 +7145,7 @@ static void ms_load_pictures(const MiiList *view) {
         if (none) return;
         if (ok) ms_accounts = mii_accounts::all();
     }
-    const int top = view->top(), count = std::min(MS_PAGE, (int)view->request->entries.size() - top);
+    const int top = view->top(), count = std::min(view->page(), (int)view->request->entries.size() - top);
     for (int i = 0; i < count && ok; i++)
         for (const auto &a : ms_accounts) {
             if (memcmp(&view->request->entries[view->row(top + i)].store_data[0x0C], a.mii_id, sizeof a.mii_id) || ms_face_tried[a.slot]) continue;
@@ -7107,14 +7171,91 @@ static void ms_load_pictures(const MiiList *view) {
     }
 }
 
+// The picker's animations, as amiibo Settings' layouts have them: values at frames (60 a second) with their slopes between
+struct MsKey {
+    float at, value, slope;
+};
+template <size_t N>
+static float ms_curve(const MsKey (&k)[N], float frame) {
+    if (frame <= k[0].at) return k[0].value;
+    for (size_t i = 1; i < N; i++) {
+        if (frame >= k[i].at) continue;
+        const float d = k[i].at - k[i - 1].at, t = (frame - k[i - 1].at) / d, t2 = t * t, t3 = t2 * t;
+        return k[i - 1].value * (2 * t3 - 3 * t2 + 1) + k[i].value * (3 * t2 - 2 * t3) +
+               d * (k[i - 1].slope * (t3 - 2 * t2 + t) + k[i].slope * (t3 - t2));
+    }
+    return k[N - 1].value;
+}
+static float ms_ramp(float frame, float frames) { return std::clamp(frame / frames, 0.0f, 1.0f); }
+static constexpr MsKey k_ms_card_chosen[] = {{0, 1, 0}, {5, 1, 0.02f}, {10, 1.1f, 0}}, k_ms_card_pressed[] = {{0, 10, 0}, {9, 0, -1.111f}},
+                       k_ms_face_hop[] = {{0, 0, 0}, {2, 0.02f, -0.0167f}, {6, -0.1f, -0.0025f}, {10, 0, 0}},
+                       k_ms_limit[] = {{0, 0, 3}, {4, 12, 0}, {11, -6, 0}, {16, 3, 0}, {19, 0, 0}},
+                       k_ms_frame_in[] = {{0, 1, 0.0178f}, {3, 1.0534f, 0}, {4, 1, 0}}, k_ms_frame_out[] = {{0, 1, 0.0091f}, {8, 1.0731f, 0}},
+                       k_ms_corner_in[] = {{0, 140, -15}, {10, -10, 0}, {20, 0, 0}}, k_ms_corner_out[] = {{0, 0, 0}, {10, -10, 0}, {20, 140, 15}},
+                       k_ms_corner_press[] = {{0, 1.1f, 0}, {3, 0.97f, 0}, {6, 1, 0}}, k_ms_arrow_press[] = {{0, 1.2f, -0.0575f}, {4, 0.97f, 0}, {8, 1, 0}},
+                       k_ms_side_in[] = {{0, 126, 0}, {10, -5, -8.4f}, {15, 0, 0}}, k_ms_side_out[] = {{0, 0, 0}, {5, -5, 0}, {15, 126, 0}},
+                       k_ms_side_press[] = {{0, -20, 0}, {3, 2, 0}, {6, 0, 0}};
+static constexpr float MS_SLIDE = 14;  // frames a page takes to make way for another
+
+// (GPU thread) what the list did and when, told from how it was at the picture before
+static struct MsShow {
+    MiiList now, was;  // was: the page sliding away
+    OSTime opened = 0, laid = 0, slid = 0, moved = 0, bumped = 0, left = 0, seen = 0, pressed[3] = {};  // pressed: larger, smaller, Sort
+    int way = 0, gone = -1;  // the slide's way, and the card the frame left
+    float arrow[2] = {0.35f, 0.35f};
+    static float since(OSTime t) { return t ? OSTicksToMicroseconds(OSGetSystemTime() - t) * 0.00006f : 1e6f; }
+    bool sliding() const { return since(slid) < MS_SLIDE; }
+    void follow(const MiiList &view) {
+        const OSTime t = OSGetSystemTime();
+        if (view.request != now.request) {
+            *this = {};
+            opened = laid = moved = t;
+        } else {
+            if (view.grid != now.grid) pressed[view.grid > now.grid] = t;
+            if (view.by_name != now.by_name) pressed[2] = t;
+            const bool anew = view.grid != now.grid || view.by_name != now.by_name;
+            if (anew) {
+                laid = moved = t;
+                slid = 0;
+                gone = -1;
+            } else if (view.top() != now.top()) {
+                was = now;
+                way = view.top() > now.top() ? 1 : -1;
+                slid = moved = t;
+                gone = -1;
+            } else if (view.sel != now.sel) {
+                gone = now.sel - now.top();
+                moved = t;
+            }
+            if (view.bumps != now.bumps) bumped = t;
+            if (view.picked != -2 && now.picked == -2) left = t;
+        }
+        const int n = (int)view.request->entries.size();
+        const float step = std::min(1.0f, since(seen) / 10) * 0.65f;  // an arrow goes faint, or comes back, in 10 frames
+        for (int i = 0; i < 2; i++) {
+            const float to = (i ? view.top() + view.page() < n : view.top() > 0) ? 1.0f : 0.35f;
+            arrow[i] = std::clamp(to, arrow[i] - step, arrow[i] + step);
+        }
+        seen = t;
+        now = view;
+    }
+} ms_show;
+
 static void draw_mii_pictures_on(GX2ColorBuffer *cb, const MiiList &view, const char *const *labels, bool font) {
     const u32 w = 1280, h = 720;
     const float kx = cb->surface.width / (float)w, ky = cb->surface.height / (float)h;
-    const auto clip = [&](float x, float y, float wide, float tall) {
-        GX2SetScissor((u32)(x * kx), (u32)(y * ky), (u32)(wide * kx), (u32)(tall * ky));
+    const auto clip = [&](float x, float y, float wide, float tall) {  // the part of it that is on the buffer
+        const float x0 = std::clamp(x, 0.0f, (float)w), y0 = std::clamp(y, 0.0f, (float)h);
+        const float x1 = std::clamp(x + wide, x0, (float)w), y1 = std::clamp(y + tall, y0, (float)h);
+        GX2SetScissor((u32)(x0 * kx), (u32)(y0 * ky), (u32)((x1 - x0) * kx), (u32)((y1 - y0) * ky));
     };
     const auto &request = *view.request;
-    const int n = (int)request.entries.size(), top = view.top(), count = std::min(MS_PAGE, n - top), pages = std::max(0, n - 1) / MS_PAGE + 1;
+    const MsShow &show = ms_show;
+    const MsGrid &grid = k_ms_grids[view.grid];
+    const int n = (int)request.entries.size(), page = view.page(), top = view.top(), pages = std::max(0, n - 1) / page + 1, at = view.sel - top;
+    const bool leaving = view.picked != -2;
+    const float open = show.since(show.opened), left = show.since(show.left);
+    const float there = ms_ramp(open, 20) * (leaving ? 1 - ms_ramp(left, 20) : 1);  // what only fades in and out
     GX2SetColorBuffer(cb, GX2_RENDER_TARGET_0);
     cur_color = nullptr;
     begin_blit();
@@ -7127,7 +7268,7 @@ static void draw_mii_pictures_on(GX2ColorBuffer *cb, const MiiList &view, const 
     const auto shade = [](float v, float a = 1) { set_blit_tint(v, v, v, a); };
     const auto put = [&](const GX2Texture &t, float x0, float y0, float x1, float y1, float u0 = 0, float v0 = 0, float u1 = 1, float v1 = 1) {
         GX2SetPixelTexture(&t, 0);
-        draw_rect(w, h, x0, y0, x1, y1, u0, v0, u1, v1);
+        ms_rect(w, h, x0, y0, x1, y1, u0, v0, u1, v1);
     };
     const auto middle = [&](const GX2Texture &t, float x, float y, float wide, float tall) { put(t, x - wide / 2, y - tall / 2, x + wide / 2, y + tall / 2); };
     const MsText type{w, h, font};
@@ -7141,107 +7282,182 @@ static void draw_mii_pictures_on(GX2ColorBuffer *cb, const MiiList &view, const 
     };
     shade(1);
     put(ms_tex[MP_BG], 0, 0, w, h);
-    if (pages > 1) {  // faint where there is no page that way
-        shade(1, top ? 1.0f : 0.35f);
-        middle(ms_tex[MP_ARROW_UP], 640, 66, 212, 106);
-        shade(1, top / MS_PAGE + 1 < pages ? 1.0f : 0.35f);
-        middle(ms_tex[MP_ARROW_DOWN], 640, 654, 212, 106);
-    }
-    const auto card = [&](int i) {
-        const auto &entry = request.entries[view.row(top + i)];
-        const bool on = top + i == view.sel;
-        const float k = on ? 0.9f * 1.085f : 0.9f, x = MP_X + i % MS_COLS * MP_DX, y = MP_Y + i / MS_COLS * MP_DY;
+    if (pages > 1)  // faint where there is no page that way
+        for (int i = 0; i < 2; i++) {
+            const bool turned = show.sliding() && show.way == (i ? 1 : -1);
+            const float k = turned ? ms_curve(k_ms_arrow_press, show.since(show.slid)) : 1;
+            shade(1, show.arrow[i] * there);
+            middle(ms_tex[i ? MP_ARROW_DOWN : MP_ARROW_UP], 640, i ? 654 : 66, 212 * k, 106 * k);
+        }
+
+    // a card of a page: lift moves the page, alpha fades it
+    const auto card = [&](const MiiList &list, const char *name, int i, bool on, float lift, float alpha) {
+        const MsGrid &g = k_ms_grids[list.grid];
+        const auto &entry = request.entries[list.row(list.top() + i)];
+        const bool chosen = on && view.picked >= 0;
+        float k = g.k, x = g.x + i % g.cols * g.dx, y = g.y + i / g.cols * g.dy + lift;
+        ms_turn = {};
+        if (chosen) {
+            k *= ms_curve(k_ms_card_chosen, left);
+            y += ms_curve(k_ms_card_pressed, left) * g.k;
+        } else if (on && show.since(show.bumped) < 19) {  // no page further: it shakes
+            const float angle = ms_curve(k_ms_limit, show.since(show.bumped)) * -view.bump * 3.14159265f / 180;
+            ms_turn = {x, y, std::cos(angle), std::sin(angle)};
+        }
+        const auto art = [&](int picture) -> const GX2Texture & {  // the half-size one where it's drawn at less than that
+            return ms_tex[k * kx < 0.5f ? MP_HALF + picture - MP_CARD : picture];
+        };
+        const float laid = show.since(show.laid) - i * 0.5f;  // one after another
+        const float seen = alpha * ms_ramp(laid, 6), hop = ms_curve(k_ms_face_hop, laid);
         pictures();
-        shade(1);
-        middle(ms_tex[on ? MP_CARD_ON : MP_CARD], x, y, 220 * k, 220 * k);
+        shade(1, alpha);
+        middle(art(chosen ? MP_CARD_ON : MP_CARD), x, y, 220 * k, 220 * k);
         const mii_accounts::Account *account = nullptr;
         for (const auto &a : ms_accounts)
             if (!memcmp(&entry.store_data[0x0C], a.mii_id, sizeof a.mii_id)) account = &a;
         if (account && ms_face[account->slot].surface.image) {
-            middle(ms_face[account->slot], x, y, 200 * k, 200 * k);
-        } else if (on) {  // no picture of this one: a head's shape; its name is in the balloon
-            set_blit_tint(0.45f, 0.66f, 0.80f, 1);
-            middle(ms_tex[MP_HEAD], x, y, 200 * k, 200 * k);
-        } else {  // and on the other cards, the name under it
-            shade(0.80f);
-            const float half = 72 * k;
-            put(ms_tex[MP_HEAD], x - half, y - 90 * k, x + half, y + 54 * k);
-            const char *name = labels[1 + i];
-            const float wide = 180 * k, size = fitted(name, 27, wide, 17);
-            shade(0.90f);
+            shade(1, seen);
+            put(ms_face[account->slot], x - 100 * k, y - 100 * k, x + 100 * k, y + 100 * k, 0, hop, 1, 1 + hop);
+        } else {  // no picture of this one: a head's shape, and its name under it
+            const float want = std::max(27 * k, 15.0f), band = std::max(40 * k, want * 1.3f), bottom = y + 94 * k, side = 188 * k - band;
+            if (chosen) set_blit_tint(0.45f, 0.66f, 0.80f, seen);
+            else shade(0.80f, seen);
+            put(art(MP_HEAD), x - side / 2, bottom - band - side, x + side / 2, bottom - band, 0, hop, 1, 1 + hop);
+            const float wide = 182 * k, size = fitted(name, want, wide, std::min(want, 12.0f));
+            if (chosen) set_blit_tint(0.50f, 0.76f, 0.92f, alpha);
+            else shade(0.90f, alpha);
             GX2SetPixelTexture(&disk_tex, 0);
-            draw_rect(w, h, x - 95 * k, y + 54 * k, x + 95 * k, y + 94 * k, 0.5f, 0.5f, 0.5f, 0.5f);
-            clip(x - wide / 2, y + 50 * k, wide, 50 * k);
-            shade(0.2f);
+            ms_rect(w, h, x - 95 * k, bottom - band, x + 95 * k, bottom, 0.5f, 0.5f, 0.5f, 0.5f);
+            if (!ms_turn.on()) clip(x - wide / 2, bottom - band, wide, band);
+            shade(0.2f, alpha);
             words();
-            type.centered(name, x, y + 74 * k - size * 0.6f, size);
+            type.centered(name, x, bottom - band / 2 - size * 0.6f, size);
             pictures();
             clip(0, 0, w, h);
         }
-        shade(1);
         const bool favourite = entry.store_data[0x19] & 0x40;
+        shade(1, alpha);
         if (account || favourite)
-            middle(ms_tex[!account ? MP_CROWN_FAVOURITE : account->current ? MP_CROWN_ME : MP_CROWN_ACCOUNT], x + 65 * k, y - 80 * k, 100 * k, 100 * k);
+            middle(art(!account ? MP_CROWN_FAVOURITE : account->current ? MP_CROWN_ME : MP_CROWN_ACCOUNT), x + 65 * k, y - 80 * k, 100 * k, 100 * k);
     };
+    // the frame about a card: four corners that breathe, and their glow
+    const auto frame = [&](int i, float lift, float scale, float alpha) {
+        const float x = grid.x + i % grid.cols * grid.dx, y = grid.y + i / grid.cols * grid.dy + lift, k = grid.k * scale;
+        const float beat = std::fmod(open, 80.0f), t = beat < 50 ? beat / 50 : (80 - beat) / 30, out = t * t * (3 - 2 * t);
+        pictures();
+        shade(1, alpha);
+        const struct {
+            int picture;
+            float inset, size;
+        } layers[] = {{MP_GLOW, 71 * (0.3f - 0.0657f - 0.1137f * out) / 1.6f, 71 / 1.6f}, {MP_FRAME, 68 * (0.6f - 0.02f - 0.1f * out) / 2.2f, 68 / 2.2f}};
+        for (const auto &l : layers)
+            for (int c = 0; c < 4; c++) {
+                const float sx = (c & 1 ? 1 : -1) * k, sy = (c & 2 ? 1 : -1) * k, o = 128 - l.inset;
+                put(ms_tex[l.picture], x + sx * o, y + sy * o, x + sx * (o - l.size), y + sy * (o - l.size));
+            }
+    };
+    float lift = 0, fresh = 1;
+    if (show.sliding()) {
+        const float t = show.since(show.slid) / MS_SLIDE, gone = t * t * (3 - 2 * t);
+        const int count = std::min(show.was.page(), n - show.was.top());
+        for (int i = 0; i < count; ++i) card(show.was, labels[1 + MS_PAGE_MOST + i], i, false, -show.way * gone * 420, 1 - gone);
+        fresh = gone;
+        lift = show.way * (1 - gone) * 420;
+    }
+    const int count = std::min(page, n - top);
     for (int i = 0; i < count; ++i)
-        if (top + i != view.sel) card(i);
-    if (n) card(view.sel - top);  // the larger one, over its neighbours
-
-    pictures();
-    shade(1);
-    const bool back = request.can_cancel || !n;
-    if (back) {
-        put(ms_tex[MP_CORNER], -56, 520, 190, 720);
-        middle(ms_tex[MP_BACK], 64, 641, 70, 70);
-        middle(ms_tex[MP_KEY_B], 101, 655, 37, 39);
-    }
+        if (i != at) card(view, labels[1 + i], i, false, lift, fresh);
+    const float moved = show.since(show.moved);
     if (n) {
-        put(ms_tex[MP_CORNER], 1090, 520, 1336, 720, 1, 0, 0, 1);
-        middle(ms_tex[MP_NEXT], 1216, 641, 70, 70);
-        middle(ms_tex[MP_KEY_A], 1179, 655, 37, 39);
+        card(view, labels[1 + at], at, true, lift, fresh);  // over its neighbours
+        if (show.gone >= 0 && show.gone < count && moved < 8) frame(show.gone, 0, ms_curve(k_ms_frame_out, moved), 1 - moved / 8);
+        if (!leaving) frame(at, lift, ms_curve(k_ms_frame_in, moved), fresh * ms_ramp(moved, 4));
+        else if (left < 8) frame(at, 0, ms_curve(k_ms_frame_out, left), 1 - left / 8);
+        ms_turn = {};
     }
-    if (n > 1) {
-        middle(ms_tex[MP_SIDE], -37, MP_SIDE_Y, 319, 112);
+
+    // the corners' buttons: in from outside, pressed, and out again
+    const bool back = request.can_cancel || !n;
+    const auto corner = [&](bool right) {
+        const bool pressed = leaving && (view.picked >= 0 || !n) == right;
+        const float gone = left - (pressed ? 4 : 0), away = leaving ? ms_curve(k_ms_corner_out, gone) : ms_curve(k_ms_corner_in, open);
+        const float k = pressed ? ms_curve(k_ms_corner_press, left) : 1, way = right ? 1 : -1, pivot = right ? 1336 : -56;
+        const float alpha = leaving ? 1 - ms_ramp(gone, 19) : ms_ramp(open - 1, 19);
+        const auto px = [&](float x) { return pivot + (x - pivot) * k + way * away; };
+        const auto py = [&](float y) { return 720 + (y - 720) * k + away; };
+        pictures();
+        shade(1, alpha);
+        put(ms_tex[MP_CORNER], pivot + way * away, py(520), px(right ? 1090 : 190), py(720));
+        middle(ms_tex[right ? MP_NEXT : MP_BACK], px(right ? 1216 : 64), py(641), 70 * k, 70 * k);
+        middle(ms_tex[right ? MP_KEY_A : MP_KEY_B], px(right ? 1179 : 101), py(655), 37 * k, 39 * k);
+        shade(0.25f, alpha);
+        words();
+        type.centered(right ? "Choose" : "Back", px(right ? 1196 : 84), py(675), 25 * k);
+    };
+    if (back) corner(false);
+    if (n) corner(true);
+
+    // the sides' buttons: the cards' size at the left, Sort at the right
+    const auto side = [&](bool right, int button, float y, bool works, const char *key) {
+        const float in = leaving ? ms_curve(k_ms_side_out, left) : ms_curve(k_ms_side_in, open);
+        const float off = in + ms_curve(k_ms_side_press, show.since(show.pressed[button]));
+        const float x = right ? 1280 + off : -off, way = right ? -1 : 1;
+        pictures();
+        shade(1);
+        const float x0 = x - way * 196.5f, x1 = x + way * 122.5f;
+        put(ms_tex[works ? MP_SIDE : MP_SIDE_OFF], x0, y - 56, x1, y + 56);
+        if (!right) {
+            shade(1, works ? 1 : 0.39f);
+            middle(ms_tex[button ? MP_SMALLER : MP_LARGER], x + 62, y, 64, 64);
+        }
+        if (!works) return;
+        const float kx = x + way * (right ? 58 : 104), kyy = right ? y - 17 : y + 33, size = right ? 25.0f : 16.0f;
         shade(0.36f);
-        middle(disk_tex, 58, MP_SIDE_Y - 17, 38, 38);
+        middle(disk_tex, kx, kyy, right ? 38 : 30, right ? 38 : 30);
+        shade(1);
+        words();
+        type.centered(key, kx, kyy - size * 0.57f, size);
+        if (!right) return;
+        shade(0.25f);
+        type.centered(view.by_name ? "Reset" : "Sort", kx, y + 6, 24);
+    };
+    if (n > 1) {
+        side(false, 0, MP_UP_Y, view.grid > 0, "ZL");
+        side(false, 1, MP_DOWN_Y, view.grid < MS_GRIDS - 1, "ZR");
+        side(true, 2, MP_SORT_Y, true, "Y");
     }
     words();
-    shade(0.25f);
-    if (back) type.centered("Back", 84, 675, 25);
-    if (n) type.centered("Choose", 1196, 675, 25);
-    if (n > 1) type.centered(view.by_name ? "Reset" : "Sort", 58, MP_SIDE_Y + 6, 24);
+    shade(0.25f, there);
     char number[48];
-    if (pages > 1) snprintf(number, sizeof number, "%d / %d", top / MS_PAGE + 1, pages);
+    if (pages > 1) snprintf(number, sizeof number, "%d / %d", top / page + 1, pages);
     else snprintf(number, sizeof number, n == 1 ? "%d Mii" : "%d Miis", n);
     type.draw(number, 1240 - type.width(number, 28), 34, 28);
     const float room = pages > 1 ? 480 : 1000;
     clip(40, 0, room, 120);
     type.draw(labels[0], 40, 32, fitted(labels[0], 34, room, 20));
     clip(0, 0, w, h);
-    if (n > 1) {
-        shade(1);
-        type.centered("Y", 58, MP_SIDE_Y - 31, 25);
-    }
 
     if (!n) return;
-    // the chosen one's name in a balloon, over its card or, in the lower row, under it
-    const int at = view.sel - top, row = at / MS_COLS;
+    // the chosen one's name in a balloon, over its card or, in the grid's lower half, under it
+    const int row = at / grid.cols;
+    const bool under = row * 2 >= grid.rows;
     const char *name = labels[1 + at];
     constexpr float k = 0.62f;
     const float size = fitted(name, 46 * k, 560, 18), half = std::max(60.0f, type.width(name, size) / 2 + 24), cap = 35 * k, tall = 146 * k;
-    const float x = MP_X + at % MS_COLS * MP_DX, left = std::max(8.0f, x - half), right = std::min(w - 8.0f, x + half);
-    const float tip = row ? MP_Y + row * MP_DY + 100 : MP_Y - 100;  // where it points
-    const float y0 = row ? tip + 6 + tall : tip - 6 - tall, y1 = row ? tip + 6 : tip - 6;  // upside down under the card
-    const float lift = 22 * k;                                    // the empty rows under the balloon in its picture
-    const float s = row ? -1 : 1;
+    const float x = grid.x + at % grid.cols * grid.dx, x0 = std::max(8.0f, x - half), x1 = std::min(w - 8.0f, x + half);
+    const float reach = 111 * grid.k;                                      // where it points: the frame's edge
+    const float tip = grid.y + row * grid.dy + (under ? reach : -reach) + lift;
+    const float y0 = under ? tip + 6 + tall : tip - 6 - tall, y1 = under ? tip + 6 : tip - 6;  // upside down under the card
+    const float empty = 22 * k;                                            // the rows under the balloon in its picture
+    const float s = under ? -1 : 1, alpha = ms_ramp(moved, 10) * (leaving ? 1 - ms_ramp(left, 10) : 1);
     pictures();
-    shade(1);
-    put(ms_tex[MP_BALLOON], left, y0 + s * lift, left + cap, y1 + s * lift);
-    put(ms_tex[MP_BALLOON], left + cap, y0 + s * lift, right - cap, y1 + s * lift, 34.0f / 35, 0, 34.0f / 35, 1);
-    put(ms_tex[MP_BALLOON], right - cap, y0 + s * lift, right, y1 + s * lift, 1, 0, 0, 1);
+    shade(1, alpha);
+    put(ms_tex[MP_BALLOON], x0, y0 + s * empty, x0 + cap, y1 + s * empty);
+    put(ms_tex[MP_BALLOON], x0 + cap, y0 + s * empty, x1 - cap, y1 + s * empty, 34.0f / 35, 0, 34.0f / 35, 1);
+    put(ms_tex[MP_BALLOON], x1 - cap, y0 + s * empty, x1, y1 + s * empty, 1, 0, 0, 1);
     put(ms_tex[MP_BALLOON_TIP], x - 12 * k, y1 - s * 1, x + 12 * k, y1 + s * 16 * k);
     words();
-    type.centered(name, (left + right) / 2, (y0 + s * lift + y1) / 2 - size * 0.6f, size);
+    type.centered(name, (x0 + x1) / 2, (y0 + s * empty + y1) / 2 - size * 0.6f, size);
 }
 
 static void draw_mii_selector_on(GX2ColorBuffer *cb, const MiiList &view, const char *const *labels, bool font) {
@@ -7353,28 +7569,53 @@ static void draw_mii_selector_on(GX2ColorBuffer *cb, const MiiList &view, const 
 }
 
 static bool draw_mii_selector(u32 &layout) {
-    const auto view = [] {
+    const auto look = [] {
         std::lock_guard<std::mutex> lock(ms_m);
         return ms;
-    }();
+    };
+    MiiList view = look();
     ms_load_pictures(view.request ? &view : nullptr);
-    if (!view.request) return false;
-    layout = view.layout;
-    const auto &request = *view.request;
-    const int n = (int)request.entries.size(), top = view.top(), count = std::min(MS_PAGE, n - top);
-    std::array<const char *, MS_PAGE + 1> labels{};
-    labels[0] = !n ? "This game can't use any of your Miis" : request.title.empty() ? "Choose a Mii" : request.title.c_str();
-    for (int i = 0; i < count; ++i) {
-        const auto &name = request.entries[view.row(top + i)].name;
-        labels[1 + i] = name.empty() ? "Unnamed Mii" : name.c_str();
+    if (!view.request) {
+        ms_show = {};
+        return false;
     }
+    if (view.grid && !ms_pictures.load()) {  // the pictures didn't come this time: the plain look has one size
+        {
+            std::lock_guard<std::mutex> lock(ms_m);
+            ms.grid = ms_grid = 0;
+            ms.layout = ++ms_next_layout;
+        }
+        view = look();
+        if (!view.request) return false;
+    }
+    layout = view.layout;
+    const bool pictures = ms_pictures.load();
+    if (pictures) {
+        ms_show.follow(view);
+        if (ms_show.sliding()) layout = 0;  // not to be touched until it's there
+    }
+    const auto &request = *view.request;
+    const int n = (int)request.entries.size(), count = std::min(view.page(), n - view.top());
+    std::array<const char *, 1 + 2 * MS_PAGE_MOST> labels{};  // the page's, then from 1 + MS_PAGE_MOST those of the page going away
+    labels[0] = !n ? "This game can't use any of your Miis" : request.title.empty() ? "Choose a Mii" : request.title.c_str();
+    const auto name = [](const MiiList &list, int at) {
+        const auto &text = list.request->entries[list.row(list.top() + at)].name;
+        return text.empty() ? "Unnamed Mii" : text.c_str();
+    };
+    for (int i = 0; i < count; ++i) labels[1 + i] = name(view, i);
 #ifdef RECOMP_FFL_TRIAL
+    const int faces = std::min(count, MS_PAGE);
     std::array<const mii_select::Request::Entry *, MS_PAGE> entries;
-    for (int i = 0; i < count; ++i) entries[i] = &request.entries[view.row(top + i)];
-    if (mii_face::prepare(view.layout, entries.data(), count)) restore_context();
+    for (int i = 0; i < faces; ++i) entries[i] = &request.entries[view.row(view.top() + i)];
+    if (mii_face::prepare(view.layout, entries.data(), faces)) restore_context();
 #endif
+    int words = 1 + count;
+    if (pictures && ms_show.sliding())
+        for (int i = 0; i < std::min(ms_show.was.page(), n - ms_show.was.top()); ++i) labels[1 + MS_PAGE_MOST + i] = name(ms_show.was, i), words = 2 + MS_PAGE_MOST + i;
+    for (int i = 1 + count; i < words; ++i)
+        if (!labels[i]) labels[i] = "";
     const bool font = ui_font::load();
-    if (font) ui_font::prepare(labels.data(), count + 1);
+    if (font) ui_font::prepare(labels.data(), words);
     // laid out for the GamePad, and the same on the TV for who plays without one
     for (GX2ColorBuffer *cb : {drc_cb, tv_cb}) draw_mii_selector_on(cb, view, labels.data(), font);
     tv_layout_shown = -1;  // the game's next picture clears the TV first

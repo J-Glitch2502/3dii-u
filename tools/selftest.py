@@ -48,6 +48,26 @@ def wiiu_keyboard():
                                 f'-I{build3ds.RT}', ROOT + '/tools/test_wiiu_keyboard.cpp', '-lpthread', '-o', exe], [exe]]
 
 
+def mii_face_fit():
+    exe = build3ds.WORK + '/selftest/test_mii_face_fit.exe'
+    os.makedirs(os.path.dirname(exe), exist_ok=True)
+    return [build3ds.HOST_CXX + ['-std=c++20', '-O1', f'-I{build3ds.PORT}/wiiu', '-static', ROOT + '/tools/test_mii_face_fit.cpp', '-lpthread', '-o', exe], [exe]]
+
+
+def swkbd_applet():
+    """The keyboard applet's side of services/apt.cpp, with the kernel mocked"""
+    work = Path(build3ds.WORK) / 'selftest' / 'swkbd_applet'
+    work.mkdir(parents=True, exist_ok=True)
+    source = Path(build3ds.RT, 'services', 'apt.cpp').read_text(encoding='utf-8')
+    for name, first, last in (('swkbd_applet', '// Software keyboard (SwkbdState', "// The game's MiiSelectorConf"),
+                              ('swkbd_finish', 'bool swkbd::pending(', 'std::shared_ptr<const mii_select::Request> mii_select::pending')):
+        start = source.index(first)
+        (work / f'{name}.inc').write_text(source[start:source.index(last, start)], encoding='utf-8')
+    exe = str(work / 'test_swkbd_applet.exe')
+    return [build3ds.HOST_CXX + ['-std=c++20', '-O1', '-w', '-static', f'-I{work}', f'-I{build3ds.RT}',
+                                ROOT + '/tools/test_swkbd_applet.cpp', '-lpthread', '-o', exe], [exe]]
+
+
 def present_rule():
     """port/wiiu/present_rule.h against made-up frame times, built for this PC"""
     exe = build3ds.WORK + '/selftest/test_present_rule.exe'
@@ -339,11 +359,13 @@ def main():
         'Wii U vertex worker scheduling': [[py, ROOT + '/tools/test_wiiu_pool_idle.py']],
         'GX2 lookup texture allocation': [[py, ROOT + '/tools/test_gx2_lut_alloc.py']],
         'Wii U keyboard': wiiu_keyboard(),
+        'software keyboard applet': swkbd_applet(),
         'present rule': present_rule(),
         'screen layouts': screen_layouts(),
         'depth viewport': depth_viewport(),
         'surface readback': surface_readback(),
         'Mii selection': mii_selection(),
+        'Mii faces': mii_face_fit(),
         'APT Mii QR': apt_mii_qr(),
         'Wii U Mii database and picker': [[py, ROOT + '/tools/test_wiiu_miis.py']],
         'native shader cache': shader_native_cache() + [[py, ROOT + '/tools/test_shader_cache_check.py'],

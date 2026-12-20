@@ -21,7 +21,7 @@ bool up, muted;  // the form is on the screen; no sounds
 int fade, destroyed;
 enum class Decision { none, ok, cancel };
 Decision decision;
-std::u16string input_text;
+std::u16string input_text, hint_shown;
 bool enabled;
 int dismissed;
 bool waiting;
@@ -72,6 +72,7 @@ void Destroy() { assert(!up || fade == 0); assert(muted); up = false; ++destroye
 bool AppearInputForm(const AppearArg &args) {
     config = args.keyboardArg.configArg;
     input_text = args.inputFormArg.initialText;
+    hint_shown = args.inputFormArg.hintText ? args.inputFormArg.hintText : u"";
     enabled = up = true;
     return true;
 }
@@ -239,6 +240,26 @@ int main() {
     waiting = true;
     press();
     assert(!waiting && guest_ok && guest_text == "Link" && !keyboard_open());
+    // A text the game refused: the player is asked again, also with the keyboard off, and without a
+    // keyboard our own text isn't offered a second time.
+    guest = {};
+    guest.refused = guest.can_cancel = waiting = true;
+    guest.hint = "No digits";
+    guest.initial = "12";
+    decision = Decision::none;
+    press();
+    assert(waiting && keyboard_open() && shown() && hint_shown.empty() && input_text == u"12");
+    input_text = u"Zelda";
+    decision = Decision::ok;
+    assert(shown());
+    press();
+    assert(!waiting && guest_ok && guest_text == "Zelda");
+    cemu = waiting = true;
+    press();
+    assert(!shown());
+    press();
+    assert(!waiting && !guest_ok && guest_text.empty());
+    cemu = false;
     g_settings.keyboard = 1;
 
     network_keyboard::request("Room", "", 16);
