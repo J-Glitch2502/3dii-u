@@ -52,6 +52,7 @@
 #include "network_settings.h"
 #include "wup_update_guard.h"
 #include "motion_input.h"
+#include "motion_plus.h"
 #include "balance_board.h"
 #include "gc_adapter.h"
 #include "service.h"
@@ -447,30 +448,33 @@ static bool remote_is_remote(const KPADStatus &ks) {
     }
 }
 
-// A Wii MotionPlus, or a Wii Remote Plus's own, gives the 3DS's gyro: KPAD reads it once asked to, in a mode that keeps the Nunchuk or Classic
-// Controller beside it. Asked again whenever what's plugged into the Wii Remote changes (KPAD then leaves MotionPlus off); a Wii Remote without
-// one just stays as it was.
-// Off unless a file named "wiimote_gyro" asks for it, to try on a console: with it on, players' Nunchuk sticks and Classic Controllers gave
-// nothing (issue 470, 2026-12-19). Without it the Wii Remote still tilts the 3DS.
-static u8 mpls_asked[4] = {0xff, 0xff, 0xff, 0xff};
-static void enable_motion_plus(int ch, u8 ext) {
-    static const bool wanted = wiiu::debug_flag("wiimote_gyro");
-    if (!wanted) return;
-    if (ext == WPAD_EXT_MPLUS || ext == WPAD_EXT_MPLUS_NUNCHUK || ext == WPAD_EXT_MPLUS_CLASSIC || ext == mpls_asked[ch]) return;
+// A Wii MotionPlus, or a Wii Remote Plus's own, gives the 3DS's gyro: KPAD reads it once asked to. When, and why in the Nunchuk's mode: motion_plus.h.
+static void motion_plus(int ch, u8 type) {
+    static MotionPlus state[4];
+    bool nunchuk_data = false;
+    if (type == WPAD_EXT_MPLUS_NUNCHUK) {
+        KPADUnifiedWpadStatus raw{};
+        KPADGetUnifiedWpadStatus((KPADChan)ch, &raw, 1);
+        constexpr u8 both = WPAD_MPLS_STATUS_ATTACHED | WPAD_MPLS_STATUS_EXT_VALID;
+        const auto *plus = (const WPADStatusMotionPlus *)&raw;
+        nunchuk_data = raw.format == WPAD_FMT_MPLUS && (plus->status & both) == both;
+    }
+    const MotionPlus::Do act = state[ch].step(type, nunchuk_data, (u32)OSTicksToMilliseconds(OSGetSystemTime()));
+    if (act == MotionPlus::NOTHING) return;
     static void *work = [] {
         void *w = memalign(64, KPADGetMplsWorkSize());
         if (w) KPADSetMplsWorkarea(w);
         return w;
     }();
     if (!work) return;
-    mpls_asked[ch] = ext;
-    KPADEnableMpls((KPADChan)ch, ext == WPAD_EXT_NUNCHUK ? WPAD_MPLS_MODE_MPLS_NUNCHUK
-                                 : ext == WPAD_EXT_CLASSIC ? WPAD_MPLS_MODE_MPLS_CLASSIC : WPAD_MPLS_MODE_MPLS_ONLY);
+    LOG("[pad] controller %d: MotionPlus %s (type %02x)\n", ch + 1, act == MotionPlus::ON ? "on" : "off", type);
+    if (act == MotionPlus::ON) KPADEnableMpls((KPADChan)ch, WPAD_MPLS_MODE_MPLS_NUNCHUK);
+    else KPADDisableMpls((KPADChan)ch);
 }
 
 // A Wii Remote's motion as the 3DS's (motion_input), turned so the way it's held is the 3DS held up in front of you: upright with a Nunchuk
 // (pointing at the TV), sideways alone (the D-pad on the left). Its accelerometer is in every Wii Remote; the gyro only with MotionPlus
-// (enable_motion_plus), else none. A Wii Remote with a Classic Controller lies aside: false, and the GamePad's motion stays.
+// (motion_plus), else none. A Wii Remote with a Classic Controller lies aside: false, and the GamePad's motion stays.
 // Axes: KPAD's x right, y out of the pointer end, z out of the buttons' face; the GamePad's x right, y up its screen, z out of its screen.
 static bool remote_motion(const KPADStatus &ks, s16 (&accel)[3], s16 (&gyro)[3]) {
     struct V { float x, y, z; };
@@ -697,6 +701,8 @@ static int hid_thread(int, void *) {
                 LOG("[pad] controller %d: type %02x, was %02x, format %02x\n", ch + 1, now, told[ch], ks.format);
                 told[ch] = now;
             }
+            if (read ? ks.extensionType != WPAD_EXT_PRO_CONTROLLER && ks.extensionType != WPAD_EXT_BALANCE_BOARD : kerr == KPAD_ERROR_INVALID_CONTROLLER)
+                motion_plus(ch, read ? ks.extensionType : (u8)MotionPlus::GONE);
             if (read && ks.extensionType == WPAD_EXT_PRO_CONTROLLER) {
                 pro_hold[ch] = ks.pro.hold;
                 pro_x[ch] = ks.pro.leftStick.x;
@@ -708,7 +714,6 @@ static int hid_thread(int, void *) {
                 presses |= down;
                 toggle_menu |= overlay_pressed(down, pro_as_gamepad(pro_hold[ch]));
             } else if (u32 hold; read && remote_is_remote(ks)) {
-                enable_motion_plus(ch, ks.extensionType);
                 // the first Wii Remote that sees the sensor bar points; its A touches where it points at the bottom screen on the TV
                 u16 ptx = 0, pty = 0;
                 const bool on_bottom = !pointed && ks.posValid > 0 && wiiu::pointer_to_bottom(true, ks.pos.x, ks.pos.y, ptx, pty);
