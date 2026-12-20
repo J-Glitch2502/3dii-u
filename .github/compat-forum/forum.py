@@ -19,7 +19,9 @@ COVERS = "https://art.gametdb.com/3ds/coverM"
 TITLES = "https://raw.githubusercontent.com/hax0kartik/3dsdb/master/jsons/list_{}.json"
 REGIONS = {"E": "US", "P": "EN", "J": "JA", "K": "KO", "W": "ZHTW"}  # a code's last letter -> the covers' folder
 CODES = {"00040000000C6600": "JKZE"}  # Flipnote Studio 3D, not in the list
-NO_ART = "https://raw.githubusercontent.com/J-Glitch2502/3dii-u/main/.github/compat-forum/no-box-art.png"
+FILES = "https://raw.githubusercontent.com/J-Glitch2502/3dii-u/main/.github/compat-forum"
+NO_ART = f"{FILES}/no-box-art.png"
+OWN = {p.stem for p in (Path(__file__).parent / "covers").glob("*.jpg")}  # our own covers, <3DS title ID>.jpg: they go first
 STATUSES = {"Complete": ("\U0001F3C6", 0xF1C40F), "Plays": ("\u2705", 0x2ECC71), "Limited": ("\u26A0\uFE0F", 0xE67E22), "Untested": ("\u2753", 0x95A5A6)}
 BEST = list(STATUSES)  # best first
 PLATFORMS = {"Wii U": "\U0001F3AE", "Cemu": "\U0001F5A5\uFE0F"}
@@ -102,7 +104,8 @@ def covers(wanted):
 
 
 def first_source(game, art):
-    return art.get(plain(ART_NAMES.get(game["name"], game["name"])))
+    own = next((i for i in game["ids"] if i in OWN), None)
+    return f"{FILES}/covers/{own}.jpg" if own else art.get(plain(ART_NAMES.get(game["name"], game["name"])))
 
 
 def games(compat):
