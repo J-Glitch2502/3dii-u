@@ -145,8 +145,8 @@ def bmfont(data):
 # ---------------------------------------------------------------- pictures
 
 def texture(path, fmt=None):
-    """a PNG as a .tex: BC3 where it has alpha, BC1 where not, two bytes a pixel for a font's page (fmt FMT_LA8), and a small one as it is
-    (block compression smears a picture of a few pixels: a 16x9 test pattern came out a quarter wrong)"""
+    """a PNG as a .tex: BC3 where it has alpha, BC1 where not, two bytes a pixel for a font's page (fmt FMT_LA8), and a small one,
+    or any with fmt FMT_RGBA8, as it is (block compression smears a picture of a few pixels: a 16x9 test pattern came out a quarter wrong)"""
     from PIL import Image
     im = Image.open(path)
     w, h = im.size
@@ -154,7 +154,7 @@ def texture(path, fmt=None):
     if fmt == FMT_LA8:
         data = im.convert('LA').tobytes()
         sw, sh = w, h
-    elif w * h <= 64 * 64:
+    elif fmt == FMT_RGBA8 or w * h <= 64 * 64:
         fmt, data, sw, sh = FMT_RGBA8, im.convert('RGBA').tobytes(), w, h
     else:
         alpha = im.mode in ('RGBA', 'LA', 'PA') or (im.mode == 'P' and 'transparency' in im.info)

@@ -51,6 +51,7 @@ BUILD_FILES = ('builder_work', 'build_win_builder', 'objcache')  # what it holds
 WORK_GAMES = os.path.join(BUILD, 'builder_work')
 ARCHIVES = os.path.join(WORK, 'system_archives') if WORK != ROOT else os.path.join(ROOT, 'games', 'system_archives')
 VC_MENU = os.path.join(WORK, 'vc_menu') if WORK != ROOT else os.path.join(ROOT, 'games', 'vc_menu')  # the player's DS Virtual Console menu (vcmenu.py)
+MII_PICKER = os.path.join(os.path.dirname(VC_MENU), 'mii_picker')  # the Mii list's pictures, from the player's amiibo Settings (miipicker.py)
 STAGES = [('Reading your game', 2), ('Decrypting', 8), ('Unpacking', 7), ('Finding the game\'s code', 2), ('Recompiling', 48), ('Shaders', 14),
           ('Making the title', 2), ('Packing the WUP', 10), ('Copying', 7)]
 
@@ -214,6 +215,27 @@ def vc_menu(source, content):
     print("the in-game menu is the DS Virtual Console's, from your own copy", flush=True)
 
 
+def mii_picker(source, content):
+    """The Wii U's own Mii picker look for the games' Mii lists, from the player's own copy of amiibo Settings, into the title
+    (content/miipicker): made into MII_PICKER once, from the folder given or one found. Without one the list has its plain look."""
+    import miipicker
+    if source and not miipicker.archive(source):
+        fail(f"{source} holds no amiibo Settings. Choose its title folder (00050030/1006d10a, or 1006d20a in Europe, 1006d00a in Japan).")
+    if source or not miipicker.ready(MII_PICKER):
+        found = source or miipicker.find()
+        if not found:
+            return
+        try:
+            miipicker.pack(found, MII_PICKER, lambda s: print(s, flush=True))
+        except (miipicker.MiiPickerError, OSError) as e:
+            if source:
+                fail(f"The Mii picker's pictures couldn't be read: {e}")
+            print(f"The Mii picker's pictures couldn't be read, so the Mii list keeps its plain look: {e}", flush=True)
+            return
+    shutil.copytree(MII_PICKER, os.path.join(content, 'miipicker'), dirs_exist_ok=True)
+    print("the Mii list has the Wii U's own look, from your own amiibo Settings", flush=True)
+
+
 def clean_name(name):
     """a name the player typed, as the Wii U Menu can show it: one line, without control characters; '' for none"""
     return ' '.join(''.join(c if c.isprintable() else ' ' for c in name or '').split())[:100].strip()
@@ -344,6 +366,9 @@ def main():
     ap.add_argument('--vc-menu', metavar='FOLDER', help="a DS Virtual Console game's content folder, from your Wii U: its menu becomes the "
                     "in-game menu (vcmenu.py). Kept for later builds; looked for in Downloads, Documents and Desktop otherwise")
     ap.add_argument('--no-vc-menu', action='store_true', help="leave the DS Virtual Console menu out: the options menu, even with a folder found")
+    ap.add_argument('--mii-picker', metavar='FOLDER', help="amiibo Settings' title folder, from your Wii U: a game's list of Miis gets the look of "
+                    "its Mii picker (miipicker.py). Kept for later builds; looked for in Cemu, Downloads, Documents and Desktop otherwise")
+    ap.add_argument('--no-mii-picker', action='store_true', help="give the Mii list its plain look, even with amiibo Settings found")
     ap.add_argument('--save', help="a 3DS save to pack in, which the game takes on the console (saves.py): Checkpoint's, JKSM's or an emulator's folder")
     menu = ap.add_mutually_exclusive_group()
     ap.add_argument('--menu-style', choices=('new', 'classic'), default='new', help='choose the in-game options layout when building code')
@@ -840,6 +865,8 @@ def build(a):
             fail(f"The 3DS save couldn't be packed in: {e}")
     if not a.no_menu and not a.no_vc_menu:
         vc_menu(a.vc_menu, os.path.join(out, 'title', 'content'))
+    if not a.no_mii_picker:
+        mii_picker(a.mii_picker, os.path.join(out, 'title', 'content'))
     os.makedirs(os.path.join(out,'title','content'),exist_ok=True)
     with open(os.path.join(out,'title','content','menu_enabled.txt'),'w',encoding='ascii',newline='\n') as f:
         f.write('0\n' if a.no_menu else '1\n')

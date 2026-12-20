@@ -75,6 +75,7 @@
 #include "tex_pack.h"
 #include "shadergen.h"
 #include "mii_face.h"
+#include "mii_accounts.h"
 #include "mii_select.h"
 #include "swkbd.h"
 #include "ui_font.h"
@@ -6889,6 +6890,10 @@ static void tv_shows_pad() {
 static constexpr float MS_X = 28, MS_Y = 66, MS_W = 152, MS_H = 172, MS_GAP = 10;
 static constexpr float MS_FOOTER = 442, MS_L = 28, MS_R = 199, MS_SORT = 512, MS_BACK = 641, MS_CHOOSE = 741;
 static constexpr int MS_COLS = 5, MS_ROWS = 2, MS_PAGE = MS_COLS * MS_ROWS;
+// With the Wii U's own pictures (builder/miipicker.py) the list is laid out as amiibo Settings' Mii picker is, in its 1280x720 and with its
+// layouts' numbers: five cards a row, the corners' buttons, and a button at the left edge.
+static constexpr float MP_X = 242, MP_Y = 255.5f, MP_DX = 199, MP_DY = 201, MP_HALF = 90, MP_SIDE_Y = 360;
+static std::atomic<bool> ms_pictures;  // the list is drawn with them
 static std::mutex ms_m;
 static u32 ms_next_layout;
 static std::atomic<u32> ms_presented_layout;
@@ -6924,7 +6929,24 @@ void mii_selector_input(u32 pressed, bool touch_began, u16 x, u16 y) {
         if (!request) return;
         const int n = (int)request->entries.size();
         const bool layout_visible = ms.layout == ms_presented_layout.load();
-        if (touch_began && layout_visible && x >= MS_X && y >= MS_Y && y < MS_FOOTER) {
+        const bool pictures = ms_pictures.load();
+        if (touch_began && pictures) {
+            const float px = x * 1.5f, py = y * 1.5f;  // the GamePad's pixels as the layout's
+            const auto corner = [&](float from_side) {  // a quarter of an ellipse
+                const float ex = (from_side + 56) / 240, ey = (720 - py) / 180;
+                return ex * ex + ey * ey < 1;
+            };
+            if (corner(px)) pressed |= VPAD_BUTTON_B;
+            else if (layout_visible && corner(1280 - px)) pressed |= VPAD_BUTTON_A;
+            else if (px < 120 && py > MP_SIDE_Y - 52 && py < MP_SIDE_Y + 52) pressed |= VPAD_BUTTON_Y;
+            else if (px > 540 && px < 740 && py < 125) pressed |= VPAD_BUTTON_L;
+            else if (px > 540 && px < 740 && py > 595) pressed |= VPAD_BUTTON_R;
+            else if (layout_visible)
+                for (int i = 0; i < std::min(MS_PAGE, n - ms.top()); ++i)
+                    if (std::abs(px - (MP_X + i % MS_COLS * MP_DX)) < MP_HALF && std::abs(py - (MP_Y + i / MS_COLS * MP_DY)) < MP_HALF)
+                        pick = ms.row(ms.top() + i);
+        }
+        if (touch_began && !pictures && layout_visible && x >= MS_X && y >= MS_Y && y < MS_FOOTER) {
             const float dx = x - MS_X, dy = y - MS_Y;
             const int col = (int)(dx / (MS_W + MS_GAP)), row = (int)(dy / (MS_H + MS_GAP));
             const int pos = ms.top() + row * MS_COLS + col;
@@ -6932,7 +6954,7 @@ void mii_selector_input(u32 pressed, bool touch_began, u16 x, u16 y) {
                 dx - col * (MS_W + MS_GAP) < MS_W && dy - row * (MS_H + MS_GAP) < MS_H)
                 pick = ms.row(pos);
         }
-        if (touch_began && y >= MS_FOOTER && y < 480) {
+        if (touch_began && !pictures && y >= MS_FOOTER && y < 480) {
             if (x >= MS_L && x < MS_L + 36) pressed |= VPAD_BUTTON_L;
             if (x >= MS_R && x < MS_R + 36) pressed |= VPAD_BUTTON_R;
             if (x >= MS_SORT && x < MS_BACK) pressed |= VPAD_BUTTON_Y;
@@ -6966,9 +6988,13 @@ void mii_selector_input(u32 pressed, bool touch_began, u16 x, u16 y) {
             const int row = std::clamp(pos / MS_COLS + dy, 0, rows - 1);
             const int col = std::clamp(pos % MS_COLS + dx, 0, MS_COLS - 1);
             ms.sel = std::min(ms.top() + row * MS_COLS + col, n - 1);
-            const int page = !!(pressed & VPAD_BUTTON_R) - !!(pressed & VPAD_BUTTON_L);
+            int page = !!(pressed & VPAD_BUTTON_R) - !!(pressed & VPAD_BUTTON_L), place = ms.sel % MS_PAGE;
+            if (pictures && !page && dy && pos / MS_COLS + dy != row) {  // up or down past the page, as its arrows say
+                const int next = ms.sel / MS_PAGE + dy;
+                if (next >= 0 && next <= (n - 1) / MS_PAGE) page = dy, place = col + (dy < 0 ? MS_PAGE - MS_COLS : 0);
+            }
             const int next_page = std::clamp(ms.sel / MS_PAGE + page, 0, (n - 1) / MS_PAGE);
-            ms.sel = std::min(next_page * MS_PAGE + ms.sel % MS_PAGE, n - 1);
+            ms.sel = std::min(next_page * MS_PAGE + place, n - 1);
             if (top != ms.top() || old_order != ms.by_name) ms.layout = ++ms_next_layout;
             if (pressed & VPAD_BUTTON_A) pick = ms.row(ms.sel);
             else if ((pressed & VPAD_BUTTON_B) && request->can_cancel) pick = -1;
@@ -6978,7 +7004,252 @@ void mii_selector_input(u32 pressed, bool touch_began, u16 x, u16 y) {
     if (pick != -2) mii_select::finish(*request, pick);
 }
 
+// the list's words, on a buffer laid out as w x h: the console's font, or without it the menu's small one
+struct MsText {
+    u32 w, h;
+    bool font;
+    static float pixel_scale(float size) { return std::max(1.0f, size / 12); }
+    float width(const char *s, float size) const {
+        if (font) return ui_font::width(s, size);
+        int glyphs = 0;
+        for (; *s; ++s) glyphs += ((u8)*s & 0xC0) != 0x80;
+        return glyphs * 6 * pixel_scale(size);
+    }
+    void draw(const char *s, float x, float y, float size) const {
+        if (!font) {
+            std::string ascii;
+            for (; *s; ++s) {
+                const u8 c = (u8)*s;
+                if (c < 0x80) ascii += *s;
+                else if (c >= 0xC0) ascii += '?';
+            }
+            const float scale = pixel_scale(size);
+            draw_text(w, h, ascii.c_str(), x, y + (size - 7 * scale) / 2, scale);
+            return;
+        }
+        ui_font::Quad q[64];
+        const int count = ui_font::quads(s, size, x, y, q, 64);
+        for (int i = 0; i < count; ++i)
+            draw_rect(w, h, q[i].x0, q[i].y0, q[i].x1, q[i].y1, q[i].u0, q[i].v0, q[i].u1, q[i].v1);
+    }
+    void centered(const char *s, float x, float y, float size) const { draw(s, x - width(s, size) / 2, y, size); }
+};
+
+// ---- the list with the pictures of amiibo Settings' Mii picker, from the player's own copy (builder/miipicker.py packs them into
+// content/miipicker, their layers put together). In memory only while the list is open.
+enum MsPicture { MP_BG, MP_CARD, MP_CARD_ON, MP_HEAD, MP_CROWN_ME, MP_CROWN_ACCOUNT, MP_CROWN_FAVOURITE, MP_ARROW_UP, MP_ARROW_DOWN, MP_CORNER,
+                 MP_BACK, MP_NEXT, MP_KEY_A, MP_KEY_B, MP_SIDE, MP_BALLOON, MP_BALLOON_TIP, MP_COUNT };
+static const char *const k_ms_pictures[MP_COUNT] = {"bg", "card", "card_on", "head", "crown_me", "crown_account", "crown_favourite", "arrow_up",
+    "arrow_down", "corner", "back", "next", "key_a", "key_b", "side", "balloon", "balloon_tip"};
+static GX2Texture ms_tex[MP_COUNT], ms_face[13];  // the faces by their account's number
+static bool ms_face_tried[13];
+static std::vector<mii_accounts::Account> ms_accounts;
+
+static void ms_free_pictures() {
+    for (GX2Texture &t : ms_tex) free(t.surface.image), t = {};
+    for (GX2Texture &t : ms_face) free(t.surface.image), t = {};
+    memset(ms_face_tried, 0, sizeof ms_face_tried);
+}
+
+// (GPU thread) the pictures, as the list opens, and the faces of the accounts whose Miis the page shows; gone again once it has closed
+static void ms_load_pictures(const MiiList *view) {
+    static bool none, told;
+    if (!view) {
+        if (!ms_pictures.load()) return;
+        draw_done();
+        ms_pictures = false;
+        ms_free_pictures();
+        return;
+    }
+    if (none) return;
+    const OSTime t0 = OSGetSystemTime();
+    std::vector<void *> linear;
+    bool ok = true;
+    const bool opening = !ms_pictures.load();
+    if (opening) {
+        wiiu::romfs_begin();
+        for (int i = 0; i < MP_COUNT && ok; i++) {
+            const std::vector<u8> b = read_whole((std::string("fs:/vol/content/miipicker/") + k_ms_pictures[i] + ".tex").c_str(), 0);
+            if (b.empty() && !i) {  // built without them
+                none = true;
+                break;
+            }
+            ok = vc_texture(b, ms_tex[i], linear);
+            if (!ok) LOG("[mii] %s couldn't be made a picture: the list keeps its plain look\n", k_ms_pictures[i]);
+        }
+        wiiu::romfs_end();
+        if (none) return;
+        if (ok) ms_accounts = mii_accounts::all();
+    }
+    const int top = view->top(), count = std::min(MS_PAGE, (int)view->request->entries.size() - top);
+    for (int i = 0; i < count && ok; i++)
+        for (const auto &a : ms_accounts) {
+            if (memcmp(&view->request->entries[view->row(top + i)].store_data[0x0C], a.mii_id, sizeof a.mii_id) || ms_face_tried[a.slot]) continue;
+            ms_face_tried[a.slot] = true;
+            const bool made = vc_texture(mii_accounts::face(a.slot), ms_face[a.slot], linear);
+            LOG("[mii] account %u's face: %s\n", a.slot, made ? "shown" : "none from the console");
+        }
+    if (!linear.empty()) {  // the copies done, the linear rows go
+        restore_context();
+        state_lost = true;
+        draw_done();
+        for (void *p : linear) free(p);
+    }
+    if (!ok) {
+        none = true;
+        ms_free_pictures();
+        return;
+    }
+    if (opening) {
+        ms_pictures = true;
+        if (!told) told = true, LOG("[mii] the list with the Wii U's own pictures, %u accounts, made in %u ms\n", (u32)ms_accounts.size(),
+                                    (u32)OSTicksToMilliseconds(OSGetSystemTime() - t0));
+    }
+}
+
+static void draw_mii_pictures_on(GX2ColorBuffer *cb, const MiiList &view, const char *const *labels, bool font) {
+    const u32 w = 1280, h = 720;
+    const float kx = cb->surface.width / (float)w, ky = cb->surface.height / (float)h;
+    const auto clip = [&](float x, float y, float wide, float tall) {
+        GX2SetScissor((u32)(x * kx), (u32)(y * ky), (u32)(wide * kx), (u32)(tall * ky));
+    };
+    const auto &request = *view.request;
+    const int n = (int)request.entries.size(), top = view.top(), count = std::min(MS_PAGE, n - top), pages = std::max(0, n - 1) / MS_PAGE + 1;
+    GX2SetColorBuffer(cb, GX2_RENDER_TARGET_0);
+    cur_color = nullptr;
+    begin_blit();
+    GX2SetViewport(0, 0, (float)cb->surface.width, (float)cb->surface.height, 0, 1);
+    clip(0, 0, w, h);
+    GX2SetColorControl(GX2_LOGIC_OP_COPY, 1, FALSE, TRUE);
+    GX2SetBlendControl(GX2_RENDER_TARGET_0, GX2_BLEND_MODE_SRC_ALPHA, GX2_BLEND_MODE_INV_SRC_ALPHA, GX2_BLEND_COMBINE_MODE_ADD, FALSE,
+                       GX2_BLEND_MODE_ONE, GX2_BLEND_MODE_ZERO, GX2_BLEND_COMBINE_MODE_ADD);
+    GX2SetPixelSampler(&blit_sampler, 0);
+    const auto shade = [](float v, float a = 1) { set_blit_tint(v, v, v, a); };
+    const auto put = [&](const GX2Texture &t, float x0, float y0, float x1, float y1, float u0 = 0, float v0 = 0, float u1 = 1, float v1 = 1) {
+        GX2SetPixelTexture(&t, 0);
+        draw_rect(w, h, x0, y0, x1, y1, u0, v0, u1, v1);
+    };
+    const auto middle = [&](const GX2Texture &t, float x, float y, float wide, float tall) { put(t, x - wide / 2, y - tall / 2, x + wide / 2, y + tall / 2); };
+    const MsText type{w, h, font};
+    const auto words = [&] {
+        GX2SetPixelTexture(font ? &ui_font::texture() : &font_tex, 0);
+        GX2SetPixelSampler(font ? &blit_sampler : &lut_sampler, 0);
+    };
+    const auto pictures = [&] { GX2SetPixelSampler(&blit_sampler, 0); };
+    const auto fitted = [&](const char *t, float size, float wide, float least) {
+        return std::clamp(size * wide / std::max(1.0f, type.width(t, size)), least, size);
+    };
+    shade(1);
+    put(ms_tex[MP_BG], 0, 0, w, h);
+    if (pages > 1) {  // faint where there is no page that way
+        shade(1, top ? 1.0f : 0.35f);
+        middle(ms_tex[MP_ARROW_UP], 640, 66, 212, 106);
+        shade(1, top / MS_PAGE + 1 < pages ? 1.0f : 0.35f);
+        middle(ms_tex[MP_ARROW_DOWN], 640, 654, 212, 106);
+    }
+    const auto card = [&](int i) {
+        const auto &entry = request.entries[view.row(top + i)];
+        const bool on = top + i == view.sel;
+        const float k = on ? 0.9f * 1.085f : 0.9f, x = MP_X + i % MS_COLS * MP_DX, y = MP_Y + i / MS_COLS * MP_DY;
+        pictures();
+        shade(1);
+        middle(ms_tex[on ? MP_CARD_ON : MP_CARD], x, y, 220 * k, 220 * k);
+        const mii_accounts::Account *account = nullptr;
+        for (const auto &a : ms_accounts)
+            if (!memcmp(&entry.store_data[0x0C], a.mii_id, sizeof a.mii_id)) account = &a;
+        if (account && ms_face[account->slot].surface.image) {
+            middle(ms_face[account->slot], x, y, 200 * k, 200 * k);
+        } else if (on) {  // no picture of this one: a head's shape; its name is in the balloon
+            set_blit_tint(0.45f, 0.66f, 0.80f, 1);
+            middle(ms_tex[MP_HEAD], x, y, 200 * k, 200 * k);
+        } else {  // and on the other cards, the name under it
+            shade(0.80f);
+            const float half = 72 * k;
+            put(ms_tex[MP_HEAD], x - half, y - 90 * k, x + half, y + 54 * k);
+            const char *name = labels[1 + i];
+            const float wide = 180 * k, size = fitted(name, 27, wide, 17);
+            shade(0.90f);
+            GX2SetPixelTexture(&disk_tex, 0);
+            draw_rect(w, h, x - 95 * k, y + 54 * k, x + 95 * k, y + 94 * k, 0.5f, 0.5f, 0.5f, 0.5f);
+            clip(x - wide / 2, y + 50 * k, wide, 50 * k);
+            shade(0.2f);
+            words();
+            type.centered(name, x, y + 74 * k - size * 0.6f, size);
+            pictures();
+            clip(0, 0, w, h);
+        }
+        shade(1);
+        const bool favourite = entry.store_data[0x19] & 0x40;
+        if (account || favourite)
+            middle(ms_tex[!account ? MP_CROWN_FAVOURITE : account->current ? MP_CROWN_ME : MP_CROWN_ACCOUNT], x + 65 * k, y - 80 * k, 100 * k, 100 * k);
+    };
+    for (int i = 0; i < count; ++i)
+        if (top + i != view.sel) card(i);
+    if (n) card(view.sel - top);  // the larger one, over its neighbours
+
+    pictures();
+    shade(1);
+    const bool back = request.can_cancel || !n;
+    if (back) {
+        put(ms_tex[MP_CORNER], -56, 520, 190, 720);
+        middle(ms_tex[MP_BACK], 64, 641, 70, 70);
+        middle(ms_tex[MP_KEY_B], 101, 655, 37, 39);
+    }
+    if (n) {
+        put(ms_tex[MP_CORNER], 1090, 520, 1336, 720, 1, 0, 0, 1);
+        middle(ms_tex[MP_NEXT], 1216, 641, 70, 70);
+        middle(ms_tex[MP_KEY_A], 1179, 655, 37, 39);
+    }
+    if (n > 1) {
+        middle(ms_tex[MP_SIDE], -37, MP_SIDE_Y, 319, 112);
+        shade(0.36f);
+        middle(disk_tex, 58, MP_SIDE_Y - 17, 38, 38);
+    }
+    words();
+    shade(0.25f);
+    if (back) type.centered("Back", 84, 675, 25);
+    if (n) type.centered("Choose", 1196, 675, 25);
+    if (n > 1) type.centered(view.by_name ? "Reset" : "Sort", 58, MP_SIDE_Y + 6, 24);
+    char number[48];
+    if (pages > 1) snprintf(number, sizeof number, "%d / %d", top / MS_PAGE + 1, pages);
+    else snprintf(number, sizeof number, n == 1 ? "%d Mii" : "%d Miis", n);
+    type.draw(number, 1240 - type.width(number, 28), 34, 28);
+    const float room = pages > 1 ? 480 : 1000;
+    clip(40, 0, room, 120);
+    type.draw(labels[0], 40, 32, fitted(labels[0], 34, room, 20));
+    clip(0, 0, w, h);
+    if (n > 1) {
+        shade(1);
+        type.centered("Y", 58, MP_SIDE_Y - 31, 25);
+    }
+
+    if (!n) return;
+    // the chosen one's name in a balloon, over its card or, in the lower row, under it
+    const int at = view.sel - top, row = at / MS_COLS;
+    const char *name = labels[1 + at];
+    constexpr float k = 0.62f;
+    const float size = fitted(name, 46 * k, 560, 18), half = std::max(60.0f, type.width(name, size) / 2 + 24), cap = 35 * k, tall = 146 * k;
+    const float x = MP_X + at % MS_COLS * MP_DX, left = std::max(8.0f, x - half), right = std::min(w - 8.0f, x + half);
+    const float tip = row ? MP_Y + row * MP_DY + 100 : MP_Y - 100;  // where it points
+    const float y0 = row ? tip + 6 + tall : tip - 6 - tall, y1 = row ? tip + 6 : tip - 6;  // upside down under the card
+    const float lift = 22 * k;                                    // the empty rows under the balloon in its picture
+    const float s = row ? -1 : 1;
+    pictures();
+    shade(1);
+    put(ms_tex[MP_BALLOON], left, y0 + s * lift, left + cap, y1 + s * lift);
+    put(ms_tex[MP_BALLOON], left + cap, y0 + s * lift, right - cap, y1 + s * lift, 34.0f / 35, 0, 34.0f / 35, 1);
+    put(ms_tex[MP_BALLOON], right - cap, y0 + s * lift, right, y1 + s * lift, 1, 0, 0, 1);
+    put(ms_tex[MP_BALLOON_TIP], x - 12 * k, y1 - s * 1, x + 12 * k, y1 + s * 16 * k);
+    words();
+    type.centered(name, (left + right) / 2, (y0 + s * lift + y1) / 2 - size * 0.6f, size);
+}
+
 static void draw_mii_selector_on(GX2ColorBuffer *cb, const MiiList &view, const char *const *labels, bool font) {
+    if (ms_pictures.load()) {
+        draw_mii_pictures_on(cb, view, labels, font);
+        GX2Invalidate(GX2_INVALIDATE_MODE_COLOR_BUFFER, cb->surface.image, cb->surface.imageSize);
+        return;
+    }
     const u32 w = 854, h = 480;  // the GamePad's pixels, which the touches are in
     const float kx = cb->surface.width / (float)w, ky = cb->surface.height / (float)h;
     const auto clip = [&](float x, float y, float wide, float tall) {
@@ -7045,31 +7316,10 @@ static void draw_mii_selector_on(GX2ColorBuffer *cb, const MiiList &view, const 
     rounded(MS_CHOOSE, MS_FOOTER + 5, 25, 25, 12);
     GX2SetPixelTexture(font ? &ui_font::texture() : &font_tex, 0);
     GX2SetPixelSampler(font ? &blit_sampler : &lut_sampler, 0);
-    const auto pixel_scale = [](float size) { return std::max(1.0f, size / 12); };
-    const auto width = [&](const char *s, float size) {
-        if (font) return ui_font::width(s, size);
-        int glyphs = 0;
-        for (; *s; ++s) glyphs += ((u8)*s & 0xC0) != 0x80;
-        return glyphs * 6 * pixel_scale(size);
-    };
-    const auto text = [&](const char *s, float x, float y, float size) {
-        if (!font) {
-            std::string ascii;
-            for (; *s; ++s) {
-                const u8 c = (u8)*s;
-                if (c < 0x80) ascii += *s;
-                else if (c >= 0xC0) ascii += '?';
-            }
-            const float scale = pixel_scale(size);
-            draw_text(w, h, ascii.c_str(), x, y + (size - 7 * scale) / 2, scale);
-            return;
-        }
-        ui_font::Quad q[64];
-        const int count = ui_font::quads(s, size, x, y, q, 64);
-        for (int i = 0; i < count; ++i)
-            draw_rect(w, h, q[i].x0, q[i].y0, q[i].x1, q[i].y1, q[i].u0, q[i].v0, q[i].u1, q[i].v1);
-    };
-    const auto centered = [&](const char *s, float x, float y, float size) { text(s, x - width(s, size) / 2, y, size); };
+    const MsText type{w, h, font};
+    const auto width = [&](const char *t, float size) { return type.width(t, size); };
+    const auto text = [&](const char *t, float x, float y, float size) { type.draw(t, x, y, size); };
+    const auto centered = [&](const char *t, float x, float y, float size) { type.centered(t, x, y, size); };
     char number[32];
     if (n >= 1000) snprintf(number, sizeof number, "%d,%03d Miis", n / 1000, n % 1000);
     else snprintf(number, sizeof number, n == 1 ? "%d Mii" : "%d Miis", n);
@@ -7107,6 +7357,7 @@ static bool draw_mii_selector(u32 &layout) {
         std::lock_guard<std::mutex> lock(ms_m);
         return ms;
     }();
+    ms_load_pictures(view.request ? &view : nullptr);
     if (!view.request) return false;
     layout = view.layout;
     const auto &request = *view.request;

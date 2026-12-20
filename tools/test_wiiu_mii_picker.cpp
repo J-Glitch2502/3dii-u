@@ -5,6 +5,7 @@
 #include <climits>
 #include <cstdio>
 #include <cstring>
+#include <cmath>
 #include <mutex>
 
 using u8 = uint8_t;
@@ -152,6 +153,63 @@ int main() {
     mii_selector_input(0, false, 0, 0);
     mii_selector_input(VPAD_BUTTON_A, false, 0, 0);
     reply(true, 1);
+
+    // drawn with the Wii U's pictures: its layout's numbers are touched at two thirds, and up and down go on to the next page
+    const auto at = [](float v) { return u16(v / 1.5f); };
+    const auto id_at = [&](int pos) {
+        const auto &m = ms.request->entries[ms.row(pos)].store_data;
+        return unsigned(m[0x0C] << 8 | m[0x0D]);
+    };
+    const auto open = [&] {
+        kernel::mii_select_run(0x402, cfg);
+        mii_selector_input(0, false, 0, 0);
+        ms_presented_layout = ms.layout;
+    };
+    ms_pictures = true;
+    cfg[0] = 1;
+    open();
+    const int first = ms.sel;
+    assert(ms.top() == 0 && first < MS_PAGE);
+    mii_selector_input(VPAD_BUTTON_UP, false, 0, 0);
+    mii_selector_input(VPAD_BUTTON_UP, false, 0, 0);
+    assert(ms.top() == 0 && ms.sel == first % MS_COLS);
+    mii_selector_input(VPAD_BUTTON_DOWN, false, 0, 0);
+    mii_selector_input(VPAD_BUTTON_DOWN, false, 0, 0);
+    assert(ms.sel == MS_PAGE + first % MS_COLS);
+    mii_selector_input(0, true, at(MP_X), at(MP_Y));
+    assert(mii_selector_open());  // the page before is still on screen
+    mii_selector_input(VPAD_BUTTON_UP, false, 0, 0);
+    assert(ms.sel == MS_COLS + first % MS_COLS);
+    mii_selector_input(0, true, at(640), at(660));
+    assert(ms.top() == MS_PAGE);
+    mii_selector_input(0, true, at(640), at(60));
+    assert(ms.top() == 0);
+    const int held = ms.row(ms.sel);
+    mii_selector_input(0, true, at(50), at(MP_SIDE_Y));
+    assert(ms.by_name && ms.row(ms.sel) == held);
+    mii_selector_input(0, true, at(50), at(MP_SIDE_Y));
+    assert(!ms.by_name && ms.row(ms.sel) == held);
+    ms_presented_layout = ms.layout;
+    mii_selector_input(0, true, at(MP_X + MP_DX / 2), at(MP_Y));
+    mii_selector_input(0, true, at(MP_X), at(MP_Y + MP_DY / 2));
+    assert(mii_selector_open() && kernel::applet_reply.empty());  // between the cards
+    const unsigned ninth = id_at(9);
+    mii_selector_input(0, true, at(MP_X + 4 * MP_DX), at(MP_Y + MP_DY));
+    reply(true, ninth);
+    open();
+    mii_selector_input(0, true, at(60), at(660));
+    reply(false);  // Back, in its corner
+    open();
+    const unsigned chosen = id_at(ms.sel);
+    mii_selector_input(0, true, at(1220), at(660));
+    reply(true, chosen);
+    cfg[0] = 0;
+    open();
+    mii_selector_input(0, true, at(60), at(660));
+    assert(mii_selector_open());  // this game takes no cancelling
+    mii_selector_input(VPAD_BUTTON_A, false, 0, 0);
+    kernel::applet_reply.clear();
+    ms_pictures = false;
 
     cfg.resize(0x104);
     kernel::Mii guest{};

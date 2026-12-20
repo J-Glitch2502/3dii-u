@@ -128,7 +128,7 @@ def main():
             (work / "mii_requests.inc").write_text(block(
                 apt, "std::shared_ptr<const mii_select::Request> mii_select::pending()", "namespace kernel {\n\nvoid apt_notify"), encoding="utf-8")
             (work / "mii_input.inc").write_text(block(
-                gx2, "static constexpr float MS_X", "static void draw_mii_selector_on("), encoding="utf-8")
+                gx2, "static constexpr float MS_X", "// the list's words, on a buffer"), encoding="utf-8")
             subprocess.run([str(build("test_wiiu_mii_picker"))], cwd=work, check=True, timeout=10)
 
         if args.only in (None, "io"):
