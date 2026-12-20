@@ -7,6 +7,11 @@
 
 namespace gc {
 constexpr uint16_t kVendor = 0x057e, kProduct = 0x0337;
+// The console hands a device's IDs over in USB's byte order, low byte first: 057e reads as 7e05 here. Either order is taken.
+constexpr bool is_adapter(uint16_t vid, uint16_t pid) {
+    constexpr auto swapped = [](uint16_t v) { return (uint16_t)(v << 8 | v >> 8); };
+    return (vid == kVendor && pid == kProduct) || (vid == swapped(kVendor) && pid == swapped(kProduct));
+}
 constexpr uint8_t kStart = 0x13;    // written once: the adapter then sends its packets
 constexpr uint32_t kPacket = 37;    // 0x21, then 9 bytes for each of its 4 ports
 

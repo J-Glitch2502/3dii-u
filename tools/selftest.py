@@ -62,6 +62,16 @@ def screen_layouts():
     return [build3ds.HOST_CXX + ['-std=c++20', '-O1', '-w', f'-I{build3ds.PORT}/wiiu', '-static', ROOT + '/tools/test_screen_layouts.cpp', '-o', exe], [exe]]
 
 
+def controllers():
+    """port/wiiu/gc_adapter.h's packets and IDs, and balance_board.h's lean, built for this PC"""
+    steps = []
+    os.makedirs(build3ds.WORK + '/selftest', exist_ok=True)
+    for name in ('test_gc_adapter', 'test_balance_board'):
+        exe = f'{build3ds.WORK}/selftest/{name}.exe'
+        steps += [build3ds.HOST_CXX + ['-std=c++20', '-O1', '-w', f'-I{build3ds.PORT}/wiiu', '-static', f'{ROOT}/tools/{name}.cpp', '-o', exe], [exe]]
+    return steps
+
+
 def gfd_index():
     """Shader file extents, missing programs, and truncated index tables."""
     exe = build3ds.WORK + '/selftest/test_gfd_index.exe'
@@ -341,6 +351,7 @@ def main():
         'Wii U keyboard': wiiu_keyboard(),
         'present rule': present_rule(),
         'screen layouts': screen_layouts(),
+        'controllers': controllers(),
         'depth viewport': depth_viewport(),
         'surface readback': surface_readback(),
         'Mii selection': mii_selection(),

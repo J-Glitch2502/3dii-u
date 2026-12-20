@@ -52,6 +52,7 @@
 #include "network_settings.h"
 #include "wup_update_guard.h"
 #include "motion_input.h"
+#include "balance_board.h"
 #include "gc_adapter.h"
 #include "service.h"
 #include "services/services.h"
@@ -449,8 +450,12 @@ static bool remote_is_remote(const KPADStatus &ks) {
 // A Wii MotionPlus, or a Wii Remote Plus's own, gives the 3DS's gyro: KPAD reads it once asked to, in a mode that keeps the Nunchuk or Classic
 // Controller beside it. Asked again whenever what's plugged into the Wii Remote changes (KPAD then leaves MotionPlus off); a Wii Remote without
 // one just stays as it was.
+// Off unless a file named "wiimote_gyro" asks for it, to try on a console: with it on, players' Nunchuk sticks and Classic Controllers gave
+// nothing (issue 470, 2026-12-19). Without it the Wii Remote still tilts the 3DS.
 static u8 mpls_asked[4] = {0xff, 0xff, 0xff, 0xff};
 static void enable_motion_plus(int ch, u8 ext) {
+    static const bool wanted = wiiu::debug_flag("wiimote_gyro");
+    if (!wanted) return;
     if (ext == WPAD_EXT_MPLUS || ext == WPAD_EXT_MPLUS_NUNCHUK || ext == WPAD_EXT_MPLUS_CLASSIC || ext == mpls_asked[ch]) return;
     static void *work = [] {
         void *w = memalign(64, KPADGetMplsWorkSize());
@@ -481,34 +486,22 @@ static bool remote_motion(const KPADStatus &ks, s16 (&accel)[3], s16 (&gyro)[3])
 
 // The Wii Balance Board as the 3DS's gyro, while someone stands on it: leaning turns the 3DS, steadily, as far as one leans, so a game aimed
 // by turning the 3DS (a bow, a camera) is aimed by leaning: left and right turn it left and right, forward and back tilt it down and up.
-// Its tilt (the accelerometer) stays the Wii Remote's or the GamePad's, and a Wii Remote's gyro gives way to it. KPAD never finishes the
-// board's calibration, so its weights are its own uncounted units: only their balance is used, and whether anyone stands on it is judged
-// against the board empty (the least it has read). The sensors: top right, bottom right, top left, bottom left (the power button's side
-// is the bottom). false when nobody stands on it.
+// Its tilt (the accelerometer) stays the Wii Remote's or the GamePad's, and a Wii Remote's gyro gives way to it. false when nobody stands on it.
 static bool board_gyro(const KPADStatus &ks, s16 (&gyro)[3]) {
     const double *w = ks.balance.weights;
-    const double total = w[0] + w[1] + w[2] + w[3];
-    static double empty = 1e30, peak = 0;
-    empty = std::min(empty, total);
-    peak = std::max(peak, total);
+    static board::Reader reader;
+    const board::Lean l = reader.read(w);
     static OSTime last_report;
     if (OSTicksToMilliseconds(OSGetSystemTime() - last_report) > 5000) {  // for tuning on the console: what it reads
         last_report = OSGetSystemTime();
-        LOG("[board] total %.1f empty %.1f peak %.1f (%.1f %.1f %.1f %.1f)\n", total, empty, peak, w[0], w[1], w[2], w[3]);
+        LOG("[board] %s, right %.2f forward %.2f, empty %.1f (%.1f %.1f %.1f %.1f)\n", l.on ? "stood on" : "empty", l.right, l.forward, reader.least,
+            w[0], w[1], w[2], w[3]);
     }
-    const double load = total - empty;
-    if (peak - empty < 1e-6 || load < 0.3 * (peak - empty) || load <= 0) return false;  // empty, or only stepping on or off
-    // the lean: -1 to 1 each way, past a dead middle where standing still sways
-    auto lean = [](double v) {
-        const double a = std::fabs(v), dead = 0.08, full = 0.5;
-        if (a <= dead) return 0.0;
-        return std::copysign(std::min(1.0, (a - dead) / (full - dead)), v);
-    };
-    const double sideways = lean(((w[0] + w[1]) - (w[2] + w[3])) / load), forward = lean(((w[0] + w[2]) - (w[1] + w[3])) / load);
+    if (!l.on) return false;
     constexpr float turns = 0.4f;  // a full lean: turns per second, as the GamePad's gyro reports them (motion_input)
     struct V { float x, y, z; };
     s16 accel[3];
-    wiiu::motion_input(V{0, 0, 0}, V{(float)-forward * turns, (float)-sideways * turns, 0}, accel, gyro);
+    wiiu::motion_input(V{0, 0, 0}, V{(float)-l.forward * turns, (float)-l.right * turns, 0}, accel, gyro);
     return true;
 }
 
@@ -699,6 +692,11 @@ static int hid_thread(int, void *) {
             KPADStatus ks{};
             KPADError kerr = KPAD_ERROR_OK;
             const bool read = KPADReadEx((KPADChan)ch, &ks, 1, &kerr) > 0 && kerr == KPAD_ERROR_OK;
+            static u8 told[4] = {0xfd, 0xfd, 0xfd, 0xfd};  // (WPAD_EXT_DEV_NOT_FOUND)
+            if (const u8 now = read ? ks.extensionType : kerr == KPAD_ERROR_INVALID_CONTROLLER ? (u8)0xfd : told[ch]; now != told[ch]) {
+                LOG("[pad] controller %d: type %02x, was %02x, format %02x\n", ch + 1, now, told[ch], ks.format);
+                told[ch] = now;
+            }
             if (read && ks.extensionType == WPAD_EXT_PRO_CONTROLLER) {
                 pro_hold[ch] = ks.pro.hold;
                 pro_x[ch] = ks.pro.leftStick.x;

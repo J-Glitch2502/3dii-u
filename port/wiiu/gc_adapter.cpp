@@ -1,6 +1,7 @@
 // Nintendo's GameCube Controller Adapter for Wii U over nsyshid (gc_adapter.h): when it is plugged in, one write starts it, and from then on a
 // read is always waiting for its next packet, whose controllers the input thread takes (gc_pad). Unplugged, the controllers are gone.
 #include "gc_adapter.h"
+#include "rt.h"
 
 #include <atomic>
 #include <cstring>
@@ -30,12 +31,13 @@ void got(uint32_t handle, int32_t error, uint8_t *buffer, uint32_t bytes, void *
     HIDRead(handle, in_buf, gc::kPacket, got, nullptr);
 }
 
-void started(uint32_t handle, int32_t, uint8_t *, uint32_t, void *) {
+void started(uint32_t handle, int32_t error, uint8_t *, uint32_t, void *) {
+    LOG("[gc] adapter started: %d\n", (int)error);
     if (handle == adapter.load()) HIDRead(handle, in_buf, gc::kPacket, got, nullptr);
 }
 
 int32_t attach(HIDClient *, HIDDevice *device, HIDAttachEvent event) {
-    if (device->vid != gc::kVendor || device->pid != gc::kProduct) return 0;  // not ours: left to whoever wants it
+    if (!gc::is_adapter(device->vid, device->pid)) return 0;  // not ours: left to whoever wants it
     if (event == HID_DEVICE_DETACH) {
         if (adapter.load() == device->handle) {
             adapter = 0;
@@ -45,6 +47,7 @@ int32_t attach(HIDClient *, HIDDevice *device, HIDAttachEvent event) {
         }
         return 0;
     }
+    LOG("[gc] adapter plugged in, id %04x:%04x\n", device->vid, device->pid);
     adapter = device->handle;
     out_buf[0] = gc::kStart;
     HIDWrite(device->handle, out_buf, 1, started, nullptr);

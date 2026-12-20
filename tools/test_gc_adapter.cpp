@@ -9,6 +9,8 @@ static int failures;
 #define CHECK(c, ...) do { if (!(c)) { failures++; printf(__VA_ARGS__); printf("\n"); } } while (0)
 
 int main() {
+    CHECK(gc::is_adapter(0x7e05, 0x3703) && gc::is_adapter(0x057e, 0x0337), "the adapter's IDs, as the console gives them and as written");
+    CHECK(!gc::is_adapter(0x7e05, 0x0337) && !gc::is_adapter(0x057e, 0x0306), "another device's IDs");
     uint8_t p[gc::kPacket] = {0x21};
     auto port = [&](int i) { return p + 1 + 9 * i; };
     gc::Centres centres;
