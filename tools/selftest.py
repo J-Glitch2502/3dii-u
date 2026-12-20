@@ -367,6 +367,7 @@ def main():
         'Mii selection': mii_selection(),
         'Mii faces': mii_face_fit(),
         'Mii heads': [[py, ROOT + '/tools/test_mii_head.py']],
+        'Mii picker from the console': [[py, ROOT + '/tools/test_mii_picker_pack.py']],
         'APT Mii QR': apt_mii_qr(),
         'Wii U Mii database and picker': [[py, ROOT + '/tools/test_wiiu_miis.py']],
         'native shader cache': shader_native_cache() + [[py, ROOT + '/tools/test_shader_cache_check.py'],

@@ -76,6 +76,7 @@
 #include "shadergen.h"
 #include "mii_face.h"
 #include "mii_accounts.h"
+#include "mii_picker_pack.h"
 #include "mii_heads.h"
 #include "mii_select.h"
 #include "swkbd.h"
@@ -7097,8 +7098,9 @@ struct MsText {
     void centered(const char *s, float x, float y, float size) const { draw(s, x - width(s, size) / 2, y, size); }
 };
 
-// ---- the list with the pictures of amiibo Settings' Mii picker, from the player's own copy (builder/miipicker.py packs them into
-// content/miipicker, their layers put together). In memory only while the list is open.
+// ---- the list with the pictures of amiibo Settings' Mii picker, from the player's own copy: made in the game from the console's amiibo
+// Settings and kept on the SD card (mii_picker_pack.cpp), or packed by the Builder into content/miipicker (builder/miipicker.py), their
+// layers put together. In memory only while the list is open.
 enum MsPicture { MP_BG, MP_CARD, MP_CARD_ON, MP_HEAD, MP_CROWN_ME, MP_CROWN_ACCOUNT, MP_CROWN_FAVOURITE, MP_ARROW_UP, MP_ARROW_DOWN, MP_CORNER,
                  MP_BACK, MP_NEXT, MP_KEY_A, MP_KEY_B, MP_SIDE, MP_SIDE_OFF, MP_LARGER, MP_SMALLER, MP_BALLOON, MP_BALLOON_TIP, MP_FRAME, MP_GLOW,
                  MP_HALF,  // the cards' own at half their size, MP_CARD to MP_CROWN_FAVOURITE, for where they're drawn small
@@ -7205,18 +7207,24 @@ static void ms_load_pictures(const MiiList *view) {
     bool ok = true;
     const bool opening = !ms_pictures.load();
     if (opening) {
-        wiiu::romfs_begin();
+        // the Builder's (from amiibo Settings on the PC) where the title has them, else those made from this console's amiibo Settings
+        static int from = -1;  // 0 the title's, 1 the SD card's
+        if (from < 0) {
+            wiiu::romfs_begin();
+            from = read_whole("fs:/vol/content/miipicker/bg.tex", 0).empty() ? 1 : 0;
+            wiiu::romfs_end();
+            if (from && !mii_picker_pack::ready()) none = true;
+            if (none) return;
+        }
+        if (from) wiiu::fs_begin(0xC014);
+        else wiiu::romfs_begin();
         for (int i = 0; i < MP_COUNT && ok; i++) {
-            const std::vector<u8> b = read_whole((std::string("fs:/vol/content/miipicker/") + k_ms_pictures[i] + ".tex").c_str(), 0);
-            if (b.empty() && !i) {  // built without them
-                none = true;
-                break;
-            }
-            ok = vc_texture(b, ms_tex[i], linear);
+            const std::string path = std::string(from ? mii_picker_pack::folder : "fs:/vol/content/miipicker") + "/" + k_ms_pictures[i] + ".tex";
+            ok = vc_texture(read_whole(path.c_str(), 0), ms_tex[i], linear);
             if (!ok) LOG("[mii] %s couldn't be made a picture: the list keeps its plain look\n", k_ms_pictures[i]);
         }
-        wiiu::romfs_end();
-        if (none) return;
+        if (from) wiiu::fs_end();
+        else wiiu::romfs_end();
         if (ok) ms_accounts = mii_accounts::all();
     }
     const int top = view->top(), count = std::min(view->page(), (int)view->request->entries.size() - top);
