@@ -4,6 +4,13 @@
 3Dii U Builder turns your own 3DS game dumps into games you install on your Wii U. There's nothing else to install: this folder is the whole program.
 
 
+NEW IN 2.3.1
+
+- Controller fixes. A Nunchuk's stick, Classic Controllers, Nintendo's GameCube adapter and the Wii Balance Board didn't work for some
+  players in 2.3.0. This version fixes the faults we found; the fixes haven't been checked on a Wii U yet.
+- Build your games again to get these changes in them.
+
+
 NEW IN 2.3
 
 - Wii Remotes and GameCube controllers. Play with a Wii Remote, alone or with a Nunchuk or Classic Controller, or with GameCube

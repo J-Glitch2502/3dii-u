@@ -599,5 +599,7 @@
   "When a game's memory fills up": "Quand la mémoire d'un jeu est pleine",
   "The game now makes room and keeps playing, where it used to stop with \"Out of memory\". Build your games again to get this and the new controllers.": "Le jeu libère maintenant de la place et continue, au lieu de s'arrêter avec « Out of memory ». Recompilez vos jeux pour en profiter, ainsi que des nouvelles manettes.",
   "Single screen mod for Ocarina of Time 3D": "Mod à écran unique pour Ocarina of Time 3D",
-  "The Single Screen Experience mod now builds, with its character and environment shadows. It has been played in Cemu; tell us how it runs on your Wii U.": "Le mod Single Screen Experience peut maintenant être compilé, avec ses ombres de personnages et de décor. Il a été joué dans Cemu ; dites-nous comment il tourne sur votre Wii U."
+  "The Single Screen Experience mod now builds, with its character and environment shadows. It has been played in Cemu; tell us how it runs on your Wii U.": "Le mod Single Screen Experience peut maintenant être compilé, avec ses ombres de personnages et de décor. Il a été joué dans Cemu ; dites-nous comment il tourne sur votre Wii U.",
+  "Controller fixes": "Corrections des manettes",
+  "A Nunchuk's stick, Classic Controllers, Nintendo's GameCube adapter and the Wii Balance Board didn't work for some players in 2.3.0. This version fixes the faults we found. Build your games again to get the fixes, and tell us how it goes.": "Le stick du Nunchuk, les manettes classiques, l'adaptateur GameCube de Nintendo et la Wii Balance Board ne fonctionnaient pas chez certains joueurs dans la 2.3.0. Cette version corrige les défauts trouvés. Recompilez vos jeux pour obtenir les corrections et dites-nous ce que ça donne."
 }

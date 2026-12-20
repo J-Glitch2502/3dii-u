@@ -212,8 +212,10 @@ LIBRARY_FILTERS = ('all', 'favorites', 'plays', 'built', 'notbuilt', 'outdated')
 COLOR_THEMES = ('default', 'ocean', 'forest', 'sunset', 'berry', 'console', 'handheld')
 # What's new: shown once, after an update, to a player who used an earlier version (never on a first start, which has the setup wizard).
 # English here; each window translates it (lang/<code>.json). 'cs': only in the C# window, the one it is about.
-NEWS_VERSION = '2.3.0'
+NEWS_VERSION = '2.3.1'
 NEWS = (
+    ('', 'Controller fixes',
+     "A Nunchuk's stick, Classic Controllers, Nintendo's GameCube adapter and the Wii Balance Board didn't work for some players in 2.3.0. This version fixes the faults we found. Build your games again to get the fixes, and tell us how it goes."),
     ('', 'Wii Remote and GameCube controllers',
      "Play with a Wii Remote, alone or with a Nunchuk or Classic Controller, or with GameCube controllers on Nintendo's adapter. A Wii Remote's pointer touches the bottom screen on the TV. Tilting it, or leaning on a Wii Balance Board, moves the 3DS."),
     ('', 'More screen layouts',
