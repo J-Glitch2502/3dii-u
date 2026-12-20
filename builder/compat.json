@@ -80,6 +80,7 @@
     "0004000000188C00": {"name": "Mario Sports Superstars", "status": "Limited", "note": "Playtest report #209: didn't work. no recompiled code at 0x0082bde8 !!!"},
     "000400000018A400": {"name": "Rhythm Heaven Megamix", "status": "Plays", "note": "Playtest report #179: played with issues. 60fps in menus and most games music desyncs from the gameplay also entering the menu desyncs it further"},
     "000400000018AB00": {"name": "Dementium Remastered", "status": "Plays", "note": "Playtest report #230: played with issues. playable but with really poor framerate, roughly around 15-20 fps or sometimes lower depends on area of the game, played on real wii u"},
+    "000400000018E800": {"name": "BOXBOXBOY!", "status": "Plays", "note": "Playtest report #485: played well. The game seems to play perfectly with no issues."},
     "000400000018F200": {"name": "Dragon Quest VIII", "status": "Plays", "note": "Playtest report #180: played well. Plays great so far (still in Prologue), early figting, entering and leaving houses, adjusting controls, quick save, and reloading quick saves, everything works as expected. Resolution is bumped up to 720p for the entire game, 29 to 30 FPS all of the time, except p…"},
     "000400000018FF00": {"name": "80's OVERDRIVE", "status": "Plays", "note": "Playtest report #193: played well. The game run almost perfect 57-60fps"},
     "0004000000194200": {"name": "Corpse Party", "status": "Plays", "note": "Playtest report #194: played well. The game works at 30-45 fps but the character move a little slow"},
