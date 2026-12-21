@@ -68,6 +68,7 @@
     "0004000000148900": {"name": "Hatsune Miku: Project Mirai DX", "status": "Plays", "note": "Project playtest reported that the European edition played well."},
     "0004000000149E00": {"name": "KORG DSN-12", "status": "Plays", "note": "Playtest report #471: played well. Works perfectly as far as I've checked. Runs at ~40 FPS."},
     "0004000000149F00": {"name": "Persona Q: Shadow of the Labyrinth", "status": "Plays", "note": "Playtest report #414: played well. perfect work"},
+    "000400000014DB00": {"name": "Rytmik Ultimate", "status": "Limited", "note": "Playtest report #497: didn't work. The game got stuck loading, crashed, and gave me this error message"},
     "0004000000154800": {"name": "SpongeBob HeroPants", "status": "Limited", "note": "Playtest report #247: didn't work. It only loads the first screen very bad, ALSO it take so long to compiled. 85 minutes"},
     "0004000000159500": {"name": "Devil Survivor 2 Record Breaker", "status": "Plays", "note": "Playtest report #229: played with issues. it plays ok up to a point... it's either after you watched the death video or after the train crash. The frame rate takes a dip from 60 to around 25-18 FPS and stays there after. Didn't notice any visual or audio glitch... it's more of a frame rate issues w…"},
     "000400000015A300": {"name": "ACE COMBAT AH LEGACY +", "status": "Plays", "note": "Playtest report #219: played with issues. stable on menus, massive frame rate drops in the mission briefing and gameplay. Graphics seems ok though"},
