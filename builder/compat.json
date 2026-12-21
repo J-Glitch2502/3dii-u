@@ -94,6 +94,7 @@
     "000400000018FF00": {"name": "80's OVERDRIVE", "status": "Plays", "note": "Playtest report #193: played well. The game run almost perfect 57-60fps"},
     "0004000000194200": {"name": "Corpse Party", "status": "Plays", "note": "Playtest report #194: played well. The game works at 30-45 fps but the character move a little slow"},
     "0004000000194400": {"name": "Conveni Dream", "status": "Plays", "note": "Playtest report #433: played well. It works fine, but its hard to install because you need the seed for he cia, but its a great game :D"},
+    "0004000000197100": {"name": "MONSTER HUNTER XX", "status": "Limited", "note": "Playtest report #511: didn't work. It starts up fine, but it freezes when I try to create a character."},
     "000400000019BD00": {"name": "Mario Party: Star Rush", "status": "Plays", "note": "Playtest report #162: played with issues. it Boots and Runs but has many Graphical issues, but i noticed that was little less than the previous build"},
     "00040000001B2900": {"name": "YO-KAI WATCH 2: PSYCHIC SPECTERS", "status": "Plays", "note": "Playtest report #199: played with issues. Fun to play. I played up to past the first battle, approx. 60 Minutes, with no major issues, except for one \"out of memory\" error, which could be avoided by restarting the game. Upscaling has some issues (pixelated overlays) that break immersion, nothing ga…"},
     "00040000001B4000": {"name": "Fire Emblem Echoes: Shadows of Valentia", "status": "Limited", "note": "Playtest report #234: didn't work. White screen on 3D parts of the game."},
