@@ -77,6 +77,7 @@
 #include "mii_face.h"
 #include "mii_accounts.h"
 #include "mii_picker_pack.h"
+#include "vcmenu_pack.h"
 #include "mii_heads.h"
 #include "mii_select.h"
 #include "swkbd.h"
@@ -6559,12 +6560,28 @@ static const char *vc_language() {
     return l >= 0 && l < 12 ? k_folders[l] : "en";
 }
 
+// where the pack is: in the title (the Builder's copy), or on the SD card, made from a DS Virtual Console title on the console (vcmenu_pack.h)
+static bool vc_on_card;
+// (in the background, vcmenu_pack) the card's pack being made, to be taken once it's done and no menu is open
+static bool vc_waiting;
+
+static std::vector<u8> vc_read(const std::string &path) {
+    if (!vc_on_card) {
+        wiiu::romfs_begin();
+        std::vector<u8> d = read_whole(("fs:/vol/content/vcmenu/" + path).c_str(), 0);
+        wiiu::romfs_end();
+        return d;
+    }
+    wiiu::fs_begin(0xC016);
+    std::vector<u8> d = read_whole((std::string(vcmenu_pack::folder) + "/" + path).c_str(), 0);
+    wiiu::fs_end();
+    return d;
+}
+
 // what the menu asks of the game (GPU thread, as it draws)
 struct ConsoleHost : vcmenu::Host {
     std::string read(const std::string &path) override {
-        wiiu::romfs_begin();
-        const std::vector<u8> d = read_whole(("fs:/vol/content/vcmenu/" + path).c_str(), 0);
-        wiiu::romfs_end();
+        const std::vector<u8> d = vc_read(path);
         return std::string((const char *)d.data(), d.size());
     }
     // the newest backup on the card is its restore point, as the card thread last found it: this thread draws, and never waits on the card
@@ -6636,15 +6653,66 @@ struct ConsoleHost : vcmenu::Host {
 
 // (GPU thread, at start) the pack's data, if the title has one: the menu itself is made as it opens, its pictures at the first
 static void vc_load() {
-    wiiu::romfs_begin();
-    const std::vector<u8> data = read_whole("fs:/vol/content/vcmenu/data.lua", 0);
-    wiiu::romfs_end();
-    if (data.empty()) return;
+    vc_on_card = false;
+    std::vector<u8> data = vc_read("data.lua");
+    if (data.empty()) {
+        // none in the title: the Builder's word that it's to come from a DS Virtual Console title on the console
+        wiiu::romfs_begin();
+        FILE *mark = fopen(vcmenu_pack::wanted, "rb");
+        const bool wanted = mark != nullptr;
+        if (mark) fclose(mark);
+        wiiu::romfs_end();
+        if (!wanted) return;
+        if (!vcmenu_pack::ready()) {
+            vc_waiting = true;  // made once the game is well under way (vc_take); the options menu until then
+            return;
+        }
+        vc_on_card = true;
+        data = vc_read("data.lua");
+        if (data.empty()) return;
+    }
     vc_data.assign((const char *)data.data(), data.size());
     vc_enabled = !wiiu::debug_flag("novcmenu");
     GX2InitSampler(&vc_point, GX2_TEX_CLAMP_MODE_CLAMP, GX2_TEX_XY_FILTER_MODE_POINT);
     GX2InitSampler(&vc_repeat, GX2_TEX_CLAMP_MODE_WRAP, GX2_TEX_XY_FILTER_MODE_LINEAR);
     LOG("[vcmenu] the DS Virtual Console menu: %u KB of data, in %s%s\n", (u32)(vc_data.size() >> 10), vc_language(), vc_enabled ? "" : " (off: novcmenu)");
+}
+
+// (GPU thread, each frame) the pack made in the background, taken once it's done, between openings of the menu
+static void vc_take() {
+    static bool read;
+    static OSTime first;
+    static bool started;
+    if (!vc_waiting) return;
+    const OSTime now = OSGetSystemTime();
+    if (!first) first = now;
+    // started 30 s in, never as the game starts and loads its save
+    if (!started && now - first >= OSSecondsToTicks(30)) {
+        started = true;
+        LOG("[vcmenu] making the DS Virtual Console menu, in the background\n");
+        vcmenu_pack::start();
+    }
+    if (menu_is_open || !vcmenu_pack::made()) return;
+    if (!read) {
+        read = true;
+        vc_on_card = true;
+        const std::vector<u8> data = vc_read("data.lua");
+        if (data.empty()) {
+            vc_waiting = false;
+            return;
+        }
+        vc_data.assign((const char *)data.data(), data.size());
+    }
+    // the input thread decides at an opening which menu it is: should it have opened one just now, the options menu stays, until it closes
+    vc_enabled = !wiiu::debug_flag("novcmenu");
+    if (menu_is_open) {
+        vc_enabled = false;
+        return;
+    }
+    vc_waiting = false;
+    GX2InitSampler(&vc_point, GX2_TEX_CLAMP_MODE_CLAMP, GX2_TEX_XY_FILTER_MODE_POINT);
+    GX2InitSampler(&vc_repeat, GX2_TEX_CLAMP_MODE_WRAP, GX2_TEX_XY_FILTER_MODE_LINEAR);
+    LOG("[vcmenu] the DS Virtual Console menu, made from the console: %u KB of data, in %s\n", (u32)(vc_data.size() >> 10), vc_language());
 }
 
 // the menu made anew, from its start: its scripts begin with its opening animation
@@ -6727,9 +6795,7 @@ static bool vc_make_textures() {
     size_t bytes = 0;
     bool ok = true;
     for (size_t i = 0; i < made.size() && ok; i++) {
-        wiiu::romfs_begin();
-        const std::vector<u8> b = read_whole(("fs:/vol/content/vcmenu/" + vc_scene->textures[i].file).c_str(), 0);
-        wiiu::romfs_end();
+        const std::vector<u8> b = vc_read(vc_scene->textures[i].file);
         bytes += b.size();
         ok = vc_texture(b, made[i], linear);
         if (!ok) LOG("[vcmenu] %s couldn't be made a texture\n", vc_scene->textures[i].file.c_str());
@@ -7963,6 +8029,7 @@ void gfx_pump(bool quiet) {
     if(chat_now || chat_was_visible)screen_fresh=true;
     chat_was_visible=chat_now;
     u32 mii_layout = 0;
+    vc_take();
     if (menu_is_open) {
         draw_menu();
         if(network_menu::active() && network_keyboard::active()) {

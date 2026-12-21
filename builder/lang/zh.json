@@ -486,6 +486,7 @@
   "Virtual Console: the Wii U's DS Virtual Console menu, from your own copy": "Virtual Console：Wii U 的 DS Virtual Console 菜单，来自你自己的副本",
   "DS Virtual Console game": "DS Virtual Console 游戏",
   "Ready: made from your DS Virtual Console game before": "已就绪：之前已用你的 DS Virtual Console 游戏生成",
+  "From the Wii U: the game makes it from a DS Virtual Console game installed there. Or choose such a game's content folder.": "来自 Wii U：游戏会用其中安装的 DS Virtual Console 游戏生成它。或者选择此类游戏的 content 文件夹。",
   "Not found. Choose the content folder of a DS Virtual Console game from your Wii U (copied with dumpling or FTP).": "未找到。请选择你的 Wii U 上某个 DS Virtual Console 游戏的 content 文件夹（用 dumpling 或 FTP 复制）。",
   "From {path}": "来自 {path}",
   "Found: {path}": "已找到：{path}",

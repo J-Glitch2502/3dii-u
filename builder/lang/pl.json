@@ -486,6 +486,7 @@
   "Virtual Console: the Wii U's DS Virtual Console menu, from your own copy": "Virtual Console: menu DS Virtual Console z Wii U, z twojej własnej kopii",
   "DS Virtual Console game": "Gra DS Virtual Console",
   "Ready: made from your DS Virtual Console game before": "Gotowe: utworzone wcześniej z twojej gry DS Virtual Console",
+  "From the Wii U: the game makes it from a DS Virtual Console game installed there. Or choose such a game's content folder.": "Z Wii U: gra tworzy je z zainstalowanej tam gry DS Virtual Console. Albo wybierz folder content takiej gry.",
   "Not found. Choose the content folder of a DS Virtual Console game from your Wii U (copied with dumpling or FTP).": "Nie znaleziono. Wybierz folder content gry DS Virtual Console z twojego Wii U (skopiowany przez dumpling lub FTP).",
   "From {path}": "Z {path}",
   "Found: {path}": "Znaleziono: {path}",

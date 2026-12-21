@@ -198,8 +198,13 @@ def valid_menu_shortcut(value):
 
 def vc_menu(source, content):
     """The DS Virtual Console's menu, from the player's own copy, into the title (content/vcmenu, which the game shows as its menu): made
-    into VC_MENU from the folder given, or from one found among the player's folders, once; a build after takes it from there."""
+    into VC_MENU from the folder given, or from one found among the player's folders, once; a build after takes it from there.
+    Without a copy (or with 'console' for the folder) the title holds only content/vcmenu.console, and the game makes the menu itself,
+    once, from a DS Virtual Console game installed on the Wii U (port/wiiu/vcmenu_pack.cpp), kept on its SD card."""
     import vcmenu
+    if source == 'console':
+        print("the in-game menu is the DS Virtual Console's, made on the Wii U from a DS Virtual Console game installed there", flush=True)
+        return console_vc_menu(content)
     source = source or (None if os.path.isfile(os.path.join(VC_MENU, 'data.lua')) else vcmenu.find())
     if source:
         if not vcmenu.menu_root(source):
@@ -210,9 +215,17 @@ def vc_menu(source, content):
             except (vcmenu.VcMenuError, OSError) as e:
                 fail(f"The DS Virtual Console menu couldn't be read: {e}")
     if not os.path.isfile(os.path.join(VC_MENU, 'data.lua')):
-        return
+        print("the in-game menu is the DS Virtual Console's, made on the Wii U from a DS Virtual Console game installed there", flush=True)
+        return console_vc_menu(content)
     shutil.copytree(VC_MENU, os.path.join(content, 'vcmenu'), ignore=shutil.ignore_patterns('source.txt'))
     print("the in-game menu is the DS Virtual Console's, from your own copy", flush=True)
+
+
+def console_vc_menu(content):
+    """the word to the game that its menu is to come from the console (vcmenu_pack.h's `wanted`)"""
+    os.makedirs(content, exist_ok=True)
+    with open(os.path.join(content, 'vcmenu.console'), 'w', encoding='ascii') as f:
+        f.write('1\n')
 
 
 def mii_picker(source, content):
@@ -364,7 +377,8 @@ def main():
     ap.add_argument('--pad-art', help="a picture of its own for the GamePad's start-up screen, shown as it is; the TV's otherwise")
     ap.add_argument('--boot-sound', help="the game's own start-up sound, a .btsnd (tools/make_boot_sound.py); the one for every game otherwise")
     ap.add_argument('--vc-menu', metavar='FOLDER', help="a DS Virtual Console game's content folder, from your Wii U: its menu becomes the "
-                    "in-game menu (vcmenu.py). Kept for later builds; looked for in Downloads, Documents and Desktop otherwise")
+                    "in-game menu (vcmenu.py). Kept for later builds; looked for in Downloads, Documents and Desktop otherwise. "
+                    "'console', or none found: the game makes it on the Wii U, from a DS Virtual Console game installed there")
     ap.add_argument('--no-vc-menu', action='store_true', help="leave the DS Virtual Console menu out: the options menu, even with a folder found")
     ap.add_argument('--mii-picker', metavar='FOLDER', help="amiibo Settings' title folder, from your Wii U: a game's list of Miis gets the look of "
                     "its Mii picker (miipicker.py). Kept for later builds; looked for in Cemu, Downloads, Documents and Desktop otherwise")

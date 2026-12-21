@@ -658,7 +658,7 @@ std::vector<u8> read_system(const char *path) {
     FSAFileHandle f;
     if (unlocked && !FSAGetStat(fd, path, &stat) && stat.size && stat.size <= k_max_archive &&
         !FSAOpenFileEx(fd, path, "r", (FSMode)0x660, FS_OPEN_FLAG_NONE, 0, &f)) {
-        u8 *buf = (u8 *)memalign(64, stat.size);
+        u8 *buf = (u8 *)memalign(64, (stat.size + 63) & ~63u);  // whole cache lines of its own, none shared with the heap's next block
         u32 at = 0;
         for (int got; buf && at < stat.size; at += got)  // in parts, as other file calls of ours read
             if ((got = FSAReadFile(fd, buf + at, 1, std::min<u32>(stat.size - at, 256 << 10), f, 0)) <= 0) break;
