@@ -1225,6 +1225,8 @@ static char recovery_path[192];
 static bool recovery_file_open;
 
 static void recovery_prepare() {
+    // the folder isn't there on a new card, and without it no crash left a report
+    for (const char *dir : {"fs:/vol/external01/wiiu", "fs:/vol/external01/wiiu/3dii-u", "fs:/vol/external01/wiiu/3dii-u/reports"}) mkdir(dir, 0777);
     snprintf(recovery_path, sizeof recovery_path,
         "/vol/external01/wiiu/3dii-u/reports/%016llx_%016llx.bin",
         (unsigned long long)g_game.program_id, (unsigned long long)OSGetSystemTime());
