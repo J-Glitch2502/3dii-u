@@ -8308,17 +8308,29 @@ void touch_to_bottom(u16 x, u16 y, bool &touch, u16 &tx, u16 &ty) {
     tx = (u16)px;
     ty = (u16)py;
 }
-// The game gets nothing while the menu, the keyboard or the Mii list is up, nor the press or touch that closed one (an A that picked a Mii
-// would be the game's next A) until everything is let go
+// The game gets nothing while the menu, the keyboard or the Mii list is up, nor a press or touch that was held as one closed (an A that
+// picked a Mii would be the game's next A), each until it's let go. Each on its own: one that stays held (a stick a little off its middle
+// reads as a direction) must not keep the rest from the game, touches with them.
 void input_override(u32 &buttons, bool &touch, u16 &tx, u16 &ty) {
     (void)tx;
     (void)ty;
-    static bool held_back;
-    if (menu_is_open || kb_native || mii_selector_open()) held_back = true;
-    else if (!buttons && !touch) held_back = false;
-    if (held_back) {
-        buttons = 0;
-        touch = false;
+    static u32 held;          // the buttons kept from the game
+    static bool touch_held;   // and the touch
+    static OSTime since;      // since the last one closed
+    static bool told;
+    if (menu_is_open || kb_native || mii_selector_open()) {
+        held = ~0u, touch_held = true, since = 0, told = false;
+    } else {
+        if (!since) since = OSGetSystemTime();
+        held &= buttons;
+        touch_held = touch_held && touch;
+        if ((held || touch_held) && !told && OSTicksToMilliseconds(OSGetSystemTime() - since) > 3000) {
+            told = true;
+            wiiu::log_soon = true;
+            LOG("[input] still held 3 s after a menu or list closed, kept from the game: buttons %08x%s\n", held, touch_held ? ", the touch" : "");
+        }
     }
+    buttons &= ~held;
+    if (touch_held) touch = false;
 }
 }  // namespace wiiu
