@@ -5939,7 +5939,7 @@ static overlay::Rows menu_rows() {
 #else
         true,
 #endif
-        menu_can_restart, save_sync::game(g_game.program_id) != nullptr);
+        menu_can_restart, save_sync::game(g_game.program_id).has_value());
 }
 static volatile bool menu_is_open;
 static volatile int menu_item, menu_speed = 100, menu_volume = 100;
@@ -6296,7 +6296,7 @@ static void draw_menu_on(GX2ColorBuffer *cb) {
     labels[rows.network] = "Network Settings";
     labels[rows.backup] = "Back Up Save to SD Card";
     labels[rows.restore] = confirm == rows.restore ? "Confirm Restore Next Start" : "Restore Newest Backup Next Start";
-    if (rows.sync >= 0) labels[rows.sync] = "3dssavesync: Compare, Send or Load Saves";
+    if (rows.sync >= 0) labels[rows.sync] = save_sync::game(g_game.program_id)->tried ? "3dssavesync: Compare, Send or Load Saves" : "3dssavesync: Compare, Send or Load Saves (Experimental)";
     if (rows.restart >= 0) labels[rows.restart] = confirm == rows.restart ? "Confirm Restart" : "Restart Game";
     labels[quit] = "Return to Wii U Menu";
     values[quit] = "";
@@ -6332,6 +6332,7 @@ static void draw_menu_on(GX2ColorBuffer *cb) {
 #endif
     if (confirm == rows.restore) status = "The newest SD backup will replace this save next start. A confirms. B cancels.";
     const bool two_saves = save_sync::page_open;
+    if (two_saves && status.empty() && !save_sync::page().tried) status = "Experimental: not yet tried with this game on a console. Back up your save to the SD card first.";
     if (two_saves && confirm == 100 + save_sync::SendLine) status = "Replace the server's save? Its history keeps the old one. A again confirms. B goes back.";
     if (two_saves && confirm == 100 + save_sync::LoadLine) status = "Replace the Wii U save? It is kept, and the game restarts. A again confirms. B goes back.";
     if (two_saves && confirm == 100 + save_sync::PutBackLine) status = "Put that save back? The current one is kept, and the game restarts. A again confirms.";
@@ -6364,8 +6365,18 @@ static void draw_menu_on(GX2ColorBuffer *cb) {
                 text(s.there ? "This save could not be read." : "No save.", at(cx0 + 14), at(SavePage::card_top + 40), 16, 0.33f, 0.37f, 0.47f);
                 return;
             }
+            if (s.files) {  // an archive: nothing in it says whose it is
+                const std::pair<const char *, std::string> lines[] = {{"Files", std::to_string(s.files)}, {"Size", std::to_string((s.bytes + 1023) / 1024) + " KB"}, {"Sent from", origin}};
+                for (int i = 0; i < 3; i++) {
+                    if (lines[i].second.empty()) continue;
+                    const float y = at(SavePage::card_top + 40 + 25 * i);
+                    text(lines[i].first, at(cx0 + 14), y, 16, 0.33f, 0.37f, 0.47f);
+                    text(lines[i].second.c_str(), at(cx1 - 14) - text_w(lines[i].second.c_str(), 16), y, 16, 0.17f, 0.19f, 0.24f);
+                }
+                return;
+            }
             char id[16], played[24], money[24];
-            snprintf(id, sizeof id, " (%06u)", s.id);
+            snprintf(id, sizeof id, " (%0*u)", s.digits, s.id);
             snprintf(played, sizeof played, "%u h %02u min", s.hours, s.minutes);
             snprintf(money, sizeof money, "%u", s.money);
             const std::pair<const char *, std::string> lines[] = {
@@ -6382,7 +6393,8 @@ static void draw_menu_on(GX2ColorBuffer *cb) {
         const char *verdict = save_sync::verdict_text(shown.verdict);
         text(verdict, (W - text_w(verdict, 16)) / 2, at(SavePage::verdict), 16, 1, 1, 1);
         std::string back = "Put Back the Previous Wii U Save";
-        if (shown.previous.known) back += " (" + shown.previous.trainer + ", " + std::to_string(shown.previous.hours) + " h " + std::to_string(shown.previous.minutes) + " min)";
+        if (shown.previous.known && shown.previous.files) back += " (" + std::to_string(shown.previous.files) + " files, " + std::to_string((shown.previous.bytes + 1023) / 1024) + " KB)";
+        else if (shown.previous.known) back += " (" + shown.previous.trainer + ", " + std::to_string(shown.previous.hours) + " h " + std::to_string(shown.previous.minutes) + " min)";
         const std::string lines[SavePage::count] = {"Send the Wii U Save to the Server", "Load the Server's Save on the Wii U", back, "Back"};
         for (int i = 0; i < SavePage::count; i++) {
             const float y0 = at(SavePage::top(i)), y1 = at(SavePage::top(i) + SavePage::height);

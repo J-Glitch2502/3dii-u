@@ -548,6 +548,27 @@ bool read_main(size_t size, std::vector<unsigned char> &out, std::string &messag
         return ok;
     });
 }
+bool read_all(std::vector<unsigned char> &out, std::string &message) {
+    return snapshot([&] {
+        const std::string dir = (current().save / "savedata").string();
+        if (!flush()) return message = "The game was still saving. Wait a moment, then try again.", false;
+        std::error_code ec;
+        if (!fs::is_directory(dir, ec)) {
+            LOG("[save sync] %s: error %d\n", dir.c_str(), ec.value());
+            return message = no_save, false;
+        }
+        std::vector<save_archive::File> files;
+        std::vector<std::string> folders;
+        const bool read = save_archive::read_tree(dir, files, folders, message);
+        LOG("[save sync] read %s: %u files, %u folders, %s\n", dir.c_str(), (unsigned)files.size(), (unsigned)folders.size(), read ? "whole" : message.c_str());
+        for (const auto &f : files) LOG("[save sync]   %s: %u bytes\n", f.path.c_str(), (unsigned)f.data.size());
+        if (!read) return false;
+        if (!save_archive::has_data(files)) return message = no_save, false;
+        if (save_archive::virtual_console(files)) return message = "This looks like a Virtual Console save, which can't be shared from the Wii U yet.", false;
+        if (!save_archive::pack(std::move(files), out)) return message = "This save is too large to be shared from the Wii U.", false;
+        return true;
+    });
+}
 bool read_previous(size_t size, std::vector<unsigned char> &out) {
     return snapshot([&] { return save_swap::read(save_swap::Files(current().save.string()).previous, size, out); });
 }

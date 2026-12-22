@@ -9,14 +9,14 @@
 #include "../../third_party/nlohmann/json.hpp"
 namespace wiiu::network {
 namespace {
-constexpr size_t response_limit = 1 << 20;
+constexpr size_t response_limit = 1 << 20, save_limit = 4 << 20;  // a directory's, and a save's (save_archive.h)
 #include "network_ca.inc"
-struct Response { std::string body; bool too_large = false; };
+struct Response { std::string body; bool too_large = false; size_t limit = response_limit; };
 size_t receive(char *p, size_t size, size_t n, void *opaque) {
     auto &r = *static_cast<Response *>(opaque);
-    if (size && n > response_limit / size) { r.too_large = true; return 0; }
+    if (size && n > r.limit / size) { r.too_large = true; return 0; }
     size_t bytes = size * n;
-    if (bytes > response_limit - r.body.size()) { r.too_large = true; return 0; }
+    if (bytes > r.limit - r.body.size()) { r.too_large = true; return 0; }
     r.body.append(p, bytes); return bytes;
 }
 int progress(void *p, curl_off_t, curl_off_t, curl_off_t, curl_off_t) {
@@ -152,6 +152,7 @@ static GetResult save_request(Session &session, long seconds, const std::string 
     CURL *curl = static_cast<CURL *>(session.curl); if (!curl) { result.error = "could not initialize HTTP."; return result; }
     curl_easy_reset(curl);  // the options, not the connection
     Response response;
+    response.limit = save_limit;
     Sending state{curl, cancel, step, size, {}};
     state.show("3dssavesync: looking for the server...");
     curl_slist *headers = nullptr;

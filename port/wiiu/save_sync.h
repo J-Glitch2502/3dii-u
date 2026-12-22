@@ -7,52 +7,86 @@
 #include <cstring>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
+
+#include "save_archive.h"
 
 namespace wiiu::save_sync {
 using Bytes = std::vector<unsigned char>;
 
-// The games whose save is the one file "main", which 3dssavesync keeps as it is under 3DS-<title ID>. Only what has been worked through is here.
-struct Game { uint64_t id; size_t size; };
-inline constexpr Game games[] = {{0x00040000001B5000ull, 0x6CC00}};  // Pokemon Ultra Sun
-constexpr const Game *game(uint64_t id) {
-    for (const auto &g : games) if (g.id == id) return &g;
-    return nullptr;
+// The Pokemon games' save is the one file "main", which 3dssavesync keeps as it is under 3DS-<title ID>: Layout tells it apart, and where the
+// menu finds what it shows (PKHeX's SaveBlockAccessor 6XY, 6AO, 7SM and 7USUM). Every other game's is all its files, as one archive under
+// 3DSA-<title ID> (save_archive.h).
+struct Layout { size_t size, play, status, name, money; };
+struct Game {
+    uint64_t id;
+    const Layout *layout;  // null: an archive
+    bool tried;            // on a console. The menu says so of the others.
+    bool archive() const { return !layout; }
+};
+inline constexpr Layout xy{0x65600, 0x1800, 0x14000, 0x48, 0x4208}, oras{0x76000, 0x1800, 0x14000, 0x48, 0x4208},
+    sm{0x6BE00, 0x40C00, 0x1200, 0x38, 0x4004}, usum{0x6CC00, 0x41000, 0x1400, 0x38, 0x4404};
+inline constexpr Game pokemon[] = {
+    {0x0004000000055D00ull, &xy, false}, {0x0004000000055E00ull, &xy, false},      // X, Y
+    {0x000400000011C400ull, &oras, false}, {0x000400000011C500ull, &oras, false},  // Omega Ruby, Alpha Sapphire
+    {0x0004000000164800ull, &sm, false}, {0x0004000000175E00ull, &sm, false},      // Sun, Moon
+    {0x00040000001B5000ull, &usum, true}, {0x00040000001B5100ull, &usum, false},   // Ultra Sun, Ultra Moon
+};
+// Super Mario Maker's saves are tied to one console: 3dssavesync leaves them alone
+inline constexpr uint64_t left_out[] = {0x00040000001A0300ull, 0x00040000001A0400ull, 0x00040000001A0500ull, 0x00040000001BB800ull};
+constexpr std::optional<Game> game(uint64_t id) {
+    if (id >> 32 != 0x00040000) return {};
+    for (const auto i : left_out) if (i == id) return {};
+    for (const auto &g : pokemon) if (g.id == id) return g;
+    return Game{id, nullptr, false};
 }
-inline std::string key(uint64_t id) {
+inline std::string key(const Game &g) {
     char s[24];
-    snprintf(s, sizeof s, "3DS-%016llX", (unsigned long long)id);
+    snprintf(s, sizeof s, "%s-%016llX", g.archive() ? "3DSA" : "3DS", (unsigned long long)g.id);
     return s;
 }
 
-// What the menu tells of a save, read from the save itself: the places are Ultra Sun's (PKHeX's SaveBlockAccessor7USUM, checked on a save)
+// What the menu tells of a save, read from the save itself. An archive only tells how many files it holds.
 struct Info {
     bool there = false, known = false;  // known: it reads as a save of this game
     std::string trainer, saved;
-    unsigned id = 0, hours = 0, minutes = 0, money = 0;
+    unsigned id = 0, hours = 0, minutes = 0, money = 0, files = 0;
+    int digits = 6;  // of the trainer's number
+    size_t bytes = 0;
 };
 inline Info read_info(const Game &g, const Bytes &b) {
     Info o;
     o.there = !b.empty();
-    if (g.id != 0x00040000001B5000ull || b.size() != g.size || memcmp(&b[g.size - 0x1F0], "FEEB", 4)) return o;
+    if (g.archive()) {
+        std::vector<save_archive::File> files;
+        o.known = o.there && save_archive::unpack(b, files) && save_archive::has_data(files);
+        o.files = (unsigned)files.size();
+        for (const auto &f : files) o.bytes += f.data.size();
+        return o;
+    }
+    const Layout &l = *g.layout;
+    if (b.size() != l.size || memcmp(&b[l.size - 0x1F0], "FEEB", 4)) return o;
     const auto u16 = [&](size_t at) { return (unsigned)(b[at] | b[at + 1] << 8); };
     const auto u32 = [&](size_t at) { return u16(at) | u16(at + 2) << 16; };
-    for (size_t at = 0x1438; at < 0x1452; at += 2) {
+    for (size_t at = l.status + l.name; at < l.status + l.name + 0x1A; at += 2) {
         const unsigned c = u16(at);
         if (!c) break;
         if (c < 0x80) o.trainer += (char)c;
         else if (c < 0x800) o.trainer += {(char)(0xC0 | c >> 6), (char)(0x80 | (c & 63))};
         else o.trainer += {(char)(0xE0 | c >> 12), (char)(0x80 | (c >> 6 & 63)), (char)(0x80 | (c & 63))};
     }
-    o.id = u32(0x1400) % 1000000;
-    o.hours = u16(0x41000);
-    o.minutes = b[0x41002];
-    const unsigned d = u32(0x41004);
+    const bool six_digits = l.name == 0x38;  // from Sun and Moon on
+    o.digits = six_digits ? 6 : 5;
+    o.id = six_digits ? u32(l.status) % 1000000 : u16(l.status);
+    o.hours = u16(l.play);
+    o.minutes = b[l.play + 2];
+    const unsigned d = u32(l.play + 4);
     char s[40];
     snprintf(s, sizeof s, "%04u-%02u-%02u %02u:%02u", d & 0xFFF, d >> 12 & 15, d >> 16 & 31, d >> 21 & 31, d >> 26);
     o.saved = s;
-    o.money = u32(0x4404);
+    o.money = u32(l.money);
     o.known = !o.trainer.empty();
     return o;
 }
@@ -75,6 +109,7 @@ struct Page {
     std::string origin;  // the server's version: from which device, and when
     bool can[Lines] = {false, false, false, true};
     bool send_asks = false;  // sending replaces a save this console never had
+    bool archive = false, tried = false;  // of the game
 };
 inline std::atomic<bool> page_open{false}, restart_due{false};
 inline std::atomic<int> page_line{0};
@@ -171,7 +206,7 @@ inline bool blank(const Bytes &b) {
 // The server refuses a save unless it is told which version it follows, so another device's progress is never replaced unasked.
 inline Outcome send(const Game &g, const Bytes &save, const std::string &base, const std::string &replace, const Put &put) {
     Outcome o;
-    if (save.size() != g.size || blank(save)) {
+    if (g.archive() ? !read_info(g, save).known : save.size() != g.layout->size || blank(save)) {
         o.message = "This save isn't one the game has finished making. Save in the game first.";
         return o;
     }

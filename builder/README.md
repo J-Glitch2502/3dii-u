@@ -44,8 +44,21 @@ stage an SD backup, it is restored at the next start.
 ### Saves shared with 3dssavesync
 
 **3dssavesync: Compare, Send or Load Saves**, in the menu, shares the save with a
-[3dssavesync](https://github.com/programgames/3dssavesync) server of your own. Only
-Pokemon Ultra Sun has it for now.
+[3dssavesync](https://github.com/programgames/3dssavesync) server of your own.
+
+**This is experimental, so keep a copy of your saves somewhere else too.** Only Pokemon Ultra Sun has been tried on a
+console. The menu marks every other game as experimental:
+
+| Games | What is shared | State |
+|---|---|---|
+| Pokemon Ultra Sun | its save | comparing and loading tried on a console |
+| Pokemon X, Y, Omega Ruby, Alpha Sapphire, Sun, Moon, Ultra Moon | their save | tested on a PC only |
+| Every other 3DS game | all the files of its save, as one archive (4 MB at most) | tested on a PC only |
+| Super Mario Maker, Virtual Console games | nothing | not supported |
+
+A game has to run in 3Dii U first, and to have saved once on the Wii U. Extra data (3dssavesync's "(data)" lines, such as
+ghosts or photos) is not shared. If you try another game, please report how it went, with
+`SD:/3dii-u/3dssavesync-log.txt`.
 
 It needs the server's address and access code, in a file on the **Wii U's SD card**:
 
@@ -65,8 +78,8 @@ Without this file the menu says "Copy 3dssavesync's config.ini to SD:/3ds/3dssav
 The access code opens all the saves on your server: don't share the file or a picture of it. Over the internet, use an
 `https://` address; `http://` sends the code unprotected and is only for a server on your own network.
 
-The page shows both saves (trainer, play time, date) before anything is changed, and replacing either one takes a
-second press. A save loaded from the server is put in place when the game next starts: the Wii U save is
+The page shows both saves (trainer, play time and date for the Pokemon games, number of files and size for the
+others) before anything is changed, and replacing either one takes a second press. A save loaded from the server is put in place when the game next starts: the Wii U save is
 first copied to `SD:/3dii-u/`, and the page can put it back.
 
 ### Native WUP updates

@@ -11,8 +11,10 @@ bool export_to_card(std::string &message);
 bool stage_restore(std::string &message);
 // The save's file "main", whole and only if it is of this size, read with guest save writes paused as an export is
 bool read_main(size_t size, std::vector<unsigned char> &out, std::string &message);
+// Every file of the save, as the archive 3dssavesync keeps (save_archive.h), read the same way
+bool read_all(std::vector<unsigned char> &out, std::string &message);
 // The save kept when another took its place, and another to take its place at the next start (save_swap.h)
-bool read_previous(size_t size, std::vector<unsigned char> &out);
+bool read_previous(size_t size /* 0: any */, std::vector<unsigned char> &out);
 bool stage_save(const std::vector<unsigned char> &save, bool from_server);
 Restore take_staged_restore(std::string &message);
 bool newest_backup(int when[6]);  // (with the card's lock held) the newest backup's date: year, month, day, hour, minute, second

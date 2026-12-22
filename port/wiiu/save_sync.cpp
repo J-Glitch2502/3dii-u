@@ -80,12 +80,12 @@ void answer(const std::string &message) {
     save_backup::requests.complete(message);
 }
 std::string get_base(const Game &g) {
-    std::string base = read_text(base_file(key(g.id)));
+    std::string base = read_text(base_file(key(g)));
     return hash_valid(base) ? base : "";
 }
 
 void run_send(const Turn &turn, const Game &g, const Bytes &save, const Config &config, const std::string &replace) {
-    const std::string name = key(g.id), url = config.url + "/saves/" + name, base = get_base(g);
+    const std::string name = key(g), url = config.url + "/saves/" + name, base = get_base(g);
     network::Session session;
     const auto step = [&](const std::string &s) { turn.step(s); };
     const auto o = send(g, save, base, replace, [&](const Bytes &body, const std::string &expected) {
@@ -102,7 +102,7 @@ std::string device(const std::string &client) {
 }
 
 void run_compare(const Turn &turn, const Game &g, const Bytes &save, const Bytes &previous, const Config &config) {
-    const std::string url = config.url + "/saves/" + key(g.id);
+    const std::string url = config.url + "/saves/" + key(g);
     network::Session session;
     const auto step = [&](const std::string &s) { turn.step(s); };
     auto r = network::get_save(session, url, config.token, cancel, step);
@@ -128,8 +128,10 @@ void run_compare(const Turn &turn, const Game &g, const Bytes &save, const Bytes
         p.console = read_info(g, save);
         p.server = read_info(g, *theirs);
         p.previous = read_info(g, previous);
+        p.archive = g.archive();
+        p.tried = g.tried;
         p.verdict = compare(sha256(save), hash, get_base(g));
-        p.can[SendLine] = p.verdict != Verdict::Same && !blank(save);
+        p.can[SendLine] = p.verdict != Verdict::Same && (g.archive() ? p.console.known : !blank(save));
         p.can[LoadLine] = p.server.known && p.verdict != Verdict::Same;
         p.can[PutBackLine] = p.previous.known;
         p.send_asks = p.verdict == Verdict::ServerNewer || p.verdict == Verdict::Different;
@@ -151,7 +153,7 @@ bool keep_copy(const Game &g, const Bytes &save) {
     const time_t now = time(nullptr);
     const auto *tm = localtime(&now);
     if (!tm || !strftime(when, sizeof when, "%Y%m%d-%H%M%S", tm)) return false;
-    const std::string path = std::string(folder) + "/3dssavesync-" + key(g.id) + "-wiiu-" + when + ".sav";
+    const std::string path = std::string(folder) + "/3dssavesync-" + key(g) + "-wiiu-" + when + (g.archive() ? ".tar" : ".sav");
     fs_begin(0xC012);
     mkdir(folder, 0777);
     const bool ok = save_swap::write(path, save) && save_swap::holds(path, save.size(), sha256(save));
@@ -186,16 +188,16 @@ bool start(std::function<void(const Turn &)> work, std::string &message) {
 
 bool begin(Job job, std::string &message) {
     page_open = false;
-    const Game *g = game(g_game.program_id);
+    const auto g = game(g_game.program_id);
     if (!g) return message = "3dssavesync is not available for this game yet.", false;
     auto save = std::make_shared<Bytes>();
     save_backup::requests.progress("3dssavesync: reading the save...");
-    if (!save_backup::read_main(g->size, *save, message)) return false;
+    if (!(g->archive() ? save_backup::read_all(*save, message) : save_backup::read_main(g->layout->size, *save, message))) return false;
     if (job == Job::Load || job == Job::PutBack) {
         const bool load = job == Job::Load;
         Bytes other;
         if (load && shown_save) other = *shown_save;
-        if (!load) save_backup::read_previous(g->size, other);
+        if (!load) save_backup::read_previous(g->archive() ? 0 : g->layout->size, other);
         if (!read_info(*g, other).known) return message = "That save could not be read. Nothing was changed.", false;
         save_backup::requests.progress("Copying the Wii U save to the SD card...");
         if (!keep_copy(*g, *save)) return message = "No room for a copy on the SD card. Nothing was changed.", false;
@@ -209,23 +211,23 @@ bool begin(Job job, std::string &message) {
         return message = "Copy 3dssavesync's config.ini to SD:/3ds/3dssavesync/ first.", false;
     if (job == Job::Compare) {
         auto previous = std::make_shared<Bytes>();
-        if (!save_backup::read_previous(g->size, *previous)) previous->clear();
-        return start([g, save, previous, config](const Turn &turn) { run_compare(turn, *g, *save, *previous, config); }, message);
+        if (!save_backup::read_previous(g->archive() ? 0 : g->layout->size, *previous)) previous->clear();
+        return start([g = *g, save, previous, config](const Turn &turn) { run_compare(turn, g, *save, *previous, config); }, message);
     }
     const std::string chosen = job == Job::Replace ? shown_hash : "";
-    return start([g, save, config, chosen](const Turn &turn) { run_send(turn, *g, *save, config, chosen); }, message);
+    return start([g = *g, save, config, chosen](const Turn &turn) { run_send(turn, g, *save, config, chosen); }, message);
 }
 
 bool take_loaded(std::string &message, bool &replaced) {
     message.clear();
     replaced = false;
-    const Game *g = game(g_game.program_id);
+    const auto g = game(g_game.program_id);
     if (!g) return true;
     const std::string root = kernel::save_root();
     const auto flush = [] { save_dirty(); save_flush(true); return !save_pending(); };
     save_swap::Kind kind{};
     std::string hash;
-    switch (save_swap::apply(root, g->size, flush, kind, hash)) {
+    switch (g->archive() ? save_swap::apply_archive(root, flush, kind, hash) : save_swap::apply(root, g->layout->size, flush, kind, hash)) {
     case save_swap::Applied::None: return true;
     case save_swap::Applied::Kept: message = "The other save could not be used. The Wii U save was kept."; return true;
     case save_swap::Applied::Unsafe: message = "The save could not be put back. Copy it from the SD card before playing."; return false;
@@ -233,8 +235,8 @@ bool take_loaded(std::string &message, bool &replaced) {
     }
     replaced = true;
     // What the server and this console now have in common; after an old save is put back, nothing, so that the menu asks before it is sent
-    if (kind == save_swap::Kind::Server) write_base(base_file(key(g->id)), hash);
-    else write_base(base_file(key(g->id)), "");
+    if (kind == save_swap::Kind::Server) write_base(base_file(key(*g)), hash);
+    else write_base(base_file(key(*g)), "");
     message = kind == save_swap::Kind::Server ? "The server's save is in place." : "The previous Wii U save is back.";
     return true;
 }
