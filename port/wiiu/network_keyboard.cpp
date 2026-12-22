@@ -20,6 +20,7 @@ unsigned maximum=128;
 bool password,numpad;
 std::optional<swkbd::Request> guest_request;
 VPADStatus pad{};
+unsigned others_hold,others_trigger;  // the other controllers' buttons, as the GamePad's
 void *memory;
 FSClient *client;
 bool can_state,can_mute;  // what this swkbd.rpl has
@@ -69,7 +70,7 @@ static bool queue(const std::string &title,const std::string &value,unsigned len
     heading=title;original=value;maximum=std::min(512u,length);password=hidden;numpad=digits;
     if(guest)guest_request=*guest;
     else guest_request.reset();
-    requested=true;fallback=false;ok=false;pad={};
+    requested=true;fallback=false;ok=false;pad={};others_hold=others_trigger=0;
     return true;
 }
 void request(const std::string &title,const std::string &value,unsigned length,bool hidden,bool digits) {
@@ -79,6 +80,7 @@ bool request(const swkbd::Request &guest) {
     return queue(guest.hint,guest.initial,guest.max_len>0?guest.max_len:63,guest.password,guest.numpad,&guest);
 }
 void input(const VPADStatus &p){std::lock_guard lock(mutex);const auto trigger=pad.trigger;pad=p;pad.trigger|=trigger;}
+void controllers(unsigned hold,unsigned trigger){std::lock_guard lock(mutex);others_hold=hold;others_trigger|=trigger;}
 bool active(){std::lock_guard lock(mutex);return requested||opened||finished;}
 bool take(std::string &out,bool &accepted,bool guest){
     std::lock_guard lock(mutex);
@@ -134,9 +136,10 @@ bool draw(void (*target)(bool)){
         opened=true;
         if(guest_request)nn::swkbd::SetEnableOkButton(swkbd::confirmable(*guest_request,narrow(initial_text,maximum)));
     }
-    if(closing)pad={};  // the player is done
-    nn::swkbd::ControllerInfo info;info.vpad=&pad;
-    nn::swkbd::Calc(info);pad.trigger=0;
+    if(closing){pad={};others_hold=others_trigger=0;}  // the player is done
+    VPADStatus all=pad;all.hold|=others_hold;all.trigger|=others_trigger;
+    nn::swkbd::ControllerInfo info;info.vpad=&all;
+    nn::swkbd::Calc(info);pad.trigger=0;others_trigger=0;
     if(nn::swkbd::IsNeedCalcSubThreadFont())nn::swkbd::CalcSubThreadFont();
     if(nn::swkbd::IsNeedCalcSubThreadPredict())nn::swkbd::CalcSubThreadPredict();
     const auto show=[&]{

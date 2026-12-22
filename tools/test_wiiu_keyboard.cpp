@@ -75,7 +75,10 @@ bool AppearInputForm(const AppearArg &args) {
 }
 void SetEnableOkButton(bool enable) { enabled = enable; }
 bool DisappearInputForm() { ++dismissed; frames_closing = 1; state = State::FadeOut; return true; }
+u32 calc_hold, calc_trigger;
 void Calc(const ControllerInfo &info) {  // the fade out takes 20 frames, or never ends
+    calc_hold = info.vpad->hold;
+    calc_trigger = info.vpad->trigger;
     if (frames_closing) {
         assert(!info.vpad->trigger && !info.vpad->hold && !info.vpad->tpNormal.touched);
         if (++frames_closing == 20 && !stuck) state = State::Hidden;
@@ -123,6 +126,13 @@ int main() {
     press();
     assert(draw());
     assert(!enabled);
+
+    // without a GamePad, another controller's buttons reach the keyboard: a press once, a held button for as long as it is held
+    network_keyboard::controllers(VPAD_BUTTON_DOWN, VPAD_BUTTON_DOWN);
+    assert(draw() && nn::swkbd::calc_hold == VPAD_BUTTON_DOWN && nn::swkbd::calc_trigger == VPAD_BUTTON_DOWN);
+    assert(draw() && nn::swkbd::calc_hold == VPAD_BUTTON_DOWN && !nn::swkbd::calc_trigger);
+    network_keyboard::controllers(0, 0);
+    assert(draw() && !nn::swkbd::calc_hold);
 
     decision = Decision::cancel;
     assert(draw());

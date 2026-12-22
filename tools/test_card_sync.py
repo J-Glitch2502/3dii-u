@@ -22,6 +22,7 @@ def function(source, signature):
 frontend = (ROOT / 'port/wiiu/frontend_wiiu.cpp').read_text()
 code = r'''
 #undef NDEBUG
+#include <algorithm>
 #include <atomic>
 #include <cassert>
 #include <functional>
@@ -51,7 +52,7 @@ bool save_pending(bool include_in_flight = false) { return pending || (include_i
 }
 '''
 code += function(frontend, 'static void sync_card(') + '\n'
-code += function(frontend, 'static void let_card_catch_up(') + '\n'
+code += function(frontend, 'static bool let_card_catch_up(') + '\n'
 code += r'''
 int main() {
     sync_card(0);
@@ -78,7 +79,7 @@ int main() {
     save_hook = [&] { pending = ++attempts < 3; };
     sleep_hook = [] { sync_card(card_sync_requested.load()); };
     now = 0;
-    let_card_catch_up();
+    assert(let_card_catch_up());
     assert(attempts == 3 && now == 15 && timeouts == 0);
     assert(card_sync_completed == card_sync_requested);
 
@@ -91,6 +92,12 @@ int main() {
     now = 0;
     let_card_catch_up();
     assert(now == 30000 && timeouts == 2);
+    // Storage that never answered gets no second half minute at the end of closing; with nothing to save, no longer than before.
+    now = 0;
+    assert(!let_card_catch_up(3000) && now == 3000 && timeouts == 3);
+    in_flight = false;
+    now = 0;
+    assert(!let_card_catch_up() && now == 3000 && timeouts == 4);
     assert(card_sync_completed != card_sync_requested);
 }
 '''

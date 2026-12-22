@@ -12,6 +12,7 @@
 #include <coreinit/time.h>
 #include <coreinit/title.h>
 #include <coreinit/userconfig.h>
+#include <gx2/display.h>
 #include <gx2/event.h>
 #include <proc_ui/procui.h>
 #include <sysapp/launch.h>
@@ -194,7 +195,7 @@ static OSThread *spawn(OSThreadEntryPointFn fn, int core, int prio, u32 stack_si
     return t;
 }
 
-static volatile bool quitting, quit_complete, gpu_parked, audio_parked, gfx_may_close, gpu_done;
+static volatile bool quitting, gpu_parked, audio_parked, gfx_may_close, gpu_done;
 static OSEvent video_job, video_done;
 static OSMutex video_mutex;
 static void (*video_work)(void *);
@@ -256,6 +257,16 @@ static uint32_t on_release(void *) {
     return 0;
 }
 
+// Closing, step by step: each has its own time limit, and past it the watchdog ends the process. A step that never came back left the console
+// at a Wii U Menu that loads for ever, with holding the power button as the only way out (issues #18, #35, #254, #404, #429, #486).
+static const char *volatile quit_step;
+static std::atomic<OSTime> quit_limit{0};
+static void closing(const char *step, u32 seconds) {
+    quit_step = step;
+    quit_limit.store(OSGetSystemTime() + OSSecondsToTicks(seconds));
+    OSReport("[3dii-u quit] %s\n", step);
+}
+
 static uint32_t on_acquire(void *) {
     wiiu::camera_pause(false);
     foreground_back = true;
@@ -311,6 +322,14 @@ static void report_gpu_timing(OSTime begin) {
         count, elapsed, longest_gap, longest_pump);
     start = now;
     count = longest_gap = longest_pump = 0;
+}
+
+// WHB sizes and hands over the GamePad's picture for the mode the system is in as the game starts. With the GamePad off then, there was no
+// picture for it, and one switched on later showed scrambled memory (issue #97). One GamePad is always counted on, as Wii U games do.
+extern "C" GX2DrcRenderMode __real_GX2GetSystemDRCMode();
+extern "C" GX2DrcRenderMode __wrap_GX2GetSystemDRCMode() {
+    const GX2DrcRenderMode mode = __real_GX2GetSystemDRCMode();
+    return mode == GX2_DRC_RENDER_MODE_DISABLED ? GX2_DRC_RENDER_MODE_SINGLE : mode;
 }
 
 static int gpu_thread(int, void *) {
@@ -783,6 +802,11 @@ static int hid_thread(int, void *) {
             buttons |= map_pro(hold, z_too);
             if (std::fabs(pro_x[i]) + std::fabs(pro_y[i]) > std::fabs(sx) + std::fabs(sy)) sx = pro_x[i], sy = pro_y[i];
         }
+        {   // the Wii U's keyboard reads the GamePad alone: without one nobody could type on it, or close it
+            u32 others = 0;
+            for (const u32 h : pro_hold) others |= pro_as_gamepad(h);
+            wiiu::network_keyboard::controllers(others, presses);
+        }
         if (!pointed) wiiu::pointer_to_bottom(false, 0, 0, touch_x, touch_y);  // no cursor
         remote_touching = remote_touch;
         if (remote_touch) touch = true, tx = touch_x, ty = touch_y;
@@ -1087,7 +1111,11 @@ static int watchdog_thread(int, void *) {
             crash_pending = false;
             return 0;
         }
-        if (quit_complete) return 0;
+        if (const OSTime limit = quit_limit.load()) {  // closing: nothing below applies any more
+            if (OSGetSystemTime() < limit) continue;
+            OSReport("[3dii-u quit] stuck at: %s. Ending the process\n", quit_step);
+            _Exit(0);
+        }
         if (home_slow) {
             home_slow = false;
             LOG("[home] the GPU thread still hasn't stopped\n");
@@ -1334,14 +1362,15 @@ static int recovery_thread(int, void*) {
 
 // the last of the saves and what led up to the end are still in memory: give the card thread a moment, but the screen comes first. A save the game made that isn't
 // in storage yet gets as long as it takes, up to 30 s: the game showed the player it saved.
-static void let_card_catch_up() {
-    const u32 ms = wiiu::save_pending(true) ? 30000 : 3000;
+static bool let_card_catch_up(u32 longest = 30000) {
+    const u32 ms = wiiu::save_pending(true) ? longest : std::min(longest, 3000u);
     const u32 request = card_sync_requested.fetch_add(1, std::memory_order_acq_rel) + 1;
     for (const OSTime until = OSGetSystemTime() + OSMillisecondsToTicks(ms);
          card_sync_completed.load(std::memory_order_acquire) != request && OSGetSystemTime() < until;)
         OSSleepTicks(OSMillisecondsToTicks(5));
-    if (card_sync_completed.load(std::memory_order_acquire) != request)
-        OSReport("[3dii-u quit] storage sync %u timed out after %u ms; pending saves: %s\n", request, ms, wiiu::save_pending(true) ? "yes" : "no");
+    if (card_sync_completed.load(std::memory_order_acquire) == request) return true;
+    OSReport("[3dii-u quit] storage sync %u timed out after %u ms; pending saves: %s\n", request, ms, wiiu::save_pending(true) ? "yes" : "no");
+    return false;
 }
 
 // Whether what a database slot held, as a 3DS game would read it, is a Mii: a name of printable characters, an author's name of them, the
@@ -1498,11 +1527,18 @@ void frontend_run() {
             if (quiet == 4) want_dump = true;
         }
     }
+    closing("the file readers", 10);
     kernel::shutdown_romfs_workers();
+    closing("the network", 10);
     kernel::shutdown_room_uds();
+    // The saves first: what the game was stuck on is written by the same thread, and waits for locks a stuck game may hold for ever. With
+    // that first, a save not yet in storage was lost behind it, and closing took both waits below in full, over a minute.
+    closing("the saves", 40);
+    const bool saved = let_card_catch_up();
+    closing("the threads' report", 10);
     want_hang_dump = 1;  // a player who shuts down a frozen game shows what it was stuck on
     for (int i = 0; i < 100 && want_hang_dump; i++) OSSleepTicks(OSMillisecondsToTicks(10));
-    let_card_catch_up();
+    closing("the graphics", 15);
     wiiu::profile_stop();
     quitting = true;
     gfx_may_close = true;
@@ -1511,11 +1547,13 @@ void frontend_run() {
     for (int i = 0; i < 1000 && !gpu_done; i++) OSSleepTicks(OSMillisecondsToTicks(2));
     if (gpu_done) OSJoinThread(gpu, nullptr);
 #ifdef RECOMP_RESUMABLE
+    closing("the save state", 60);
     checkpoint::finish_pending_write();
 #endif
     // The sound system is always shut down before the game goes: left running, its voices play from memory the system is about to take back, and
     // the Wii U Menu hangs as it starts (testers' NSMB2 and 3D Land, 2026-11-09). The audio thread used to get 100 ms to stop, and a late one
     // meant no shutdown at all, with nothing logged. A busy game's can be late, so it gets 2 s, and the shutdown happens either way.
+    closing("the sound", 10);
     const OSTime audio_asked = OSGetSystemTime();
     for (int i = 0; i < 1000 && !audio_parked; i++) OSSleepTicks(OSMillisecondsToTicks(2));
     LOG("[quit] audio thread %s after %d ms\n", audio_parked ? "stopped" : "still running", (int)OSTicksToMilliseconds(OSGetSystemTime() - audio_asked));
@@ -1524,10 +1562,12 @@ void frontend_run() {
     LOG("[quit] sound system shut down\n");
     // The storage worker owns all final I/O too: a plugin or device stalled in
     // a filesystem call must not turn the earlier bounded wait into a hang.
-    OSReport("[3dii-u quit] requesting final storage sync\n");
-    let_card_catch_up();
-    OSReport("[3dii-u quit] returning from frontend\n");
-    quit_complete = true;
+    closing("the last of the storage", 40);
+    let_card_catch_up(saved ? 30000 : 3000);  // storage that didn't answer in all that time won't now
+}
+
+static void sleep_for_good() {
+    for (;;) OSSleepTicks(OSSecondsToTicks(1));
 }
 
 // a crash shows what happened on the screen, so it can be reported: the addresses can be looked up against build/game.nm
@@ -1543,9 +1583,12 @@ static BOOL on_exception(OSContext *ctx, const char *what) {
             if ((uintptr_t)b2 > 0x10000000 && (uintptr_t)b2 < 0x50000000) lr2 = b2[1];
         }
     }
-    // the process is closing: threads that can't be stopped trip over what's been freed, and nothing is lost
-    if (quitting)
-        for (;;) OSYieldThread();
+    // the process is closing: threads that can't be stopped trip over what's been freed, and nothing is lost. Such a thread goes to sleep, as
+    // the GPU's below goes on elsewhere: kept in here, it held its core, and closing waited for that core for ever.
+    if (quitting) {
+        ctx->srr0 = (u32)sleep_for_good;
+        return TRUE;
+    }
     // the same when the HOME Menu took GX2 from a GPU thread on_release couldn't stop in time: it just waits for the game to come back
     if (kernel::gx_hold && OSGetCurrentThread() == host_threads[1]) {
         ctx->srr0 = (u32)gpu_trip;
@@ -1762,9 +1805,9 @@ int main(int argc, char **argv) {
     kernel::start(bi);
     stage("game started");
     frontend_run();
-    OSReport("[3dii-u quit] entering WHBProcShutdown\n");
+    closing("the system libraries", 10);
     WHBProcShutdown();
-    OSReport("[3dii-u quit] WHBProcShutdown complete; exiting process\n");
+    closing("the process", route_quit ? 3600 : 10);
     if (route_quit) OSExitThread(0);  // Cemu 2.6 spins in process exit, which prevents the runner from closing it.
     _exit(0);
     return 0;
