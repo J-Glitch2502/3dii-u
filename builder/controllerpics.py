@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The controllers' pictures for the options menu's Buttons page (port/wiiu/overlay_controllers.h): Nintendo's own from the player's copy of a
-game that has them, else our own drawings, made here. Nothing of Nintendo's is in the Builder.
+game that has them, else our own drawings (port/wiiu/controllers). Nothing of Nintendo's is in the Builder.
 
 The best there is, for each controller:
 - Super Smash Bros. for Wii U: all six, from its button settings (data/ui/lumen/option_button);
@@ -12,7 +12,6 @@ Each is 588x456, what the page gives it on a 1280x720 TV, with every button wher
   python builder/controllerpics.py <folder out> [Smash's content folder]"""
 import hashlib
 import html
-import math
 import os
 import re
 import shutil
@@ -23,12 +22,14 @@ import zlib
 import miipicker
 import vcmenu
 
+ROOT = os.environ.get('THREEDII_ROOT') or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # as pipeline.py finds it
 VERSION = 1
 PLACE = 232, 100  # the picture's corner in the menu's 854x480
 SCALE = 1.5
 W, H = 588, 456
 NAMES = ('gamepad', 'pro', 'gamecube', 'nunchuk', 'sideways', 'classic')  # button_map.h's Kind
 SMASH = '(00050000)?(10144f00|10145000|10110e00)'  # its title: America, Europe, Japan
+DRAWINGS = os.path.join(ROOT, 'port', 'wiiu', 'controllers')
 BUTTONS = 'data/ui/lumen/option_button/'
 
 
@@ -183,224 +184,28 @@ def from_vc_menu(folder):
 VC_TOP, VC_FRONT = (257, 100, 338, 80), (238, 179, 376, 207)
 
 
-# ---------------------------------------------------------------- our own drawings, white with black lines as the console's own help has them
+# ---------------------------------------------------------------- our own drawings (tools/draw_controllers.py makes them)
 
-class Pen:
-    """drawn four times as large, in the menu's own coordinates"""
-    LINE, GREY = (17, 17, 17, 255), (140, 140, 140, 255)
-
-    def __init__(self):
-        from PIL import Image, ImageDraw
-        self.k = SCALE * 4
-        self.im = Image.new('RGBA', (W * 4, H * 4))
-        self.d = ImageDraw.Draw(self.im)
-
-    def at(self, x, y):
-        return (x - PLACE[0]) * self.k, (y - PLACE[1]) * self.k
-
-    def shape(self, points, fill=(255, 255, 255, 255), line=LINE, wide=2.6):
-        p = [self.at(*q) for q in points]
-        self.d.polygon(p, fill=fill)
-        if line:
-            self.d.line(p + p[:2], fill=line, width=round(wide * self.k), joint='curve')
-
-    def line(self, points, colour=LINE, wide=1.3):
-        self.d.line([self.at(*q) for q in points], fill=colour, width=round(wide * self.k), joint='curve')
-
-    def disk(self, x, y, r, fill=(255, 255, 255, 255), line=LINE, wide=1.5):
-        (x0, y0), (x1, y1) = self.at(x - r, y - r), self.at(x + r, y + r)
-        self.d.ellipse((x0, y0, x1, y1), fill=fill, outline=line, width=round(wide * self.k) if line else 0)
-
-    def box(self, x, y, w, h, r, turned=0, **how):  # x, y: its middle
-        c, s, out = math.cos(math.radians(turned)), math.sin(math.radians(turned)), []
-        r = min(r, w / 2, h / 2)
-        for cx, cy, start in ((w / 2 - r, h / 2 - r, 0), (r - w / 2, h / 2 - r, 90), (r - w / 2, r - h / 2, 180), (w / 2 - r, r - h / 2, 270)):
-            for a in range(start, start + 91, 6):
-                px, py = cx + r * math.cos(math.radians(a)), cy + r * math.sin(math.radians(a))
-                out.append((x + px * c - py * s, y + px * s + py * c))
-        self.shape(out, **how)
-
-    def curve(self, start, *parts, **how):  # cubic Béziers from one to the next: (x1, y1, x2, y2, x, y)
-        out = [start]
-        for x1, y1, x2, y2, x, y in parts:
-            (x0, y0) = out[-1]
-            for i in range(1, 25):
-                t = i / 24
-                a, b, c, e = (1 - t) ** 3, 3 * t * (1 - t) ** 2, 3 * t * t * (1 - t), t ** 3
-                out.append((a * x0 + b * x1 + c * x2 + e * x, a * y0 + b * y1 + c * y2 + e * y))
-        if how.pop('open', False):
-            self.line(out, **how)
-        else:
-            self.shape(out[:-1] if out[-1] == out[0] else out, **how)
-
-    def text(self, s, x, y, size, colour=GREY):
-        from PIL import ImageFont
-        self.d.text(self.at(x, y), s, font=ImageFont.load_default(size * self.k), fill=colour, anchor='mm')
-
-    def button(self, s, x, y, r, **how):
-        self.disk(x, y, r, **how)
-        if s in '+-':
-            self.line(((x - r * .45, y), (x + r * .45, y)), self.GREY, 1.4)
-            if s == '+':
-                self.line(((x, y - r * .45), (x, y + r * .45)), self.GREY, 1.4)
-        else:
-            self.text(s, x, y, r * 1.15)
-
-    def cross(self, x, y, reach):  # the D-pad
-        a, b = reach, reach * .34
-        self.shape([(x + p, y + q) for p, q in ((-b, -a), (b, -a), (b, -b), (a, -b), (a, b), (b, b), (b, a), (-b, a), (-b, b), (-a, b), (-a, -b), (-b, -b))], wide=1.6)
-
-    def stick(self, x, y, r):
-        self.disk(x, y, r, wide=1.8)
-        self.disk(x, y, r * .72, wide=1.3)
-
-    def done(self):
-        from PIL import Image
-        return self.im.resize((W, H), Image.LANCZOS)
-
-
-def turned_about(points, dx, sx, sy, y0):
-    """a body drawn for one place, stretched to another"""
-    return [tuple((v - 427) * sx + 427 + dx if i % 2 == 0 else (v - y0) * sy + y0 for i, v in enumerate(p)) for p in points]
+def drawing(name):
+    return os.path.join(DRAWINGS, name + '.png')
 
 
 def own():
+    from PIL import Image
     out = {}
-    p = Pen()  # the GamePad from above, then its front
-    p.box(294, 130, 36, 44, 9)
-    p.box(558, 130, 36, 44, 9)
-    p.box(426, 141, 318, 58, 20)
-    p.line(((272, 158), (580, 158)), wide=1)
-    for x, z, s in ((293.1, 'ZL', 'L'), (559, 'ZR', 'R')):
-        p.box(x, 122.5, 28, 13, 5, wide=1.4)
-        p.box(x + (1.9 if s == 'L' else -1.3), 142.1, 24, 19, 5, wide=1.4)
-        p.text(z, x, 122.5, 8)
-        p.text(s, x + (1.9 if s == 'L' else -1.3), 142.1, 10)
-    p.box(426, 283, 372, 194, 66)
-    p.box(426, 202, 102, 11, 5, fill=(74, 70, 68, 255), wide=1)
-    p.box(426, 283, 210, 122, 4, wide=1.6)
-    p.box(426, 283, 202, 114, 1, fill=(90, 90, 90, 255), wide=1)
-    p.stick(274, 230, 14)
-    p.stick(578, 230, 14)
-    p.cross(289.5, 273.5, 16)
-    for s, x, y, r in (('X', 565.5, 260, 7.4), ('A', 581.2, 274.2, 7.4), ('B', 565.5, 289.2, 7.4), ('Y', 549, 274.2, 7.4), ('+', 549, 311.8, 5.2), ('-', 549, 330.5, 5.2)):
-        p.button(s, x, y, r, wide=1.2)
-    p.disk(426, 361, 6.5, wide=1.2)
-    out['gamepad'] = p.done()
-
-    p = Pen()  # the Pro Controller
-    for x, a, z, s, lx in ((324.2, -8, 'ZL', 'L', 322.1), (525.8, 8, 'ZR', 'R', 529.3)):
-        p.box(x, 119, 32, 22, 6, a)
-        p.text(z, x, 117, 8)
-        p.box(lx, 134, 66, 18, 7, a, wide=2)
-    body = [(427, 144.1), (459.8, 144.1, 477.8, 140, 494.2, 130.2), (507.4, 122, 530.3, 122, 545.1, 133.5), (564.8, 149.9, 574.6, 176.1, 582.8, 208.9),
-            (592.6, 248.3, 600.8, 290.9, 601.7, 323.7), (602.5, 354.9, 579.5, 363.1, 559.8, 350), (538.5, 333.6, 527, 288.5, 491, 288.5), (468, 288.5, 451.6, 288.5, 427, 288.5)]
-    left = [(402.4, 288.5, 386, 288.5, 363, 288.5), (327, 288.5, 315.5, 333.6, 294.2, 350), (274.5, 363.1, 251.5, 354.9, 252.3, 323.7),
-            (253.2, 290.9, 261.4, 248.3, 271.2, 208.9), (279.4, 176.1, 289.2, 149.9, 308.9, 133.5), (323.7, 122, 346.6, 122, 359.8, 130.2), (376.2, 140, 394.2, 144.1, 427, 144.1)]
-    # over the L and R, whose upper halves show
-    p.curve(*turned_about(body + left, 0, 1.04, 1.06, 100))
-    p.stick(317, 196, 23)
-    p.stick(533, 196, 23)
-    p.cross(357.8, 252.4, 27)
-    for s, x, y in (('X', 492.2, 230.7), ('A', 518.1, 255.2), ('B', 492.2, 278.3), ('Y', 467, 253.8)):
-        p.button(s, x, y, 11.8)
-    p.button('-', 394.9, 210.4, 8)
-    p.button('+', 455.1, 210.4, 8)
-    p.disk(425, 210.4, 7.5, wide=1.2)
-    p.disk(425, 253, 6, line=(210, 40, 40, 255))
-    p.text('L', 322, 131, 8)
-    p.text('R', 529, 131, 8)
-    out['pro'] = p.done()
-
-    p = Pen()  # the GameCube's
-    p.curve((427, 128), (427, 100, 470, 96, 470, 128), open=True, wide=6)
-    p.box(306.9, 160.9, 56, 40, 14, -24)
-    p.box(544.5, 160, 56, 40, 14, 22)
-    p.box(549, 172, 66, 24, 8, 24, fill=(120, 112, 190, 255), wide=2)
-    body = [(427, 124), (469.8, 124, 503, 127.8, 529.1, 137.3), (564.8, 149.7, 587.5, 176.2, 593.2, 219), (598, 261.8, 601.8, 304.5, 601.8, 337.8), (601.8, 371, 588.5, 384.3, 575.2, 382.9),
-            (561, 380.5, 554.3, 361.5, 532.5, 295), (527.7, 323.5, 507.8, 333, 484.9, 333), (460.2, 333, 443.1, 314, 443.1, 291.2), (443.1, 266.5, 455.5, 252.2, 462.1, 238),
-            (450.8, 237.1, 438.4, 236.1, 427, 236.1), (415.6, 236.1, 403.2, 237.1, 391.9, 238), (398.5, 252.2, 410.9, 266.5, 410.9, 291.2), (410.9, 314, 393.8, 333, 369.1, 333),
-            (346.2, 333, 326.3, 323.5, 321.6, 295), (299.7, 361.5, 293.1, 380.5, 278.8, 382.9), (265.5, 384.3, 252.2, 371, 252.2, 337.8), (252.2, 304.5, 256, 261.8, 260.8, 219),
-            (266.5, 176.2, 289.2, 149.7, 324.9, 137.3), (351, 127.8, 384.2, 124, 427, 124)]
-    p.curve(*turned_about(body, 0, 1.02, .93, 420), fill=(232, 230, 243, 255))
-    p.disk(317, 241, 42, fill=(243, 242, 249, 255), wide=1.2)
-    p.disk(538, 235, 56, fill=(243, 242, 249, 255), wide=1.2)
-    p.stick(317, 241, 23)
-    p.cross(368.8, 317.8, 24)
-    p.disk(485.7, 317, 24, fill=(255, 222, 96, 255), wide=1.8)
-    p.disk(485.7, 317, 15, fill=(255, 222, 96, 255), wide=1.2)
-    p.text('C', 485.7, 317, 14, (138, 106, 0, 255))
-    p.button('Y', 528, 202.6, 13)
-    p.button('X', 576.9, 230, 13)
-    p.disk(538, 240.1, 21, fill=(92, 195, 138, 255))
-    p.text('A', 538, 240.1, 20, (255, 255, 255, 255))
-    p.disk(496.3, 260.2, 13.6, fill=(240, 104, 92, 255))
-    p.text('B', 496.3, 260.2, 14, (255, 255, 255, 255))
-    p.disk(427.2, 236.5, 7)
-    p.text('L', 300, 157, 14)
-    p.text('Z', 570, 172, 11, (255, 255, 255, 255))
-    out['gamecube'] = p.done()
-
-    p = Pen()  # the Wii Remote with a Nunchuk
-    cord = (372, 282), (372, 440, 505, 420, 486, 350), (478, 330, 400, 330, 392, 362), (388, 400, 486, 402, 491, 330)
-    p.curve(*cord, open=True, wide=6)
-    p.curve(*cord, open=True, wide=3, colour=(255, 255, 255, 255))
-    p.box(345, 141.9, 14, 15, 5, 8)
-    p.box(341, 158, 14, 22, 5, 8)
-    p.curve((372, 124), (394, 124, 402, 140, 401, 166), (399, 215, 396, 250, 390, 272), (384, 288, 364, 288, 360, 272), (351, 250, 342, 200, 343, 160), (344, 136, 352, 124, 372, 124))
-    p.stick(378, 153, 13)
-    p.box(511, 156.5, 10, 24, 4, wide=1.8)
-    p.box(491, 306, 22, 24, 3, wide=1.8)
-    p.box(484, 202, 48, 196, 9)
-    p.cross(476.7, 136.4, 10.5)
-    p.button('A', 477.4, 165.1, 7)
-    p.button('-', 468.8, 195.6, 4.3, wide=1)
-    p.disk(477, 197, 3, wide=1)
-    p.button('+', 485.3, 198.6, 4.3, wide=1)
-    p.button('1', 477.4, 246.2, 5.5, wide=1.2)
-    p.button('2', 477.4, 262, 5.5, wide=1.2)
-    for i in range(12):
-        p.disk(472 + i % 3 * 5, 212 + i // 3 * 5, 1, fill=p.GREY, line=None)
-    p.disk(468, 114, 3, line=(210, 40, 40, 255), wide=1.2)
-    p.line(((500, 108), (500, 296)), p.GREY, 1)
-    out['nunchuk'] = p.done()
-
-    p = Pen()  # and alone, held sideways
-    p.box(339.7, 264, 34, 22, 6, wide=2)
-    p.box(427, 226, 376, 78, 11)
-    p.line(((241, 229), (613, 229)), p.GREY, 1)
-    p.cross(302.2, 203, 21)
-    p.button('A', 356.2, 203, 11)
-    p.button('-', 416.7, 215.3, 6.4, wide=1.2)
-    p.disk(416.7, 203, 4, wide=1)
-    p.button('+', 416.7, 191.5, 6.4, wide=1.2)
-    p.button('1', 510.3, 203, 9)
-    p.button('2', 542.7, 203, 9)
-    for i in range(15):
-        p.disk(444 + i % 5 * 7, 196 + i // 5 * 7, 1.4, fill=p.GREY, line=None)
-    p.disk(256, 215, 4.5, line=(210, 40, 40, 255), wide=1.4)
-    p.text('B', 339.7, 270, 8)
-    out['sideways'] = p.done()
-
-    p = Pen()  # the Classic Controller
-    p.box(315.7, 154, 72, 26, 9, -11)
-    p.box(536.9, 154, 72, 26, 9, 11)
-    p.box(382.2, 148, 30, 22, 5)
-    p.box(471.8, 148, 30, 22, 5)
-    p.box(427, 330, 10, 22, 2)
-    p.box(427, 238, 372, 166, 80)
-    for s, x, y in (('L', 315.7, 151), ('R', 536.9, 151), ('ZL', 382.2, 145), ('ZR', 471.8, 145)):
-        p.text(s, x, y, 9)
-    p.stick(379, 278, 22)
-    p.stick(475, 278, 22)
-    p.cross(314.3, 223.5, 31)
-    for s, x, y in (('x', 540.4, 201.1), ('a', 574.7, 224.9), ('b', 537.6, 248.7), ('y', 504, 225.6)):
-        p.button(s, x, y, 13)
-    p.button('-', 400.4, 224.9, 8)
-    p.button('+', 454.3, 224.9, 8)
-    p.disk(427.3, 224.9, 7, wide=1.2)
-    out['classic'] = p.done()
+    for name in NAMES:
+        with Image.open(drawing(name)) as im:
+            out[name] = im.convert('RGBA')
     return out
+
+
+def drawings():
+    """which drawings these are, to make the pack again after a change to one"""
+    told = hashlib.sha1()
+    for name in NAMES:
+        with open(drawing(name), 'rb') as f:
+            told.update(f.read())
+    return told.hexdigest()
 
 
 # ---------------------------------------------------------------- the pack
@@ -485,6 +290,8 @@ def pack(out, content=None, vc_menu=None, log=print):
     vc_file = os.path.join(vc_menu, 'tex', 'images__vcmenus_nus.tex') if vc_menu else ''
     if not content and os.path.isfile(vc_file):
         source += f'vc {os.path.getsize(vc_file)} {int(os.path.getmtime(vc_file))}\n'
+    if not content:
+        source += f'ours {drawings()}\n'
     if current(out, source) or not content and made_from_smash(out):
         return
     pictures, whose = {}, 'our own drawings'
