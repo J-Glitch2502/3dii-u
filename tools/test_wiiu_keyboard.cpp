@@ -58,17 +58,29 @@ FSStatus FSDelClient(FSClient *, FSErrorFlag) { return FS_STATUS_OK; }
 BOOL GX2DrawDone() { return true; }
 
 namespace nn::swkbd {
+static State state;
+static int frames_closing, destroyed;
+static bool stuck;
 uint32_t GetWorkMemorySize(uint32_t) { return 64; }
 bool Create(const CreateArg &) { return true; }
-void Destroy() {}
+void Destroy() { assert(state == State::Hidden || frames_closing > 100); ++destroyed; }
+State GetStateInputForm() { return state; }
+void MuteAllSound(bool) {}
 bool AppearInputForm(const AppearArg &args) {
     input_text = args.inputFormArg.initialText;
     enabled = true;
+    state = State::Visible;
+    frames_closing = 0;
     return true;
 }
 void SetEnableOkButton(bool enable) { enabled = enable; }
-bool DisappearInputForm() { ++dismissed; return true; }
-void Calc(const ControllerInfo &) {}
+bool DisappearInputForm() { ++dismissed; frames_closing = 1; state = State::FadeOut; return true; }
+void Calc(const ControllerInfo &info) {  // the fade out takes 20 frames, or never ends
+    if (frames_closing) {
+        assert(!info.vpad->trigger && !info.vpad->hold && !info.vpad->tpNormal.touched);
+        if (++frames_closing == 20 && !stuck) state = State::Hidden;
+    }
+}
 bool IsNeedCalcSubThreadFont() { return false; }
 bool IsNeedCalcSubThreadPredict() { return false; }
 void CalcSubThreadFont() {}
@@ -82,6 +94,26 @@ void DrawDRC() {}
 
 using namespace wiiu;
 
+// a frame, and when the player was done in it the frames of the keyboard's fade: no reply before it is gone
+static bool draw() {
+    const int before = dismissed, gone = nn::swkbd::destroyed;
+    const bool shown = network_keyboard::draw();
+    int frames = 0;
+    if (dismissed != before) {
+        VPADStatus held{};
+        held.hold = held.trigger = VPAD_BUTTON_A;
+        for (; nn::swkbd::destroyed == gone; ++frames) {
+            std::string early;
+            bool accepted;
+            assert(frames < 200 && network_keyboard::active() && !network_keyboard::take(early, accepted) && !network_keyboard::take(early, accepted, true));
+            network_keyboard::input(held);
+            assert(network_keyboard::draw());
+        }
+        assert(frames >= 15 && nn::swkbd::destroyed == gone + 1);
+    }
+    return shown;
+}
+
 static void press(u32 button = 0) { keyboard_input(button, false, 0, 0); }
 static void touch(u16 x, u16 y) { keyboard_input(0, true, x, y); }
 
@@ -89,24 +121,24 @@ int main() {
     guest.valid = 1;
     waiting = true;
     press();
-    assert(network_keyboard::draw());
+    assert(draw());
     assert(!enabled);
 
     decision = Decision::cancel;
-    assert(network_keyboard::draw());
+    assert(draw());
     press();
     assert(waiting && keyboard_open() && !replies && !dismissed);
 
     decision = Decision::ok;
-    assert(network_keyboard::draw());
+    assert(draw());
     press();
     assert(waiting && !replies && !dismissed);
 
     input_text = u"Link";
     decision = Decision::none;
-    assert(network_keyboard::draw() && enabled && waiting);
+    assert(draw() && enabled && waiting);
     decision = Decision::ok;
-    assert(network_keyboard::draw());
+    assert(draw());
     assert(network_keyboard::active() && dismissed == 1);
     std::string text;
     bool accepted;
@@ -119,7 +151,7 @@ int main() {
     decision = Decision::cancel;
     waiting = true;
     press();
-    assert(network_keyboard::draw());
+    assert(draw());
     press();
     assert(!guest_ok && guest_text.empty() && replies == 2);
 
@@ -131,16 +163,16 @@ int main() {
     waiting = true;
     decision = Decision::none;
     press();
-    assert(network_keyboard::draw());
+    assert(draw());
     decision = Decision::ok;
     for (const auto *invalid : {u"a@", u"a\\", u"x", u"\U0001F600a"}) {
         input_text = invalid;
-        assert(network_keyboard::draw());
+        assert(draw());
         press();
         assert(waiting && !enabled && dismissed == 2 && replies == 2);
     }
     input_text = u"\U0001F600";
-    assert(network_keyboard::draw());
+    assert(draw());
     press();
     assert(!waiting && guest_ok && guest_text == "\xf0\x9f\x98\x80" && replies == 3);
 
@@ -153,7 +185,7 @@ int main() {
     guest.valid = 1;
     waiting = true;
     press();
-    assert(!network_keyboard::draw() && network_keyboard::fallback_pending());
+    assert(!draw() && network_keyboard::fallback_pending());
     press();
     press(VPAD_BUTTON_PLUS);  // Initial text still fails the game's percent filter.
     touch(556, 400);        // The game's single OK button also disables Cancel in the fallback.
@@ -174,7 +206,7 @@ int main() {
     guest.valid = 4;
     waiting = true;
     press();
-    assert(!network_keyboard::draw() && network_keyboard::fallback_pending());
+    assert(!draw() && network_keyboard::fallback_pending());
     press();
     assert(kb_visible_text(kb_text, false) == tail);
     assert(kb_visible_text(kb_text, true) == std::string(64, '*'));
@@ -184,16 +216,17 @@ int main() {
 
     network_keyboard::request("Room", "", 16);
     decision = Decision::ok;
-    assert(network_keyboard::draw());
+    assert(draw());
     assert(network_keyboard::take(text, accepted) && accepted && text.empty());
+    nn::swkbd::stuck = true;  // a fade that never ends is not waited for for ever
     network_keyboard::request("Room", "", 16);
     decision = Decision::cancel;
-    assert(network_keyboard::draw());
+    assert(draw());
     assert(network_keyboard::take(text, accepted) && !accepted && text.empty());
 
     cemu = true;
     network_keyboard::request("Room", "keep", 16);
-    assert(!network_keyboard::draw() && network_keyboard::fallback_pending());
+    assert(!draw() && network_keyboard::fallback_pending());
     press();
     press(VPAD_BUTTON_B);
     assert(network_keyboard::take(text, accepted) && !accepted && text.empty());
@@ -206,7 +239,7 @@ int main() {
     press();  // The network menu started its request earlier in this input frame.
     assert(!keyboard_open() && waiting);
     assert(!network_keyboard::request(guest));
-    assert(!network_keyboard::draw() && network_keyboard::fallback_pending());
+    assert(!draw() && network_keyboard::fallback_pending());
     press();
     press(VPAD_BUTTON_PLUS);
     assert(waiting && replies == 5);
@@ -216,7 +249,7 @@ int main() {
     assert(!network_keyboard::take(text, accepted, true));
     assert(network_keyboard::take(text, accepted) && accepted && text == "keep");
     press();
-    assert(!network_keyboard::draw() && network_keyboard::fallback_pending());
+    assert(!draw() && network_keyboard::fallback_pending());
     press();
     press(VPAD_BUTTON_PLUS);
     press();

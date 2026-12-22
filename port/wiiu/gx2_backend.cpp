@@ -7014,11 +7014,22 @@ void keyboard_input(u32 pressed, bool touch_began, u16 x, u16 y) {
     if (choice) {if(kb_network){kb_network=false;network_keyboard::fallback_finish(result,choice>0);}else swkbd::finish(result,choice>0);}
 }
 
-// the TV's or the GamePad's buffer, cleared to the keyboard's blue, for the Wii U's keyboard to draw on
+// the TV's or the GamePad's buffer, cleared to the keyboard's blue, for the Wii U's keyboard to draw on. With a GPU state of its own: what
+// it sets would otherwise stay in the game's, pointing at shaders that are freed with the keyboard. (The caller goes back to the game's.)
 static void native_keyboard_target(bool tv) {
+    static GX2ContextState *own;
     GX2ColorBuffer *cb = tv ? tv_cb : drc_cb;
     GX2ClearColor(cb, 0.11f, 0.17f, 0.35f, 1);
-    restore_context();
+    if (own) {
+        GX2SetContextState(own);
+        shader_mode();
+    } else if ((own = (GX2ContextState *)gpu_memalign(GX2_CONTEXT_STATE_ALIGNMENT, sizeof(GX2ContextState)))) {
+        GX2SetupContextStateEx(own, TRUE);
+        GX2SetContextState(own);
+        shader_mode();
+    } else {
+        restore_context();
+    }
     GX2SetColorBuffer(cb, GX2_RENDER_TARGET_0);
     GX2SetViewport(0, 0, (float)cb->surface.width, (float)cb->surface.height, 0, 1);
     GX2SetScissor(0, 0, cb->surface.width, cb->surface.height);
@@ -7626,7 +7637,7 @@ void gfx_pump(bool quiet) {
     if (menu_is_open) {
         draw_menu();
         if(network_menu::active() && network_keyboard::active()) {
-            if(!network_keyboard::draw()) draw_keyboard();
+            if(!network_keyboard::draw(native_keyboard_target)) draw_keyboard();
             restore_context();
         }
         screen_fresh = true;

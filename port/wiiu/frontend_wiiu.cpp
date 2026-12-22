@@ -666,7 +666,9 @@ static int hid_thread(int, void *) {
             pad_held = st.hold;
             pad_rx = st.rightStick.x;
             pad_ry = st.rightStick.y;
-            wiiu::network_keyboard::input(st);
+            VPADStatus calibrated = st;  // the Wii U's keyboard takes touches in screen coordinates
+            VPADGetTPCalibratedPoint(VPAD_CHAN_0, &calibrated.tpNormal, &st.tpNormal);
+            wiiu::network_keyboard::input(calibrated);
             network_ry = st.rightStick.y;
             presses |= st.trigger;
             toggle_menu = overlay_pressed(st.trigger, st.hold);

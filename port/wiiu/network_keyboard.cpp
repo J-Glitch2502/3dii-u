@@ -22,10 +22,14 @@ std::optional<swkbd::Request> guest_request;
 VPADStatus pad{};
 void *memory;
 FSClient *client;
+bool can_state,can_mute;  // what this swkbd.rpl has
+unsigned closing;  // frames since the player was done, while the keyboard fades out
+constexpr unsigned CLOSE_LEAST=15,CLOSE_MOST=120;
 char16_t initial_text[513]{};
 void release_native() {
+    // Destroy unloads swkbd.rpl and its memory goes back to the heap, so nothing may still draw or play from them
     if(native_created){GX2DrawDone();nn::swkbd::Destroy();}
-    native_created=false;
+    native_created=false;closing=0;
     if(client){FSDelClient(client,FS_ERROR_FLAG_NONE);free(client);client=nullptr;}
     free(memory);memory=nullptr;
 }
@@ -97,6 +101,10 @@ bool draw(void (*target)(bool)){
         OSDynLoad_Module module{};void *entry=nullptr;
         if(wiiu::debug_flag("cemu") || OSDynLoad_Acquire("swkbd.rpl",&module)!=OS_DYNLOAD_OK){wiiu::log_soon=true;LOG("[keyboard] no swkbd.rpl: the overlay\n");fallback=opened=true;return false;}
         const bool available=OSDynLoad_FindExport(module,OS_DYNLOAD_EXPORT_FUNC,"SwkbdCreate__3RplFPUcQ3_2nn5swkbd10RegionTypeUiP8FSClient",&entry)==OS_DYNLOAD_OK&&entry;
+        void *other=nullptr;
+        can_state=OSDynLoad_FindExport(module,OS_DYNLOAD_EXPORT_FUNC,"SwkbdGetStateInputForm__3RplFv",&other)==OS_DYNLOAD_OK&&other;
+        other=nullptr;
+        can_mute=OSDynLoad_FindExport(module,OS_DYNLOAD_EXPORT_FUNC,"SwkbdMuteAllSound__3RplFb",&other)==OS_DYNLOAD_OK&&other;
         OSDynLoad_Release(module);
         if(!available){wiiu::log_soon=true;LOG("[keyboard] swkbd.rpl has no SwkbdCreate: the overlay\n");fallback=opened=true;return false;}
         const auto bytes=nn::swkbd::GetWorkMemorySize(0);
@@ -109,6 +117,7 @@ bool draw(void (*target)(bool)){
         nn::swkbd::CreateArg create;create.workMemory=memory;create.fsClient=client;create.regionType=nn::swkbd::RegionType::USA;
         native_created=nn::swkbd::Create(create);
         if(!native_created){wiiu::log_soon=true;LOG("[keyboard] the Wii U keyboard couldn't be made (%u bytes of work memory): the overlay\n",(unsigned)bytes);release_native();fallback=opened=true;return false;}
+        if(can_mute)nn::swkbd::MuteAllSound(true);  // its click for OK would still play when its samples are freed
         nn::swkbd::AppearArg appear{};
         appear.keyboardArg.configArg.keyboardMode=numpad?nn::swkbd::KeyboardMode::Numpad:nn::swkbd::KeyboardMode::Utf8;
         appear.keyboardArg.configArg.disableNewLine=true;
@@ -125,10 +134,31 @@ bool draw(void (*target)(bool)){
         opened=true;
         if(guest_request)nn::swkbd::SetEnableOkButton(swkbd::confirmable(*guest_request,narrow(initial_text,maximum)));
     }
+    if(closing)pad={};  // the player is done
     nn::swkbd::ControllerInfo info;info.vpad=&pad;
     nn::swkbd::Calc(info);pad.trigger=0;
     if(nn::swkbd::IsNeedCalcSubThreadFont())nn::swkbd::CalcSubThreadFont();
     if(nn::swkbd::IsNeedCalcSubThreadPredict())nn::swkbd::CalcSubThreadPredict();
+    const auto show=[&]{
+        if(target)target(true);
+        nn::swkbd::DrawTV();
+        if(target)target(false);
+        nn::swkbd::DrawDRC();
+    };
+    if(closing){
+        // Consoles crashed the moment a name was confirmed, when the keyboard was destroyed in that same frame (issues #319, #386, #480):
+        // it fades out first, as in the console's own software (found and tried on a Wii U by sennecaelen, PR #489)
+        ++closing;
+        const bool hidden=can_state&&nn::swkbd::GetStateInputForm()==nn::swkbd::State::Hidden;
+        if(closing>CLOSE_LEAST&&(hidden||!can_state||closing>CLOSE_MOST)){
+            LOG("[keyboard] closed after %u frames%s\n",closing,hidden||!can_state?"":", still not hidden");
+            release_native();
+            wiiu::log_soon=true;opened=false;finished=true;
+            return true;
+        }
+        show();
+        return true;
+    }
     bool accept=nn::swkbd::IsDecideOkButton(nullptr);
     const bool cancel=nn::swkbd::IsDecideCancelButton(nullptr) && (!guest_request || guest_request->can_cancel);
     std::string submitted;
@@ -147,12 +177,11 @@ bool draw(void (*target)(bool)){
     }
     if(accept||cancel){
         text=accept?std::move(submitted):std::string{};
-        ok=accept;nn::swkbd::DisappearInputForm();release_native();opened=false;finished=true;return true;
+        ok=accept;nn::swkbd::DisappearInputForm();closing=1;
+        wiiu::log_soon=true;LOG("[keyboard] the player is done: fading out\n");
     }
-    if(target)target(true);
-    nn::swkbd::DrawTV();
-    if(target)target(false);
-    nn::swkbd::DrawDRC();pad.trigger=0;return true;
+    show();
+    return true;
 }
 bool fallback_pending(){std::lock_guard lock(mutex);return fallback&&opened;}
 void fallback_finish(const std::string &value,bool accepted){std::lock_guard lock(mutex);text=value;ok=accepted;opened=requested=fallback=false;finished=true;}
