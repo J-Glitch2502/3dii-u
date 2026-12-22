@@ -63,10 +63,10 @@ def screen_layouts():
 
 
 def controllers():
-    """port/wiiu/gc_adapter.h's packets and IDs, balance_board.h's lean and motion_plus.h's modes, built for this PC"""
+    """port/wiiu/gc_adapter.h's packets and IDs, balance_board.h's lean, motion_plus.h's modes and remote_map.h's buttons and axes, built for this PC"""
     steps = []
     os.makedirs(build3ds.WORK + '/selftest', exist_ok=True)
-    for name in ('test_gc_adapter', 'test_balance_board', 'test_motion_plus'):
+    for name in ('test_gc_adapter', 'test_balance_board', 'test_motion_plus', 'test_remote_map'):
         exe = f'{build3ds.WORK}/selftest/{name}.exe'
         steps += [build3ds.HOST_CXX + ['-std=c++20', '-O1', '-w', f'-I{build3ds.PORT}/wiiu', '-static', f'{ROOT}/tools/{name}.cpp', '-o', exe], [exe]]
     return steps

@@ -4447,7 +4447,7 @@ void draw_rect(u32 w, u32 h, float x0, float y0, float x1, float y1, float u0, f
 
 // where the Wii Remote's pointer is on the TV, in its pixels, while it is over the bottom screen there; -1 otherwise (pointer_to_bottom)
 std::atomic<int> pointer_tv_x{-1}, pointer_tv_y{-1};
-void draw_pointer(u32 w, u32 h, float x, float y);
+void draw_pointer(u32 w, u32 h, float x, float y, const Rect &within);
 
 Screen menu_shot[2];  // what each screen showed last: the DS Virtual Console menu draws the game from these (draw_vcmenu_on)
 void show_screen(int which, GX2Texture *tex, bool flip, float v_lo = 0, float v_hi = 1, float u_hi = 1) {
@@ -4476,7 +4476,7 @@ void show_screen(int which, GX2Texture *tex, bool flip, float v_lo = 0, float v_
         draw_screen(sc, r.x, r.y, r.w, r.h, r.turn);
         // the pointer's cursor, over the bottom screen only: the bottom screen's next picture covers it again, so it leaves no trail
         const int px = pointer_tv_x.load(std::memory_order_relaxed), py = pointer_tv_y.load(std::memory_order_relaxed);
-        if (which == 1 && px >= 0) draw_pointer(tv_cb->surface.width, tv_cb->surface.height, (float)px, (float)py);
+        if (which == 1 && px >= 0) draw_pointer(tv_cb->surface.width, tv_cb->surface.height, (float)px, (float)py, r);
         GX2Invalidate(GX2_INVALIDATE_MODE_COLOR_BUFFER, tv_cb->surface.image, tv_cb->surface.imageSize);
     }
     const u32 dw = drc_cb->surface.width, dh = drc_cb->surface.height;
@@ -4602,9 +4602,9 @@ void draw_text(u32 w, u32 h, const char *text, float x, float y, float scale) {
 GX2Texture disk_tex, arrow_tex;
 
 // the Wii Remote pointer's cursor: a white dot ringed in black, its size the same share of any TV's height
-void draw_pointer(u32 w, u32 h, float x, float y) {
+void draw_pointer(u32 w, u32 h, float x, float y, const Rect &within) {
     GX2SetViewport(0, 0, (float)w, (float)h, 0, 1);
-    GX2SetScissor(0, 0, w, h);
+    GX2SetScissor(within.x, within.y, within.w, within.h);  // past the picture's edge nothing draws over it again: it left dots there (issue 470)
     GX2SetPixelTexture(&disk_tex, 0);
     GX2SetPixelSampler(&blit_sampler, 0);
     GX2SetColorControl(GX2_LOGIC_OP_COPY, 1, FALSE, TRUE);

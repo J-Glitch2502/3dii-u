@@ -16,8 +16,9 @@ NEW IN 2.3
 
 - Wii Remotes and GameCube controllers. Play with a Wii Remote, alone or with a Nunchuk or Classic Controller, or with GameCube
   controllers on Nintendo's adapter for the Wii U. Point a Wii Remote at the bottom screen on the TV and press A to touch it.
-  Tilting it moves the 3DS, and so does leaning on a Wii Balance Board. The in-game menu opens with + and - together on a Wii Remote,
-  and with START and Z together on a GameCube controller.
+  Tilting it moves the 3DS, and so does leaning on a Wii Balance Board. The in-game menu opens with + and - together on a Wii Remote
+  or Classic Controller, and with START and Z together on a GameCube controller. Stand still on the Balance Board for two seconds
+  first: that becomes its middle.
 - More screen layouts. On the GamePad: one large screen with the other small beside it, the touch screen stretched to fill the
   GamePad, and both screens turned like a book. The TV has the book layouts too.
 - Get logs. Beside your Wii U's address, this button copies your games' logs and crash reports from the console to your PC.
