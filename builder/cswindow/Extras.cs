@@ -133,6 +133,61 @@ namespace BuilderWindow
             var ok = P(tr("Got it"), "primary", EndNews, true, false);
             DockPanel.SetDock(ok, System.Windows.Controls.Dock.Right);
             nav.Children.Add(ok);
+            if (app.L("gameNews").Length > 0)
+            {
+                var games = P(tr("What's new for your games"), "secondary", () => { EndNews(); OpenGameNews(); });
+                DockPanel.SetDock(games, System.Windows.Controls.Dock.Left);
+                nav.Children.Add(games);
+            }
+            col.Children.Add(nav);
+            return col;
+        }
+
+        // ================================================================ what's new for your games: what a new build gives each game an older Builder built (game_news.py)
+        void OpenGameNews()
+        {
+            if (overlay == null && app.L("gameNews").Length > 0) ShowOverlay(GameNewsCard);
+        }
+
+        UIElement GameNewsCard()
+        {
+            var col = new StackPanel { Width = 600 };
+            var t = Ui.Text(tr("What's new for your games"), 26, "text", FontWeights.Black, true); t.TextAlignment = TextAlignment.Center;
+            col.Children.Add(t);
+            var v = Ui.Text(tr("An older Builder built these games. This is what a new build gives them. Back up your saves before you replace an installed game."), 13, "muted");
+            v.TextAlignment = TextAlignment.Center; v.Margin = new Thickness(0, 6, 0, 16);
+            col.Children.Add(v);
+            bool can = !IsBusy() && !MissingFiles();
+            var list = new StackPanel();
+            foreach (var item in app.L("gameNews"))
+            {
+                string path = Conv.F(item, "path"), built = Conv.F(item, "built");
+                bool worth = Conv.FB(item, "worth");
+                var head = new DockPanel { LastChildFill = true };
+                var build = P(tr("Rebuild"), worth ? "primary" : "secondary", () => { CloseOverlay(); app.Call("rebuildGame", path); }, can);
+                build.VerticalAlignment = VerticalAlignment.Top; build.Margin = new Thickness(12, 0, 0, 0);
+                DockPanel.SetDock(build, System.Windows.Controls.Dock.Right);
+                head.Children.Add(build);
+                var words = new StackPanel();
+                words.Children.Add(Ui.Text(Conv.F(item, "name"), 15, "text", FontWeights.Bold));
+                words.Children.Add(Ui.Text((worth ? tr("Worth building again") : tr("Only if you use this")) + (built.Length > 0 ? "  ·  " + built + " → " + app.S("version") : ""), 12, worth ? "accentText" : "muted", FontWeights.SemiBold));
+                foreach (var text in Conv.List(Conv.Field(item, "changes")))
+                {
+                    var line = Ui.Text("•  " + tr(Convert.ToString(text)), 13, "muted");
+                    line.Margin = new Thickness(0, 3, 0, 0);
+                    words.Children.Add(line);
+                }
+                head.Children.Add(words);
+                head.Margin = new Thickness(0, 0, 0, 16);
+                list.Children.Add(head);
+            }
+            var scroll = new ScrollViewer { Content = list, MaxHeight = Math.Max(160, ActualHeight - 320), VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                                            Padding = new Thickness(0, 0, 8, 0), Focusable = false };
+            col.Children.Add(scroll);
+            var nav = new DockPanel { Margin = new Thickness(0, 16, 0, 0), LastChildFill = false };
+            var close = P(tr("Close"), "secondary", CloseOverlay, true, false);
+            DockPanel.SetDock(close, System.Windows.Controls.Dock.Right);
+            nav.Children.Add(close);
             col.Children.Add(nav);
             return col;
         }

@@ -92,6 +92,34 @@ try:
     state.st['history'][0]['version'] = '0.9'
     state.refresh_library()
     assert state.library[0]['stale'], 'a game built by an older Builder is not marked'
+    assert [g['name'] for g in state.gameNews] == ['A game'] and state.gameNews[0]['worth'] and state.gameNews[0]['changes'], state.gameNews
+    # what the fetched logs say: a message, whose button opens the reports on GitHub, and the folder after it
+    import log_doctor
+    language = state.uiLanguage
+    state.setLanguage('en')
+    from PySide6.QtGui import QDesktopServices
+    seen, real, start = [], QDesktopServices.openUrl, getattr(os, 'startfile', None)
+    QDesktopServices.openUrl = lambda url: seen.append(url.toString())
+    popen = gui.subprocess.Popen
+    gui.subprocess.Popen = lambda cmd, *a, **k: seen.append(cmd[-1])
+    os.startfile = seen.append
+    try:
+        finding = log_doctor.Finding('A game', 'save', 'The game crashed.', 'Build the game again and install it again.', 388)
+        state.update_event('wiiu logs', (['Fetched.'], base, [finding]))
+        assert state.dialog['yes'] == 'Known reports' and 'A game\nThe game crashed.' in state.dialog['message'] and not seen, state.dialog
+        state.answer(True)
+        assert seen[0].endswith('/issues/388') and seen[1:] == [base], seen
+        state.update_event('wiiu logs', (['Fetched.'], base, []))
+        assert not state.dialog and seen[2:] == [base] and 'no error' in state.wiiuState, state.wiiuState
+        state.update_event('wiiu logs', (['Nothing.'], '', []))
+        assert not state.dialog and len(seen) == 3 and state.wiiuState == 'Nothing.'
+    finally:
+        QDesktopServices.openUrl, gui.subprocess.Popen = real, popen
+        if start:
+            os.startfile = start
+        else:
+            del os.startfile
+    state.setLanguage(language)
     # how it played: a filled-in issue on GitHub, the user's folder named by its variable; nothing for an answer it doesn't know
     opened = []
     from PySide6.QtGui import QDesktopServices

@@ -820,6 +820,7 @@ ApplicationWindow {
                         enabled: !win.busy && !win.missingFiles
                         onClicked: if (app.queueOutdated() > 0) win.page = "builds"
                     }
+                    Btn { visible: app.gameNews.length > 0; text: tr("What's new for your games"); onClicked: extras.openGameNews() }
                 }
                 // the list: a big row of glass a game, the one under the mouse ringed
                 ColumnLayout {
@@ -2330,7 +2331,7 @@ ApplicationWindow {
         id: extras
         anchors.fill: parent
         visible: mode !== ""
-        property string mode: ""  // "", "wizard", "report", "news" or "ended"
+        property string mode: ""  // "", "wizard", "report", "news", "gamenews" or "ended"
         property int step: 0
         readonly property var steps: ["welcome", "keys", "otp", "system", "dest", "done"]
         property int index: 0
@@ -2347,6 +2348,7 @@ ApplicationWindow {
         function openWizard() { step = 0; mode = "wizard" }
         function endWizard() { app.setSetupDone(true); mode = "" }
         function openNews() { if (mode === "") mode = "news" }
+        function openGameNews() { if (mode === "" || mode === "ended") mode = "gamenews" }
         function endNews() { app.newsSeen(); mode = "" }
         function openReport(i, n) { index = i; name = n; result = ""; on = "wiiu"; notes.text = ""; mode = "report" }
         function ended(built, n) {
@@ -2368,7 +2370,7 @@ ApplicationWindow {
             x: extras.mode === "ended" ? parent.width - width - 24 : (parent.width - width) / 2
             y: extras.mode === "ended" ? parent.height - height - 24 : (parent.height - height) / 2
             radius: 22
-            color: pal.panel
+            color: { const c = Qt.color(pal.panel); return Qt.rgba(c.r, c.g, c.b, 1) }  // a card over the page: nothing shows through its text
             border.color: pal.line
             clip: true
             ColumnLayout {
@@ -2399,6 +2401,7 @@ ApplicationWindow {
                         const st = extras.steps[extras.step]
                         if (extras.mode === "report") return tr("How did it play?")
                         if (extras.mode === "news") return tr("What's new")
+                        if (extras.mode === "gamenews") return tr("What's new for your games")
                         if (extras.mode === "ended") return extras.ok ? tr("Ready to install!") : tr("The build stopped")
                         return st === "welcome" ? tr("Welcome to 3Dii U Builder!") : st === "keys" ? tr("3DS keys") : st === "otp" ? "Wii U otp.bin"
                              : st === "system" ? tr("3DS system files") : st === "dest" ? tr("Where should your games go?")
@@ -2415,6 +2418,7 @@ ApplicationWindow {
                     text: {
                         const st = extras.steps[extras.step]
                         if (extras.mode === "news") return "3Dii U Builder " + app.version
+                        if (extras.mode === "gamenews") return tr("An older Builder built these games. This is what a new build gives them. Back up your saves before you replace an installed game.")
                         if (extras.mode !== "wizard") return extras.name
                         return st === "welcome" ? tr("It turns your own 3DS games into Wii U games. First it needs a few files from your own consoles: this takes about five minutes, once.")
                              : st === "keys" ? tr("boot9.bin from your own 3DS opens encrypted game dumps. Decrypted dumps don't need it, so you can skip this step.")
@@ -2490,6 +2494,51 @@ ApplicationWindow {
                         }
                     }
                 }
+                // ---- what's new for your games: what a new build gives each game an older Builder built (game_news.py)
+                ScrollView {
+                    visible: extras.mode === "gamenews"
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: Math.min(gameNewsCol.implicitHeight, extras.height - 280)
+                    contentWidth: availableWidth
+                    clip: true
+                    Column {
+                        id: gameNewsCol
+                        width: parent.width
+                        spacing: 16
+                        Repeater {
+                            model: extras.mode === "gamenews" ? app.gameNews : []
+                            RowLayout {
+                                id: gameNewsRow
+                                required property var modelData
+                                width: gameNewsCol.width - 12
+                                spacing: 12
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 2
+                                    Label { Layout.fillWidth: true; wrapMode: Text.WordWrap; text: gameNewsRow.modelData.name; color: pal.text; font.pixelSize: 15; font.weight: Font.Bold }
+                                    Label {
+                                        Layout.fillWidth: true; wrapMode: Text.WordWrap; font.pixelSize: 12; font.weight: Font.DemiBold
+                                        color: gameNewsRow.modelData.worth ? pal.accentText : pal.muted
+                                        text: (gameNewsRow.modelData.worth ? tr("Worth building again") : tr("Only if you use this"))
+                                              + (gameNewsRow.modelData.built ? "  ·  " + gameNewsRow.modelData.built + " → " + app.version : "")
+                                    }
+                                    Repeater {
+                                        model: gameNewsRow.modelData.changes
+                                        Label { required property string modelData; Layout.fillWidth: true; wrapMode: Text.WordWrap; text: "•  " + tr(modelData); color: pal.muted; font.pixelSize: 13 }
+                                    }
+                                }
+                                Btn {
+                                    Layout.alignment: Qt.AlignTop
+                                    compact: true; tone: gameNewsRow.modelData.worth ? "primary" : "secondary"
+                                    text: tr("Rebuild")
+                                    accessibleName: tr("Rebuild") + " " + gameNewsRow.modelData.name
+                                    enabled: !win.busy && !win.missingFiles
+                                    onClicked: { const path = gameNewsRow.modelData.path; extras.mode = ""; app.rebuildGame(path) }
+                                }
+                            }
+                        }
+                    }
+                }
                 // ---- how did it play?
                 RowLayout {
                     visible: extras.mode === "report"
@@ -2544,7 +2593,7 @@ ApplicationWindow {
                     Layout.topMargin: 6
                     spacing: 8
                     Btn {
-                        visible: extras.mode !== "ended" && extras.mode !== "news"
+                        visible: extras.mode === "wizard" || extras.mode === "report"
                         text: extras.mode === "report" ? tr("Cancel") : extras.step > 0 ? tr("Back") : tr("Skip")
                         tone: extras.mode === "wizard" && extras.step === 0 ? "ghost" : "secondary"
                         onClicked: extras.mode === "report" ? extras.mode = "" : extras.step > 0 ? extras.step-- : extras.endWizard()
@@ -2562,7 +2611,9 @@ ApplicationWindow {
                         text: extras.ok ? tr("Open folder") : tr("Show details")
                         onClicked: { if (extras.ok) app.openHistoryFolder(0); else { win.showLog = true; win.page = "builds" } extras.mode = "" }
                     }
+                    Btn { visible: extras.mode === "news" && app.gameNews.length > 0; text: tr("What's new for your games"); onClicked: { extras.endNews(); extras.openGameNews() } }
                     Btn { visible: extras.mode === "news"; tone: "primary"; text: tr("Got it"); onClicked: extras.endNews() }
+                    Btn { visible: extras.mode === "gamenews"; text: tr("Close"); onClicked: extras.mode = "" }
                     Btn {
                         visible: extras.mode === "report"
                         tone: "primary"; text: tr("Open on GitHub")
@@ -2606,7 +2657,7 @@ ApplicationWindow {
             height: Math.min(parent.height * 0.8, askTitle.implicitHeight + message.implicitHeight + 120)
             anchors.centerIn: parent
             radius: 18
-            color: pal.panel
+            color: { const c = Qt.color(pal.panel); return Qt.rgba(c.r, c.g, c.b, 1) }  // a card over the page: nothing shows through its text
             border.color: pal.line
             Rectangle {
                 x: 24; y: 28; width: 10; height: 10; radius: 5

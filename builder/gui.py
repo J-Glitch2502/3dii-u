@@ -29,7 +29,9 @@ import covers
 import credits
 import decrypt
 import dumps
+import game_news
 import jingle
+import log_doctor
 import mods
 import modsite
 import multiplayer
@@ -997,6 +999,7 @@ class App(QObject):
     # Your games' order and filter, the starred games and the colour theme, as the C# window has them (its window-cs.json); kept in settings.json
     librarySort, libraryFilter, favorites = _p(str, 'librarySort'), _p(str, 'libraryFilter'), _p('QVariantList', 'favorites')
     colorTheme, setupDone = _p(str, 'colorTheme'), _p(bool, 'setupDone')
+    gameNews = _p('QVariantList', 'gameNews')  # What's new for your games (game_news.for_library), in English
     news = _p('QVariantList', 'news')  # What's new since the version this player had (NEWS), in English; [] once seen
     autoBezel, bezelUrl = _p(bool, 'autoBezel'), _p(str, 'bezelUrl')
     graphicsMode, liteGraphics, graphicsPending = _p(str, 'graphicsMode'), _p(bool, 'liteGraphics'), _p(str, 'graphicsPending')
@@ -1065,7 +1068,7 @@ class App(QObject):
                        libraryFilter=self.st.get('library_filter') if self.st.get('library_filter') in LIBRARY_FILTERS else 'all',
                        favorites=[f for f in self.st.get('favorites', []) if isinstance(f, str)] if isinstance(self.st.get('favorites'), list) else [],
                        colorTheme=self.st.get('color_theme') if self.st.get('color_theme') in COLOR_THEMES else 'default',
-                       setupDone=self.st.get('setup_done', False) is True, news=self.news_items(),
+                       setupDone=self.st.get('setup_done', False) is True, news=self.news_items(), gameNews=[],
                        autoBezel=self.st.get('auto_bezel', False) is True, bezelUrl='',
                        graphicsMode=drawn_mode(self.st),
                        liteGraphics=self.st.get('lite', False) is True or drawn_mode(self.st) == 'software', graphicsPending='')
@@ -1698,12 +1701,12 @@ class App(QObject):
             result = self.compat_by_id.get(g['id'].upper(), {})
             status = result.get('wiiu_status', 'Untested')
             last, built = lasts.get(g['path']), builts.get(g['path'])
-            shown.append(dict(path=g['path'], name=g['name'], icon=g['icon'], cover=cover, current=bool(self.game and self.game.path == g['path']),
+            shown.append(dict(path=g['path'], name=g['name'], id=g['id'], product=g.get('product', ''), builtVersion=(built or {}).get('version', ''), icon=g['icon'], cover=cover, current=bool(self.game and self.game.path == g['path']),
                               status=status, cemu=result.get('cemu_status', 'Untested'), built=built is not None,
                               lastOk=bool(last and last.get('ok')), lastWhen=last.get('when', '') if last else '',
                               lastWhere=last.get('dest', '') if last else '',
                               stale=bool(built and built.get('version') != VERSION)))  # built by an older Builder: a new build has its fixes
-        self.set(library=shown)
+        self.set(library=shown, gameNews=game_news.for_library(shown, VERSION))
 
     # ---- the builds that ended: kept in the settings for the Builds page and the library's tiles
     def refresh_history(self):
@@ -2733,18 +2736,38 @@ class App(QObject):
             return
         dest = os.path.join(logs_home(), '3Dii U logs')
         names = wiiu_logs.wiiu_names(self.st.get('library', []))
+        programs = {g['id'].lower(): g['name'] for g in self.st.get('library', [])}
+        older = [g['name'] for g in self._s['library'] if g.get('stale')]
         self.set(wiiuState=self.translate('Asking the Wii U...'))
 
         def work():
             try:
                 os.makedirs(dest, exist_ok=True)
                 got = wiiu_logs.fetch(address, dest, names, progress=lambda text: self.updateEvent.emit('wiiu', text))
-                self.updateEvent.emit('wiiu logs', (got.sentences(), got.folder if got.zip else ''))
+                found = log_doctor.explain(got.folder, programs, older) if got.zip else []
+                self.updateEvent.emit('wiiu logs', (got.sentences(), got.folder if got.zip else '', found))
             except wiiu_ftp.SendError as e:
                 self.updateEvent.emit('wiiu', str(e))
             except (OSError, *wiiu_ftp.FTP_ERRORS) as e:
                 self.updateEvent.emit('wiiu', f"The logs couldn't be fetched: {e}")
         threading.Thread(target=work, daemon=True).start()
+
+    def logs_explained(self, folder, found):
+        """what the fetched logs say went wrong (log_doctor.py), as a message, and then the folder with them. The most telling trouble that is
+        reported on GitHub has a button to those reports."""
+        def show(yes=False):
+            if yes and url:
+                from PySide6.QtGui import QDesktopServices
+                QDesktopServices.openUrl(QUrl(url))
+            if folder and os.path.isdir(folder):
+                os.startfile(folder) if WIN else subprocess.Popen([OPENER, folder])
+        url = next((f.url() for f in found if f.url()), '')
+        if not found:
+            show()
+            return
+        self.dialogs.append(dict(title='What the logs say', message=log_doctor.message(found, self.translate), yes='Known reports' if url else 'Show the logs',
+                                 no='Show the logs' if url else '', tone='info', flow=False, then=show))
+        self.show_dialog()
 
     @Slot()
     def findCoverChoices(self):
@@ -3279,10 +3302,11 @@ class App(QObject):
             self.set(wiiuState=self.translate(value))
             return
         if what == 'wiiu logs':
-            sentences, folder = value
+            sentences, folder, found = value
+            if folder and not found:
+                sentences = sentences + ['The logs show no error in the last runs.']
             self.set(wiiuState=' '.join(self.translate(s) for s in sentences))
-            if folder and os.path.isdir(folder):
-                os.startfile(folder) if WIN else subprocess.Popen([OPENER, folder])
+            self.logs_explained(folder, found)
             return
         if what == 'unpacked':
             self.mod_unpacked(*value)

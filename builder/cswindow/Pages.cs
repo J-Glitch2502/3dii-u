@@ -226,6 +226,13 @@ namespace BuilderWindow
                 rebuild.Margin = new Thickness(10, 0, 0, 6);
                 DockPanel.SetDock(rebuild, System.Windows.Controls.Dock.Right);
                 row.Children.Add(rebuild);
+                if (app.L("gameNews").Length > 0)
+                {
+                    var whatsNew = P(tr("What's new for your games"), "secondary", OpenGameNews);
+                    whatsNew.Margin = new Thickness(10, 0, 0, 6);
+                    DockPanel.SetDock(whatsNew, System.Windows.Controls.Dock.Right);
+                    row.Children.Add(whatsNew);
+                }
             }
             var sorts = new[] { "added", "name", "status", "built" };
             var sort = Ui.Combo(new[] { tr("Recently added"), tr("Name"), tr("Wii U status"), tr("Last built") }, Math.Max(0, Array.IndexOf(sorts, prefs.LibrarySort)),
