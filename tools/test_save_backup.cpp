@@ -127,6 +127,7 @@ int main() {
         file(c.save / "savedata" / "nested" / "empty", "");
         file(c.save / "extdata" / id1 / "photo", "photo1" + binary);
         file(c.save / "extdata" / id2 / "file", "photo2");
+        file(c.save / "extdata" / (id1 + ".format"), "made" + binary);  // as the filesystem leaves beside each (2026-12-22, a console)
         file(c.save / secure_part / secure_slot, saved_value);
         file(c.save / secure_part / "00001001", std::string(8, '\0'));
         file(c.save / "settings.ini", "must stay");
@@ -171,6 +172,8 @@ int main() {
     const auto name = exported(c);
     assert(snapshot(game(c, "saves") / name) == saved);
     assert(snapshot(game(c, ".3dii-u") / name / secure_part) == secure);
+    assert(bytes(game(c, ".3dii-u") / name / format_part / (id1 + ".format")) == "made" + binary);
+    assert(!fs::exists(game(c, "extdata") / name / (id1 + ".format")));
     current_progress(c);
     assert(take(c, message) == Restore::Restored);
     assert(snapshot(c.save / "savedata") == saved && snapshot(c.save / "extdata") == extra);
@@ -240,6 +243,17 @@ int main() {
     fs::remove_all(c.save / "extdata");
     assert(take(c, message) == Restore::Restored);
     assert(bytes(c.save / "extdata" / id1 / "photo") == "photo1" + binary);
+
+    // A backup made without the extra data's format leaves the current one, and anything else beside the folders is still refused.
+    c = context();
+    const auto unformatted = exported(c);
+    fs::remove_all(game(c, ".3dii-u") / unformatted / format_part);
+    file(c.save / "extdata" / (id1 + ".format"), "now");
+    assert(take(c, message) == Restore::Restored && bytes(c.save / "extdata" / (id1 + ".format")) == "now");
+    for (const char *stray : {"notes.txt", "863.format", "0000000000000863.formats"}) {
+        c = context(); file(c.save / "extdata" / stray, "x");
+        assert(!export_backup(c, now, message) && message.find("unexpected file") != std::string::npos);
+    }
 
     // A paired snapshot with no extdata or secure values retires the later copies.
     c = context();
