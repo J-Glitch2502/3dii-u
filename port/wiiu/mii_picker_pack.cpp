@@ -1,7 +1,9 @@
 // The pictures of amiibo Settings' Mii picker, from the console's own copy (mii_picker_pack.h). make() is builder/miipicker.py's unpack,
 // layouts, picture and parts, and gives the same pictures to within a shade (tools/test_mii_picker_pack.py compares them); the resizing,
 // layering and putting together follow Pillow's, which miipicker.py uses. The rest reads amiibo Settings and keeps the pictures on the SD card.
+// The options menu's icons, from System Settings, come the same way (overlay_pack.h): their archives and pictures are of the same kinds.
 #include "mii_picker_pack.h"
+#include "overlay_pack.h"
 
 #include <algorithm>
 #include <array>
@@ -188,6 +190,8 @@ private:
 struct Bundle {
     u8 *data = nullptr;
     size_t size = 0;
+    Bundle() = default;
+    Bundle(const Bundle &) = delete;
     ~Bundle() { free(data); }
 };
 
@@ -620,8 +624,118 @@ bool make(const uint8_t *archive, size_t size, std::vector<Picture> &out, std::s
 
 }  // namespace mii_picker_pack
 
+// ---------------------------------------------------------------- the options menu's pictures, from System Settings (overlay_pack.h)
+
+namespace overlay::pack {
+namespace {
+using namespace mii_picker_pack;
+
+// Yaz0, which each layout of Set2.pack is in: a bit a step, whether a byte follows as it is or a length and a distance back
+void yaz0(const u8 *d, size_t n, Bundle &out) {
+    if (n < 16 || memcmp(d, "Yaz0", 4) || !be32(d + 4) || be32(d + 4) > k_max_archive) return fail("not a Yaz0 file");
+    const size_t size = be32(d + 4);
+    if (!(out.data = (u8 *)malloc(size))) return fail("not enough memory");
+    size_t at = 0, p = 16;
+    for (u32 flags = 0, left = 0; at < size; left--, flags <<= 1) {
+        if (!left) {
+            if (p >= n) break;
+            flags = d[p++], left = 8;
+        }
+        if (flags & 0x80) {
+            if (p >= n) break;
+            out.data[at++] = d[p++];
+            continue;
+        }
+        if (p + 2 > n) break;
+        const u32 pair = be16(d + p);
+        p += 2;
+        size_t count = pair >> 12, back = (pair & 0xfff) + 1;
+        if (count) count += 2;
+        else if (p < n) count = d[p++] + 0x12;
+        else break;
+        if (back > at || count > size - at) break;
+        for (; count; count--, at++) out.data[at] = out.data[at - back];
+    }
+    if (at != size) return fail("a damaged Yaz0 file");
+    out.size = size;
+}
+
+struct Wanted {
+    art::Piece piece;
+    const char *layout, *picture;
+};
+constexpr Wanted k_wanted[] = {
+    {art::Game, "ConfigScrollTop_01", "PictB_120"},   {art::Screens, "ConfigScrollTop_01", "PictB_239"}, {art::Saves, "ConfigScrollTop_01", "PictB_174"},
+    {art::Online, "ConfigScrollTop_01", "PictB_171"}, {art::System, "ConfigScrollTop_01", "PictB_132"},  {art::Exit, "ConfigScrollTop_01", "PictB_500"},
+    {art::Back, "BtnCornerLB", "PictB_012"},          {art::Close, "BtnCornerLB", "PictT_029"},          {art::KeyB, "BtnCornerLB", "BtnKeyB_s"},
+    {art::KeyA, "BtnCornerRB", "BtnKeyA_s"},          {art::SideArrow, "BtnSlide_00", "BtnLauncherR_00"}};
+}  // namespace
+
+int make(const Read &read, uint8_t *la, std::string &error) {
+    int placed = 0;
+    error.clear();
+    g_error.clear();
+    std::vector<u8> head;
+    Files files;
+    if (!read(0, 20, head) || memcmp(head.data(), "SARC", 4)) return error = "not a SARC archive", 0;
+    const u32 size = be32(&head[8]), data = be32(&head[12]);
+    if (data < 20 || data > (1u << 20) || size < data || !read(0, data, head)) return error = "a damaged SARC archive", 0;
+    // the names and places alone: the archive is 8 MB, more than a running game may have left, and seven files of it are wanted
+    const u32 header = be16(&head[4]);
+    if (header + 12 > data || memcmp(&head[header], "SFAT", 4)) return error = "a damaged SARC archive", 0;
+    const u32 count = be16(&head[header + 6]), entries = header + 12, names = entries + 16 * count + 8;
+    std::string open;
+    Bundle layout;
+    for (const Wanted &w : k_wanted) {
+        if (open != w.layout) {
+            open = w.layout;
+            files.clear();
+            free(layout.data);
+            layout.data = nullptr;
+            g_error.clear();
+            const std::string path = "Common/Layout/" + open + ".szs";
+            std::vector<u8> packed;
+            for (u32 i = 0; i < count && names <= data && packed.empty(); i++) {
+                const u8 *e = &head[entries + 16 * i];
+                const size_t p = names + (size_t)(be32(e + 4) & 0xffffff) * 4;
+                const u32 start = be32(e + 8), end = be32(e + 12);
+                if (p + path.size() + 1 > data || memcmp(&head[p], path.c_str(), path.size() + 1)) continue;
+                if (end <= start || end > size - data || end - start > (4u << 20) || !read(data + start, end - start, packed)) break;
+            }
+            if (packed.empty()) {
+                if (error.empty()) error = "no " + open;
+                continue;
+            }
+            yaz0(packed.data(), packed.size(), layout);
+            if (!bad()) files = sarc(layout.data, layout.size);
+            // the layout itself is an archive in that one
+            for (const auto &f : Files(files))
+                if (f.first.size() > 4 && !f.first.compare(f.first.size() - 4, 4, ".arc")) {
+                    files = sarc(f.second.first, f.second.second);
+                    break;
+                }
+        }
+        g_error.clear();
+        for (const auto &f : files) {
+            const std::string base = basename(f.first);
+            if (base.substr(0, base.find('^')) != w.picture) continue;
+            const Image im = picture(f.second.first, f.second.second);
+            if (bad() || !im.w) break;
+            art::place(la, w.piece, im.px.data(), im.w, im.h);
+            placed++;
+            break;
+        }
+        if (bad() && error.empty()) error = g_error;
+    }
+    g_error.clear();
+    return placed;
+}
+}  // namespace overlay::pack
+
 #ifdef __WIIU__
 // ---------------------------------------------------------------- on the console: amiibo Settings' archive, and the pack on the SD card
+#include <atomic>
+
 #include <coreinit/filesystem_fsa.h>
 #include <coreinit/ios.h>
 #include <coreinit/mutex.h>
@@ -638,38 +752,53 @@ namespace mii_picker_pack {
 namespace {
 
 // a file of a system title, through a client of our own that Aroma (Mocha) lets past the game's limits, as quota_growth.cpp's
-std::vector<u8> read_system(const char *path) {
-    std::vector<u8> data;
-    const FSAClientHandle fd = FSAAddClient(nullptr);
-    if (fd < 0) return data;
-    alignas(64) u32 request[16]{};
-    request[0] = 0xF8;
-    const int mcp = IOS_Open("/dev/mcp", IOS_OPEN_READ);
-    bool unlocked = false;
-    if (mcp >= 0) {
-        const int result = IOS_Ioctl(mcp, 100, request, 4, request, 8);
-        IOS_Close(mcp);
-        if (!result && request[0] == 0xCAFEBABE && request[1] >= 1) {
-            memset(request, 0, sizeof request);
-            unlocked = IOS_Ioctl(fd, 0x28, request, sizeof request, request, sizeof request) == 0;
+class SystemFile {
+public:
+    explicit SystemFile(const char *path) : fd_(FSAAddClient(nullptr)) {
+        if (fd_ < 0) return;
+        alignas(64) u32 request[16]{};
+        request[0] = 0xF8;
+        const int mcp = IOS_Open("/dev/mcp", IOS_OPEN_READ);
+        bool unlocked = false;
+        if (mcp >= 0) {
+            const int result = IOS_Ioctl(mcp, 100, request, 4, request, 8);
+            IOS_Close(mcp);
+            if (!result && request[0] == 0xCAFEBABE && request[1] >= 1) {
+                memset(request, 0, sizeof request);
+                unlocked = IOS_Ioctl(fd_, 0x28, request, sizeof request, request, sizeof request) == 0;
+            }
         }
+        if (!unlocked) LOG("[system] the console's own titles can't be read: Aroma's Mocha isn't there\n");
+        FSAStat stat{};
+        if (unlocked && !FSAGetStat(fd_, path, &stat) && stat.size && stat.size <= k_max_archive &&
+            !FSAOpenFileEx(fd_, path, "r", (FSMode)0x660, FS_OPEN_FLAG_NONE, 0, &file_))
+            size_ = stat.size;
     }
-    FSAStat stat{};
-    FSAFileHandle f;
-    if (unlocked && !FSAGetStat(fd, path, &stat) && stat.size && stat.size <= k_max_archive &&
-        !FSAOpenFileEx(fd, path, "r", (FSMode)0x660, FS_OPEN_FLAG_NONE, 0, &f)) {
-        u8 *buf = (u8 *)memalign(64, (stat.size + 63) & ~63u);  // whole cache lines of its own, none shared with the heap's next block
+    ~SystemFile() {
+        if (size_) FSACloseFile(fd_, file_);
+        if (fd_ >= 0) FSADelClient(fd_);
+    }
+    SystemFile(const SystemFile &) = delete;
+    SystemFile &operator=(const SystemFile &) = delete;
+    u32 size() const { return size_; }  // 0: it isn't there, or can't be read
+    bool read(u32 from, u32 n, std::vector<u8> &out) {
+        out.clear();
+        if (from > size_ || n > size_ - from) return false;
+        u8 *buf = (u8 *)memalign(64, (n + 63) & ~63u);  // whole cache lines of its own, none shared with the heap's next block
         u32 at = 0;
-        for (int got; buf && at < stat.size; at += got)  // in parts, as other file calls of ours read
-            if ((got = FSAReadFile(fd, buf + at, 1, std::min<u32>(stat.size - at, 256 << 10), f, 0)) <= 0) break;
-        if (buf && at == stat.size) data.assign(buf, buf + stat.size);
+        for (int got; buf && at < n; at += got)  // in parts, as other file calls of ours read
+            if ((got = FSAReadFileWithPos(fd_, buf + at, 1, std::min<u32>(n - at, 256 << 10), from + at, file_, 0)) <= 0) break;
+        const bool ok = buf && at == n;
+        if (ok) out.assign(buf, buf + n);
         free(buf);
-        FSACloseFile(fd, f);
+        return ok;
     }
-    FSADelClient(fd);
-    if (!unlocked) LOG("[mii] amiibo Settings can't be read: Aroma's Mocha isn't there\n");
-    return data;
-}
+
+private:
+    FSAClientHandle fd_;
+    FSAFileHandle file_{};
+    u32 size_ = 0;
+};
 
 bool have_pack() {
     FILE *f = fopen((std::string(folder) + "/version.txt").c_str(), "r");
@@ -687,15 +816,26 @@ bool write(const std::string &path, const std::vector<u8> &data) {
     return fclose(f) == 0 && ok;
 }
 
-OSMutex lock;
+// one at a time makes pictures: the Mii list's and the options menu's are asked for by different threads
+class Making {
+public:
+    Making() {
+        static OSMutex lock;
+        static const bool once = (OSInitMutex(&lock), true);
+        (void)once;
+        OSLockMutex(lock_ = &lock);
+    }
+    ~Making() { OSUnlockMutex(lock_); }
+
+private:
+    OSMutex *lock_;
+};
 bool tried, made;
 
 }  // namespace
 
 bool ready() {
-    static bool once = (OSInitMutex(&lock), true);
-    (void)once;
-    OSLockMutex(&lock);
+    Making one;
     if (!tried) {
         tried = true;
         wiiu::fs_begin(0xC014);
@@ -709,7 +849,10 @@ bool ready() {
                 char path[128];
                 snprintf(path, sizeof path, "/vol/storage_mlc01/sys/title/00050030/%s/content/arcmain/main.cbarc.cmp", title);
                 wiiu::fs_begin(0xC014);
-                archive = read_system(path);
+                {
+                    SystemFile file(path);
+                    if (file.size()) file.read(0, file.size(), archive);
+                }
                 wiiu::fs_end();
                 if (!archive.empty()) {
                     which = title;
@@ -736,10 +879,86 @@ bool ready() {
             }
         }
     }
-    const bool result = made;
-    OSUnlockMutex(&lock);
-    return result;
+    return made;
 }
 
 }  // namespace mii_picker_pack
+
+namespace overlay::pack {
+namespace {
+constexpr char k_folder[] = "fs:/vol/external01/3dii-u/overlay", k_file[] = "fs:/vol/external01/3dii-u/overlay/pieces.bin";
+constexpr u8 k_head[8] = {'O', 'V', 'A', 'R', 0, 0, 0, 1};  // the last its version: another when overlay_art.h's cells or drawings change
+std::atomic<bool> done;
+
+bool there(FILE *f) {
+    u8 head[sizeof k_head];
+    return fread(head, 1, sizeof head, f) == sizeof head && !memcmp(head, k_head, sizeof head) && !fseek(f, 0, SEEK_END) &&
+           ftell(f) == (long)sizeof head + art::kBytes && !fseek(f, sizeof head, SEEK_SET);
+}
+
+void make_pieces() {
+    wiiu::fs_begin(0xC015);
+    FILE *f = fopen(k_file, "rb");
+    const bool have = f && there(f);
+    if (f) fclose(f);
+    wiiu::fs_end();
+    if (have) return;
+    const OSTime t0 = OSGetSystemTime();
+    for (const char *title : {"10047200", "10047100", "10047000"}) {  // Europe, America, Japan
+        char path[128];
+        snprintf(path, sizeof path, "/vol/storage_mlc01/sys/title/00050010/%s/content/Common/Package/Set2.pack", title);
+        wiiu::fs_begin(0xC015);
+        SystemFile file(path);
+        wiiu::fs_end();
+        if (!file.size()) continue;
+        u8 *la = (u8 *)malloc(art::kBytes);
+        if (!la) return;
+        art::draw_own(la);
+        std::string error;
+        const int placed = make(
+            [&](u32 at, u32 n, std::vector<u8> &out) {
+                wiiu::fs_begin(0xC015);
+                const bool ok = file.read(at, n, out);
+                wiiu::fs_end();
+                return ok;
+            },
+            la, error);
+        bool ok = false;
+        if (placed) {
+            wiiu::fs_begin(0xC015);
+            mkdir("fs:/vol/external01/3dii-u", 0777);
+            mkdir(k_folder, 0777);
+            if ((f = fopen(k_file, "wb"))) {
+                ok = fwrite(k_head, 1, sizeof k_head, f) == sizeof k_head && fwrite(la, 1, art::kBytes, f) == (size_t)art::kBytes;
+                ok = fclose(f) == 0 && ok;
+            }
+            wiiu::fs_end();
+        }
+        free(la);
+        LOG("[menu] %d of its pictures from this console's System Settings (%s)%s%s: %s in %u ms\n", placed, title, error.empty() ? "" : ", ", error.c_str(),
+            ok ? "kept on the SD card" : "not kept", (u32)OSTicksToMilliseconds(OSGetSystemTime() - t0));
+        return;
+    }
+    LOG("[menu] no System Settings to take pictures from: the options menu has its own\n");
+}
+}  // namespace
+
+void prepare() {
+    {
+        Making one;
+        make_pieces();
+    }
+    done.store(true, std::memory_order_release);
+}
+bool ready() { return done.load(std::memory_order_acquire); }
+
+bool load(uint8_t *la) {
+    wiiu::fs_begin(0xC015);
+    FILE *f = fopen(k_file, "rb");
+    const bool ok = f && there(f) && fread(la, 1, art::kBytes, f) == (size_t)art::kBytes;
+    if (f) fclose(f);
+    wiiu::fs_end();
+    return ok;
+}
+}  // namespace overlay::pack
 #endif

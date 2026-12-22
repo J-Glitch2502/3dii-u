@@ -16,7 +16,7 @@ std::mutex mutex;
 std::atomic<bool> shown{false};
 enum class Page{Settings,Rooms,Filters,Connected,Members,Chat};
 enum class Edit{None,Host,Port,Api,BrowseApi,Username,Token,Nickname,Search,Password,Chat};
-Page page=Page::Settings;Edit edit=Edit::None;
+Page page=Page::Settings,root=Page::Settings;bool everything=false;Edit edit=Edit::None;
 network::Room password_room;
 network::ListGesture list;
 int selected=0,minimum=0,maximum=0,sort=0;
@@ -71,16 +71,16 @@ void completed(){
 }
 View build(){
     View out;auto v=network::view(page==Page::Rooms);out.selected=selected;out.scroll=list.offset;out.status=v.status;
-    out.hint="A: choose   B: back   Right stick / touch: scroll. Gameplay continues online.";
     const auto &c=v.config;
     switch(page){
     case Page::Settings:
-        out.title="Network settings";
+        out.title=everything?"Network settings":"Server settings";
         out.rows={{"Wireless communication",c.enabled?"On":"Off"},{"Server address",c.host.empty()?"Not set":c.host},{"Server port",std::to_string(c.port)},
-        {"Connect to server","A: join / reconnect"},{"Browse public rooms",""},{"Current room / players / chat",network::live().status},
-        {"Room nickname",c.nickname.empty()||c.nickname=="auto"||c.nickname=="mii"?"Use active Mii":c.nickname},
-        {"Network Web API URL",c.web_api_url.empty()?"Not set":c.web_api_url},
-        {"Web API username",c.web_api_username},{"Network token",c.network_token.empty()?"Not set":"********"},{"GamePad chat",c.chat_side=="left"?"Left":c.chat_side=="off"?"Off":"Right"}};break;
+        {"Connect to server",""},{"Browse public rooms",""},{"Current room / players / chat",network::live().status},
+        {"Nickname",c.nickname.empty()||c.nickname=="auto"||c.nickname=="mii"?"Active Mii":c.nickname},
+        {"Public room list",c.web_api_url.empty()?"Not set":c.web_api_url},
+        {"Web API username",c.web_api_username},{"Network token",c.network_token.empty()?"Not set":"Set"},{"GamePad chat",c.chat_side=="left"?"Left":c.chat_side=="off"?"Off":"Right"}};
+        if(!everything){out.rows.erase(out.rows.begin()+3,out.rows.begin()+6);out.rows.erase(out.rows.begin());}break;
     case Page::Rooms:{
         auto rooms=filtered(v);out.title="Public rooms ("+std::to_string(rooms.size())+")";
         out.rows.push_back({"Filters / search / sort",""});out.rows.push_back({"Refresh room list",""});
@@ -89,7 +89,7 @@ View build(){
             if(r.ping_ms>=0)value+="  "+std::to_string(r.ping_ms)+" ms";
             if(r.version!=azl::room::kNetworkVersion)value+="  [incompatible]";
             out.rows.push_back({r.name+(r.game.empty()?"":" - "+r.game),value,r.version==azl::room::kNetworkVersion});
-        }out.hint="A: join   Right: ping selected room   B: back   Touch / right stick: scroll";break;
+        }break;
     }
     case Page::Filters:
         out.title="Room filters";
@@ -104,9 +104,12 @@ View build(){
     }
     return out;
 }
+// the settings' lines as activate numbers them: the options menu has the first and the three about rooms itself
+int setting(){return everything?selected:selected<2?selected+1:selected+4;}
+bool choice(){return page==Page::Settings&&(setting()==0||setting()==10);}
 void activate(int dir=1,bool ping=false){
     auto v=network::view(page==Page::Rooms);auto c=v.config;
-    if(page==Page::Settings){switch(selected){
+    if(page==Page::Settings){switch(setting()){
     case 0:c.enabled=!c.enabled;network::apply(c);break;
     case 1:if(ping){network::Room r;r.host=c.host;r.port=c.port;network::ping(r);}else request(Edit::Host,"Room hostname or IPv4 address",c.host,253);break;
     case 2:request(Edit::Port,"Room UDP port",std::to_string(c.port),5,false,true);break;
@@ -147,21 +150,39 @@ void activate(int dir=1,bool ping=false){
     }else if(page==Page::Chat&&selected==0)request(Edit::Chat,"Send a room chat message","",128);
 }
 }
-void open(){std::lock_guard lock(mutex);shown=true;navigate(Page::Settings);}
+void open(Start start){
+    std::lock_guard lock(mutex);
+    everything=start==Start::Everything;root=Page::Settings;navigate(root);
+    if(start==Start::Rooms||start==Start::Connect){  // as those lines of the settings do
+        const auto c=network::view().config;
+        if(start==Start::Connect){network::apply(c,true);root=Page::Connected;}
+        else if(!c.enabled){network::report("Turn wireless communication on first.");return;}
+        else{
+            root=Page::Rooms;
+            if(c.web_api_url.empty())request(Edit::BrowseApi,"Public room Web API URL",c.web_api_url,512);
+            else network::browse();
+        }
+    }
+    if(start==Start::Room)root=Page::Connected;
+    navigate(root);shown=true;
+}
 void close(){std::lock_guard lock(mutex);shown=false;}
 bool active(){return shown.load();}
+bool wireless(){return network::view().config.enabled;}
+void toggle_wireless(){auto c=network::view().config;c.enabled=!c.enabled;network::apply(c);}
+std::string status(){return network::view().status;}
 void buttons(uint32_t pressed){
     if(!shown)return;std::lock_guard lock(mutex);completed();if(network_keyboard::active())return;
     if(pressed&VPAD_BUTTON_B){
-        if(page==Page::Settings){shown=false;return;}
-        navigate(page==Page::Filters?Page::Rooms:page==Page::Members||page==Page::Chat?Page::Connected:Page::Settings);return;
+        if(page==root){shown=false;return;}
+        navigate(page==Page::Filters?Page::Rooms:page==Page::Members||page==Page::Chat?Page::Connected:root);return;
     }
     auto rows=build().rows;int count=rows.size();if(!count)return;
     selected=std::clamp(selected,0,count-1);
     if(pressed&VPAD_BUTTON_DOWN){selected=std::min(count-1,selected+1);list.reveal(selected,count);}
     if(pressed&VPAD_BUTTON_UP){selected=std::max(0,selected-1);list.reveal(selected,count);}
-    if(pressed&VPAD_BUTTON_RIGHT){if(page==Page::Rooms||page==Page::Settings&&selected==1)activate(1,true);else if(page==Page::Filters||page==Page::Settings&&(selected==0||selected==10))activate(1);}
-    if(pressed&VPAD_BUTTON_LEFT&&(page==Page::Filters||page==Page::Settings&&(selected==0||selected==10)))activate(-1);
+    if(pressed&VPAD_BUTTON_RIGHT){if(page==Page::Rooms||page==Page::Settings&&setting()==1)activate(1,true);else if(page==Page::Filters||choice())activate(1);}
+    if(pressed&VPAD_BUTTON_LEFT&&(page==Page::Filters||choice()))activate(-1);
     if(pressed&VPAD_BUTTON_A)activate();
 }
 void pointer(bool down,float x,float y,float right_y,float seconds){

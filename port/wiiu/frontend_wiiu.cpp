@@ -49,6 +49,7 @@
 #include "loader.h"
 #include "menu_shortcut.h"
 #include "network_menu.h"
+#include "overlay_pack.h"
 #include "network_keyboard.h"
 #include "network_settings.h"
 #include "wup_update_guard.h"
@@ -171,6 +172,10 @@ void frontend_live_text(const std::string &) {}
 static volatile bool route_quit;
 void frontend_live_key(const std::string &key) {  // a route's "KEY <name>"
     if (key == "menu") wiiu::menu_input(0, true);
+    static const std::pair<const char *, u32> k_menu[] = {{"up", VPAD_BUTTON_UP}, {"down", VPAD_BUTTON_DOWN}, {"left", VPAD_BUTTON_LEFT}, {"right", VPAD_BUTTON_RIGHT},
+                                                          {"a", VPAD_BUTTON_A}, {"b", VPAD_BUTTON_B}, {"l", VPAD_BUTTON_L}, {"r", VPAD_BUTTON_R}};
+    for (const auto &[name, button] : k_menu)
+        if (key == name && wiiu::menu_open()) wiiu::menu_input(button, false);
     if (key != "quit") return;
     if (wiiu::debug_flag("cemu")) route_quit = true;
     else wiiu::menu_quit_now();
@@ -835,7 +840,7 @@ static int hid_thread(int, void *) {
             wiiu::network_menu::pointer(network_touch,network_px,network_py,network_ry,seconds);
         }
         wiiu::menu_input(presses, toggle_menu);
-        if (tap && !presses && !toggle_menu && menu_was_open && wiiu::menu_open() && !wiiu::network_menu::active()) wiiu::menu_touch(px, py);
+        if (tap && !presses && !toggle_menu && menu_was_open && wiiu::menu_open() && !wiiu::network_keyboard::active()) wiiu::menu_touch(px, py);
         const bool menu_took_input = menu_was_open || wiiu::menu_open();
         if (!menu_took_input || wiiu::network_keyboard::active()) {
             wiiu::keyboard_input();
@@ -1210,6 +1215,9 @@ static int card_thread(int, void *) {
             wiiu::save_backup::note_newest();
             wiiu::fs_end();
         }
+#ifndef RECOMP_CLASSIC_MENU
+        if (pass == 25) overlay::pack::prepare();  // the options menu's pictures, once the game's own start is behind it
+#endif
         if (want_hang_dump) {
             const u32 seconds = want_hang_dump - 1;
             want_hang_dump = 0;

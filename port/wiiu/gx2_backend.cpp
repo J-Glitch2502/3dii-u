@@ -70,7 +70,8 @@
 #include "surface_readback.h"
 #include "settings.h"
 #include "save_backup.h"
-#include "overlay_rows.h"
+#include "overlay_menu.h"
+#include "overlay_pack.h"
 #include "shader_compile.h"
 #include "tex_pack.h"
 #include "shadergen.h"
@@ -6008,22 +6009,38 @@ void gfx_vblank() { vblank_pending = true; }
 // A game that's held to a frame rate (cap_game) has a line to let it run free, between the volume and quitting: its cutscenes are timed for
 // that rate, the rest of it may look better without (the user, 2026-11-14)
 static bool menu_can_restart;
-static overlay::Rows menu_rows() {
-    return overlay::Rows(cap_game,
-#ifdef RECOMP_RESUMABLE
-        true,
-#else
-        false,
-#endif
-#ifdef RECOMP_CLASSIC_MENU
-        false,
-#else
-        true,
-#endif
-        menu_can_restart);
-}
 static volatile bool menu_is_open;
-static volatile int menu_item, menu_speed = 100, menu_volume = 100;
+static volatile int menu_speed = 100, menu_volume = 100;
+#ifdef RECOMP_CLASSIC_MENU
+static volatile int menu_item;
+static int classic_lines(overlay::Item (&line)[16]) {  // NoItem: back to the game
+    int n = 0;
+    for (const overlay::Item i : {overlay::NoItem, overlay::Speed, overlay::Volume, overlay::Language, overlay::Tv, overlay::Pad, overlay::Resolution, overlay::Fps}) line[n++] = i;
+    if (cap_game) line[n++] = overlay::Limit;
+#ifdef RECOMP_RESUMABLE
+    line[n++] = overlay::SaveState;
+    line[n++] = overlay::LoadState;
+#endif
+    line[n++] = overlay::Server;
+    line[n++] = overlay::Quit;
+    return n;
+}
+#else
+static std::atomic<overlay::State> menu_at;      // where the player is in it (overlay_menu.h)
+static std::atomic<float> menu_split{660};       // between the chosen line's arrows, as it was last drawn on the GamePad
+static overlay::Features menu_features() {
+#ifdef RECOMP_RESUMABLE
+    return {cap_game != 0, true, menu_can_restart};
+#else
+    return {cap_game != 0, false, menu_can_restart};
+#endif
+}
+static void menu_to_top() {  // the page last looked at, at its first line
+    overlay::State s = menu_at;
+    s.row = s.cell = 0, s.sub = overlay::Main;
+    menu_at = s;
+}
+#endif
 static std::atomic<int> debug_menu_request{-1}, debug_speed_request{0};
 static volatile bool menu_quit;
 
@@ -6072,21 +6089,108 @@ void menu_enable_restart() { menu_can_restart = true; }
 static bool menu_restart;
 bool menu_wants_restart() { return menu_restart; }
 
-#ifndef RECOMP_CLASSIC_MENU
-static std::atomic<int> menu_confirm{-1};
+// a line's setting, one step up or down
+static void menu_change(overlay::Item item, int dir) {
+    switch (item) {
+    case overlay::Speed:
+        menu_speed = dir > 0 ? (menu_speed >= 400 ? 400 : menu_speed * 2) : (menu_speed <= 100 ? 100 : menu_speed / 2);
+        kernel::set_clock_speed(menu_speed);
+        break;
+    case overlay::Volume:
+        menu_volume = std::clamp(menu_volume + dir * 10, 0, 100);
+        audio::set_volume(menu_volume / 100.0f);
+        break;
+    case overlay::Language: next_language(dir); break;
+    case overlay::Tv: next_tv_layout(dir); break;
+    case overlay::Pad: next_pad_layout(dir); break;
+    case overlay::Resolution: next_resolution(dir); break;
+    case overlay::Fps:  // the frame rate counter (draw_fps), kept in settings.ini
+        g_settings.show_fps = !g_settings.show_fps;
+        wiiu::settings_due = true;
+        break;
+    case overlay::Limit:
+        if (has_darkmoon_profile()) {
+            g_settings.wiiu_render_mode = (std::clamp(g_settings.wiiu_render_mode, 0, 2) + (dir < 0 ? 2 : 1)) % 3;
+            apply_darkmoon_profile();
+            wiiu::settings_due = true;
+        } else cap_fps = cap_fps ? 0 : cap_game;
+        break;
+    case overlay::Filter:
+        g_settings.smooth = !g_settings.smooth;
+        screen_smooth.store(g_settings.smooth, std::memory_order_relaxed);
+        wiiu::settings_due = true;
+        break;
+    case overlay::Keyboard:  // the keyboard a game asks for, from its next request
+        g_settings.keyboard = g_settings.keyboard == 2 ? 1 : 2;
+        wiiu::settings_due = true;
+        break;
+    case overlay::Wireless: network_menu::toggle_wireless(); break;
+    default: break;
+    }
+}
+
+// what a line does
+static void menu_act(overlay::Item item) {
+    switch (item) {
+#ifdef RECOMP_RESUMABLE
+    case overlay::SaveState:
+    case overlay::LoadState:
+        if (item == overlay::LoadState && !checkpoint::has_state()) break;
+        checkpoint::request(item == overlay::SaveState ? 4 : 2);
+        menu_is_open = false;
+        break;
 #endif
+    case overlay::Quit: menu_quit = true; break;
+#ifdef RECOMP_CLASSIC_MENU
+    case overlay::Server: network_menu::open(network_menu::Start::Everything); break;
+#else
+    case overlay::Backup: save_backup::requests.request(save_backup::Action::Export); break;
+    case overlay::Restore: save_backup::requests.request(save_backup::Action::StageRestore); break;
+    case overlay::Restart: menu_restart = true; break;
+    case overlay::Connect: network_menu::open(network_menu::Start::Connect); break;
+    case overlay::Rooms: network_menu::open(network_menu::Start::Rooms); break;
+    case overlay::Room: network_menu::open(network_menu::Start::Room); break;
+    case overlay::Server: network_menu::open(network_menu::Start::Server); break;
+#endif
+    default: break;
+    }
+}
+
+static void menu_leave() {
+    if (vc_enabled) vc_options = false;  // back to the DS Virtual Console menu
+    else menu_is_open = false;
+}
+
+#ifndef RECOMP_CLASSIC_MENU
+static void menu_did(const overlay::State &s, const overlay::Event &e) {
+    menu_at = s;
+    if (e.kind == overlay::Event::None) return;
+    audio::menu_click();
+    switch (e.kind) {
+    case overlay::Event::Close: menu_leave(); break;
+    case overlay::Event::Change: menu_change(e.item, e.value); break;
+    case overlay::Event::Pick:
+        if (e.item == overlay::Tv) tv_layout = g_settings.tv_layout = e.value;
+        else pad_layout = g_settings.pad_layout = e.value;
+        wiiu::settings_due = true;
+        break;
+    case overlay::Event::Act: menu_act(e.item); break;
+    default: break;
+    }
+}
+#endif
+
 void menu_input(u32 pressed, bool toggle) {
 #ifndef RECOMP_CLASSIC_MENU
     if (save_backup::requests.view().busy) return;
-    if (toggle || (pressed & (VPAD_BUTTON_UP | VPAD_BUTTON_DOWN | VPAD_BUTTON_LEFT | VPAD_BUTTON_RIGHT)))
-        menu_confirm = -1;
-    if (menu_is_open && (pressed & VPAD_BUTTON_B) && menu_confirm.exchange(-1) >= 0) {
-        return;
-    }
 #endif
     if (!menu_is_open) {
         if (menu_allowed && toggle) {
+#ifdef RECOMP_CLASSIC_MENU
             menu_item = 0;
+#else
+            menu_to_top();
+#endif
             vc_fresh = vc_enabled;  // the DS Virtual Console menu, made anew
             vc_options = false;
             menu_is_open = true;
@@ -6102,100 +6206,167 @@ void menu_input(u32 pressed, bool toggle) {
         return;
     }
     if (toggle) { menu_is_open = false; return; }
-    if (pressed & VPAD_BUTTON_B) {
-        if (vc_enabled) vc_options = false;  // back to the DS Virtual Console menu
-        else menu_is_open = false;
-        return;
-    }
-    const auto rows = menu_rows();
-    const int count = rows.count();
-#ifndef RECOMP_CLASSIC_MENU
-    if (pressed & (VPAD_BUTTON_UP | VPAD_BUTTON_DOWN | VPAD_BUTTON_LEFT | VPAD_BUTTON_RIGHT | VPAD_BUTTON_A)) audio::menu_click();
-#endif
-    if(menu_item==rows.network && (pressed&VPAD_BUTTON_A)) {network_menu::open();return;}
+#ifdef RECOMP_CLASSIC_MENU
+    if (pressed & VPAD_BUTTON_B) return menu_leave();
+    overlay::Item lines[16];
+    const int count = classic_lines(lines);
     if (pressed & VPAD_BUTTON_UP) menu_item = (menu_item + count - 1) % count;
     if (pressed & VPAD_BUTTON_DOWN) menu_item = (menu_item + 1) % count;
+    const overlay::Item item = lines[menu_item];
+    const bool a = pressed & VPAD_BUTTON_A;
     const int dir = (pressed & VPAD_BUTTON_RIGHT) ? 1 : (pressed & VPAD_BUTTON_LEFT) ? -1 : 0;
-    if (menu_item == 1 && dir) {
-        menu_speed = dir > 0 ? (menu_speed >= 400 ? 400 : menu_speed * 2) : (menu_speed <= 100 ? 100 : menu_speed / 2);
-        kernel::set_clock_speed(menu_speed);
-    }
-    if (menu_item == 2 && dir) {
-        menu_volume = std::clamp(menu_volume + dir * 10, 0, 100);
-        audio::set_volume(menu_volume / 100.0f);
-    }
-    if (menu_item == 3 && dir) next_language(dir);
-    if (menu_item == 4 && dir) next_tv_layout(dir);
-    if (menu_item == 5 && dir) next_pad_layout(dir);
-    if (menu_item == 6 && dir) next_resolution(dir);
-    if (menu_item == 7 && (dir || (pressed & VPAD_BUTTON_A))) {  // the frame rate counter (draw_fps), kept in settings.ini
-        g_settings.show_fps = !g_settings.show_fps;
-        wiiu::settings_due = true;
-    }
-    if (cap_game && menu_item == 8 && (dir || (pressed & VPAD_BUTTON_A))) {
-        if (has_darkmoon_profile()) {
-            g_settings.wiiu_render_mode = (std::clamp(g_settings.wiiu_render_mode, 0, 2) + (dir < 0 ? 2 : 1)) % 3;
-            apply_darkmoon_profile();
-            wiiu::settings_due = true;
-        } else cap_fps = cap_fps ? 0 : cap_game;
-    }
-#ifndef RECOMP_CLASSIC_MENU
-    if (menu_item == rows.smooth && (dir || (pressed & VPAD_BUTTON_A))) {
-        g_settings.smooth = !g_settings.smooth;
-        screen_smooth.store(g_settings.smooth, std::memory_order_relaxed);
-        wiiu::settings_due = true;
-    }
-    if (menu_item == rows.keyboard && (dir || (pressed & VPAD_BUTTON_A))) {  // the keyboard a game asks for, from its next request
-        g_settings.keyboard = g_settings.keyboard == 2 ? 1 : 2;
-        wiiu::settings_due = true;
-    }
-#endif
-#ifdef RECOMP_RESUMABLE
-    if (pressed & VPAD_BUTTON_A) {
-        const int save_item = rows.states;
-        if (menu_item == save_item || menu_item == save_item + 1) {
-            checkpoint::request(menu_item == save_item ? 4 : 2);
-            menu_is_open = false;
-        }
-    }
-#endif
-    if (pressed & VPAD_BUTTON_A) {
-        if (menu_item == 0) {
-            if (vc_enabled) vc_options = false;
-            else menu_is_open = false;
-        }
-#ifndef RECOMP_CLASSIC_MENU
-        if (menu_item == rows.backup) save_backup::requests.request(save_backup::Action::Export);
-        if (menu_item == rows.restore || menu_item == rows.restart) {
-            if (menu_confirm == menu_item) {
-                if (menu_item == rows.restore) save_backup::requests.request(save_backup::Action::StageRestore);
-                else menu_restart = true;
-                menu_confirm = -1;
-            } else menu_confirm = menu_item;
+    if (dir || (a && (item == overlay::Fps || item == overlay::Limit))) menu_change(item, dir ? dir : 1);
+    if (a && item == overlay::NoItem) menu_leave();
+    else if (a) menu_act(item);
+#else
+    using overlay::Button;
+    constexpr struct {
+        u32 keys;
+        Button button;
+    } k_buttons[] = {{VPAD_BUTTON_B, Button::B}, {VPAD_BUTTON_UP, Button::Up}, {VPAD_BUTTON_DOWN, Button::Down}, {VPAD_BUTTON_LEFT, Button::Left},
+                     {VPAD_BUTTON_RIGHT, Button::Right}, {VPAD_BUTTON_A, Button::A}, {VPAD_BUTTON_L | VPAD_BUTTON_ZL | VPAD_BUTTON_MINUS, Button::Previous},
+                     {VPAD_BUTTON_R | VPAD_BUTTON_ZR | VPAD_BUTTON_PLUS, Button::Next}};
+    for (const auto &b : k_buttons)
+        if (pressed & b.keys) {  // one at a time: the next look has the next
+            overlay::State s = menu_at;
+            const overlay::Event e = overlay::press(s, menu_features(), b.button, tv_layout, pad_layout);
+            return menu_did(s, e);
         }
 #endif
-        if (menu_item == rows.quit) menu_quit = true;
-    }
 }
 
 void menu_touch(int x, int y) {
+    if (network_menu::active()) {  // its list takes touch itself (network_menu::pointer)
+        if (overlay::on_back((float)x, (float)y)) network_menu::buttons(VPAD_BUTTON_B);
+        return;
+    }
     if (vc_enabled && !vc_options) return;  // the DS Virtual Console menu takes touch itself
 #ifndef RECOMP_CLASSIC_MENU
     if (save_backup::requests.view().busy) return;
-    const auto rows = menu_rows();
-    const int row = rows.hit(x, y);
-    if (row < 0) return;
-    // Select the row before activating it so a stray tap cannot quit or restore.
-    if (row != menu_item) {
-        menu_item = row;
-        menu_confirm = -1;
-        audio::menu_click();
-    } else {
-        const bool adjustable = row > 0 && row < rows.states;
-        menu_input(adjustable ? (x < 427 ? VPAD_BUTTON_LEFT : VPAD_BUTTON_RIGHT) : VPAD_BUTTON_A, false);
-    }
+    overlay::State s = menu_at;
+    const overlay::Event e = overlay::touch(s, menu_features(), (float)x, (float)y, menu_split, tv_layout, pad_layout);
+    menu_did(s, e);
 #endif
 }
+
+// what the options menu is drawn with (overlay_menu.h): its pictures' texture and the console's font, on the TV or the GamePad
+static GX2Texture menu_art;
+static u8 menu_art_from;  // 0 not made, 1 our own drawings, 2 the console's too
+
+// (GPU thread, as the menu is drawn) makes the texture at the first look, and again once the console's pictures are on the SD card
+static void make_menu_art() {
+    static bool looked;
+    const bool look = !looked && overlay::pack::ready();
+    if (menu_art_from && !look) return;
+    looked = look;
+    const OSTime t0 = OSGetSystemTime();
+    GX2Surface &s = menu_art.surface;
+    if (!s.image) {
+        s.dim = GX2_SURFACE_DIM_TEXTURE_2D;
+        s.width = overlay::art::kWidth;
+        s.height = overlay::art::kHeight;
+        s.depth = s.mipLevels = 1;
+        s.format = GX2_SURFACE_FORMAT_UNORM_R8_G8;
+        s.aa = GX2_AA_MODE1X;
+        s.use = GX2_SURFACE_USE_TEXTURE;
+        s.tileMode = GX2_TILE_MODE_LINEAR_ALIGNED;
+        menu_art.viewNumMips = menu_art.viewNumSlices = 1;
+        menu_art.compMap = 0x00000001;  // L, L, L, A
+        GX2CalcSurfaceSizeAndAlignment(&s);
+        GX2InitTextureRegs(&menu_art);
+        s.image = memalign(s.alignment, s.imageSize);
+        if (!s.image) return;  // no memory for them now: the menu goes without
+    } else {
+        draw_done();  // the last look at it may still be drawing
+    }
+    u8 *la = (u8 *)malloc(overlay::art::kBytes);
+    if (la && look && overlay::pack::load(la)) menu_art_from = 2;
+    else if (la && !menu_art_from) overlay::art::draw_own(la), menu_art_from = 1;
+    else {
+        free(la);
+        if (!menu_art_from) free(s.image), s.image = nullptr;
+        return;
+    }
+    constexpr u32 row = overlay::art::kWidth * 2;
+    for (u32 y = 0; y < (u32)overlay::art::kHeight; y++) memcpy((u8 *)s.image + (size_t)y * s.pitch * 2, la + (size_t)y * row, row);
+    free(la);
+    GX2Invalidate(GX2_INVALIDATE_MODE_CPU_TEXTURE, s.image, s.imageSize);
+    LOG("[menu] its pictures: %s, in %u ms\n", menu_art_from == 2 ? "this console's System Settings'" : "our own", (u32)OSTicksToMilliseconds(OSGetSystemTime() - t0));
+}
+
+class MenuCanvas final : public overlay::Canvas {
+public:
+    explicit MenuCanvas(GX2ColorBuffer *cb) : cb_(cb), w_(cb->surface.width), h_(cb->surface.height), kx_(w_ / overlay::kWidth), k_(h_ / overlay::kHeight), font_(ui_font::load()) {
+        GX2SetColorBuffer(cb, GX2_RENDER_TARGET_0);
+        cur_color = nullptr;
+        begin_blit();
+        GX2SetViewport(0, 0, (float)w_, (float)h_, 0, 1);
+        GX2SetScissor(0, 0, w_, h_);
+        GX2SetColorControl(GX2_LOGIC_OP_COPY, 1, FALSE, TRUE);
+        GX2SetBlendControl(GX2_RENDER_TARGET_0, GX2_BLEND_MODE_SRC_ALPHA, GX2_BLEND_MODE_INV_SRC_ALPHA, GX2_BLEND_COMBINE_MODE_ADD, FALSE, GX2_BLEND_MODE_ONE,
+                           GX2_BLEND_MODE_ZERO, GX2_BLEND_COMBINE_MODE_ADD);
+    }
+    ~MenuCanvas() { GX2Invalidate(GX2_INVALIDATE_MODE_COLOR_BUFFER, cb_->surface.image, cb_->surface.imageSize); }
+
+    void piece(overlay::art::Piece p, float x0, float y0, float x1, float y1, float u0, float v0, float u1, float v1, overlay::Colour black, overlay::Colour white,
+               float alpha) override {
+        using namespace overlay;
+        if (menu_art.surface.image) {
+            bind(&menu_art, &blit_sampler);
+            const art::Cell &c = art::kCells[p];
+            // half a pixel inside the cell at most: larger than drawn, a picture's edge would mix with its neighbour's
+            const auto along = [](float t, int start, int size, int whole) { return (start + std::clamp(t * size, 0.5f, size - 0.5f)) / whole; };
+            u0 = along(u0, c.x, c.w, art::kWidth), u1 = along(u1, c.x, c.w, art::kWidth);
+            v0 = along(v0, c.y, c.h, art::kHeight), v1 = along(v1, c.y, c.h, art::kHeight);
+        } else {  // no memory for the pictures: plain areas and the words
+            if (p == art::Ramp) black = white = {(black.r + white.r) / 2, (black.g + white.g) / 2, (black.b + white.b) / 2}, u0 = u1 = v0 = v1 = 0.5f;
+            else if (p != art::Disk && p != art::Triangle) return;
+            bind(p == art::Triangle ? &arrow_tex : &disk_tex, &blit_sampler);
+        }
+        colours({white.r - black.r, white.g - black.g, white.b - black.b, alpha, black.r, black.g, black.b, 0});
+        draw_rect(w_, h_, x0 * kx_, y0 * k_, x1 * kx_, y1 * k_, u0, v0, u1, v1);
+    }
+    float text_width(const char *text, float size) override { return (font_ ? ui_font::width(text, size * k_) : (6.0f * strlen(text) - 1) * pixel(size)) / kx_; }
+    void text(const char *text, float x, float y, float size, overlay::Colour c) override {
+        x = std::floor(x * kx_ + 0.5f), y = std::floor(y * k_ + 0.5f);
+        colours({c.r, c.g, c.b, 1, 0, 0, 0, 0});
+        if (!font_) {  // the built-in one, without the console's
+            bind(&font_tex, &lut_sampler);
+            draw_text(w_, h_, text, x, std::floor(y + (size * k_ - 7 * pixel(size)) / 2), pixel(size));
+            return;
+        }
+        bind(&ui_font::texture(), &blit_sampler);
+        ui_font::Quad q[128];
+        const int n = ui_font::quads(text, size * k_, x, y, q, 128);
+        for (int i = 0; i < n; i++) draw_rect(w_, h_, q[i].x0, q[i].y0, q[i].x1, q[i].y1, q[i].u0, q[i].v0, q[i].u1, q[i].v1);
+    }
+    void clip(float y0, float y1) override {
+        const u32 top = (u32)std::max(0.0f, y0 * k_), bottom = std::min(h_, (u32)(y1 * k_));
+        GX2SetScissor(0, top, w_, bottom - top);
+    }
+
+private:
+    float pixel(float size) const { return std::max(1.0f, std::floor(size * k_ / 9)); }
+    void bind(const GX2Texture *t, const GX2Sampler *s) {
+        if (t == bound_) return;
+        GX2SetPixelTexture(bound_ = t, 0);
+        GX2SetPixelSampler(s, 0);
+    }
+    void colours(const std::array<float, 8> &v) {  // the texture times the first four, plus the others
+        if (v == colours_) return;
+        colours_ = v;
+        auto *u = (u32 *)ring_alloc(256, 256);
+        for (u32 i = 0; i < 8; i++) u[i] = swap_float(v[i]);
+        GX2Invalidate((GX2InvalidateMode)(GX2_INVALIDATE_MODE_CPU | GX2_INVALIDATE_MODE_UNIFORM_BLOCK), u, 32);
+        GX2SetPixelUniformBlock(0, 32, u);
+    }
+    GX2ColorBuffer *cb_;
+    u32 w_, h_;
+    float kx_, k_;
+    bool font_;
+    const GX2Texture *bound_ = nullptr;
+    std::array<float, 8> colours_{1, 1, 1, 1, 0, 0, 0, 0};  // as begin_blit leaves them
+};
 
 #ifdef RECOMP_CLASSIC_MENU
 // Keep the original left-stick options overlay, including checkpoint controls.
@@ -6212,7 +6383,8 @@ static void draw_menu_on(GX2ColorBuffer *cb) {
     draw_rect(w, h, 127, 60, 727, 470, 0, 0, 1, 1);
     set_blit_colors(0, 0, 0, 0.42f, 0.27f, 0.08f);
     draw_rect(w, h, 127, 60, 727, 104, 0, 0, 1, 1);
-    const int count = menu_rows().count();
+    overlay::Item lines[16];
+    const int count = classic_lines(lines);
     const float rowh = count > 12 ? 24 : count > 10 ? 27 : count == 10 ? 33 : 36, top = 114;  // a tenth line (the frame limit): closer together, in the same box
     set_blit_colors(0, 0, 0, 1.0f, 0.45f, 0.0f);
     draw_rect(w, h, 145, top + menu_item * rowh - 4, 709, top + menu_item * rowh + (count > 10 ? 27 : count == 10 ? 32 : 38), 0, 0, 1, 1);
@@ -6272,198 +6444,74 @@ static void draw_menu_on(GX2ColorBuffer *cb) {
     GX2Invalidate(GX2_INVALIDATE_MODE_COLOR_BUFFER, cb->surface.image, cb->surface.imageSize);
 }
 #else
-static void draw_menu_on(GX2ColorBuffer *cb) {
-    const float W = (float)cb->surface.width, H = (float)cb->surface.height, k = H / 480;
-    const u32 w = (u32)W, h = (u32)H;
-    const auto at = [&](float v) { return std::floor(v * k + 0.5f); };
-    const bool font = ui_font::load();
-    const auto pixel_scale = [&](float size) { return std::max(1.0f, std::floor(size * k / 8)); };  // the built-in font, without the console's
-    const auto text_w = [&](const char *s, float size) { return font ? ui_font::width(s, size * k) : (6.0f * strlen(s) - 1) * pixel_scale(size); };
-    const auto text = [&](const char *s, float x, float y, float size, float r, float g, float b) {
-        set_blit_colors(r, g, b, 0, 0, 0);
-        if (!font) {
-            GX2SetPixelTexture(&font_tex, 0);
-            GX2SetPixelSampler(&lut_sampler, 0);
-            draw_text(w, h, s, std::floor(x), std::floor(y + (size * k - 7 * pixel_scale(size)) / 2), pixel_scale(size));
-            return;
-        }
-        GX2SetPixelTexture(&ui_font::texture(), 0);
-        GX2SetPixelSampler(&blit_sampler, 0);
-        ui_font::Quad q[64];
-        const int n = ui_font::quads(s, size * k, std::floor(x), std::floor(y), q, 64);
-        for (int i = 0; i < n; i++) draw_rect(w, h, q[i].x0, q[i].y0, q[i].x1, q[i].y1, q[i].u0, q[i].v0, q[i].u1, q[i].v1);
-    };
-    const auto paint = [&](float r, float g, float b) {  // round shapes and plain areas after it
-        GX2SetPixelTexture(&disk_tex, 0);
-        GX2SetPixelSampler(&blit_sampler, 0);
-        set_blit_colors(r, g, b, 0, 0, 0);
-    };
-    const auto fill = [&](float x0, float y0, float x1, float y1) { draw_rect(w, h, x0, y0, x1, y1, 0.5f, 0.5f, 0.5f, 0.5f); };
-    const auto arrow = [&](float x, float y, float size, bool left, float r, float g, float b) {
-        GX2SetPixelTexture(&arrow_tex, 0);
-        GX2SetPixelSampler(&blit_sampler, 0);
-        set_blit_colors(r, g, b, 0, 0, 0);
-        draw_rect(w, h, x, y, x + size, y + size, left ? 1 : 0, 0, left ? 0 : 1, 1);
-    };
-
-    // the lines: what each is, and what it's set to (nothing for the two that act)
+static overlay::Content menu_content() {
+    using namespace overlay;
     static const char *const k_languages[12] = {"Japanese", "English", "French",  "German",     "Italian", "Spanish",
                                                 "Chinese",  "Korean",  "Dutch",   "Portuguese", "Russian", "Chinese (Taiwan)"};
-    static const char *const k_tv_layouts[screens::kTvLayouts] = {"Top Screen",      "Side by Side",  "Stacked",           "Big Top + Small",
-                                                                  "Bottom Screen",   "Big Bottom + Small", "Top Screen (16:9 stretch)",
-                                                                  "Book (touch on the right)", "Book (touch on the left)"};
-    static const char *const k_pad_layouts[screens::kPadLayouts] = {"Bottom Screen", "Top Screen", "Stacked", "Side by Side", "Top Screen (16:9 stretch)", "Top Large, Small Bottom", "Book (touch on the right)", "Book (touch on the left)", "Bottom Large, Small Top", "Bottom Screen (16:9 stretch)"};
-    const auto rows = menu_rows();
-    const int count = rows.count(), quit = rows.quit, confirm = menu_confirm;
-    char speed[16], vol[16], res[16], cap[16];
-    snprintf(speed, sizeof speed, "%d%%", menu_speed);
-    snprintf(vol, sizeof vol, "%d%%", menu_volume);
-    snprintf(res, sizeof res, "%dp", g_settings.resolution);
-    if (cap_fps) snprintf(cap, sizeof cap, "%u fps", (unsigned)cap_fps);
-    else snprintf(cap, sizeof cap, "Off");
-    const char *labels[20] = {"Back to Game", "Game Speed", "Volume", "Language", "TV Display", "GamePad Display", "Resolution", "FPS Counter", "Frame Limit"};
-    const char *values[20] = {"", speed, vol, k_languages[menu_language()], k_tv_layouts[tv_layout % screens::kTvLayouts],
-                              k_pad_layouts[pad_layout % screens::kPadLayouts], res, g_settings.show_fps ? "On" : "Off", cap};
+    Content m;
+    m.features = menu_features();
+    m.state = menu_at;
+    m.volume = menu_volume;
+    if (vc_enabled) m.close = "Back";
+    m.value[Speed] = std::to_string(menu_speed) + "%";
+    m.value[Volume] = std::to_string(menu_volume) + "%";
+    m.value[Limit] = cap_fps ? std::to_string(cap_fps) + " fps" : "Off";
     if (cap_game && has_darkmoon_profile()) {
         const char *modes[] = {"Balanced", "Sharp", "Fast"};
-        labels[8] = "Rendering Mode";
-        values[8] = modes[std::clamp(g_settings.wiiu_render_mode, 0, 2)];
+        m.limit = "Rendering mode";
+        m.value[Limit] = modes[std::clamp(g_settings.wiiu_render_mode, 0, 2)];
     }
+    m.value[Tv] = layout_name(true, tv_layout);
+    m.value[Pad] = layout_name(false, pad_layout);
+    m.value[Resolution] = std::to_string(g_settings.resolution) + "p";
+    m.value[Filter] = screen_smooth.load(std::memory_order_relaxed) ? "Smooth" : "Sharp";
+    m.value[Fps] = g_settings.show_fps ? "On" : "Off";
+    m.value[Wireless] = network_menu::wireless() ? "On" : "Off";
+    m.value[Language] = k_languages[menu_language()];
+    m.value[Keyboard] = g_settings.keyboard == 2 ? "Off (game's text)" : "Wii U";
 #ifdef RECOMP_RESUMABLE
-    const int state_item = rows.states;
-    labels[state_item] = "Save State";
-    labels[state_item + 1] = checkpoint::has_state() ? "Load State" : "Load State (Empty)";
+    if (!checkpoint::has_state()) m.value[LoadState] = "Empty";
 #endif
-    labels[rows.smooth] = "Screen Filter";
-    values[rows.smooth] = screen_smooth.load(std::memory_order_relaxed) ? "Smooth" : "Sharp";
-    static const char *const k_keyboards[2] = {"Wii U", "Off (Game's Text)"};
-    labels[rows.keyboard] = "Keyboard";
-    values[rows.keyboard] = k_keyboards[g_settings.keyboard == 2];
-    labels[rows.network] = "Network Settings";
-    labels[rows.backup] = "Back Up Save to SD Card";
-    labels[rows.restore] = confirm == rows.restore ? "Confirm Restore Next Start" : "Restore Newest Backup Next Start";
-    if (rows.restart >= 0) labels[rows.restart] = confirm == rows.restart ? "Confirm Restart" : "Restart Game";
-    labels[quit] = "Return to Wii U Menu";
-    values[quit] = "";
+    // the line above the panel: how something went, or what a change waits for
+    const auto backup = save_backup::requests.view();
+    const Item item = chosen(m.state, m.features);
+    if (backup.busy) m.status = backup.message;
+    else if (m.state.page == PageSaves) {
+        m.status = backup.message;
+#ifdef RECOMP_RESUMABLE
+        if (const char *result = checkpoint::result_message(); m.status.empty() && result) m.status = result;
+#endif
+    } else if (m.state.page == PageOnline) m.status = network_menu::status();
+    else if (m.state.page == PageSystem && menu_language() != kernel::cfg_language()) m.status = "The game changes language when it next starts.";  // it takes its language as it starts
+    else if (item == Pad && (pad_layout == 1 || pad_layout == 4)) m.status = "Touch is off while the GamePad shows only the top screen.";
+    else if (m.state.page == PageScreens && g_settings.resolution != start_resolution) m.status = "The resolution changes when the game next starts.";  // targets keep their size
+    return m;
+}
 
-    GX2SetColorBuffer(cb, GX2_RENDER_TARGET_0);
+static void draw_menu_on(GX2ColorBuffer *cb) {
+    MenuCanvas canvas(cb);
+    float split = menu_split;
+    overlay::draw(canvas, menu_content(), split);
+    if (cb == drc_cb) menu_split = split;
+}
+
+// The TV while the player looks for a layout for it: the game's last pictures as that layout puts them, and its name. false: there are none yet
+static bool draw_tv_preview() {
+    const overlay::State s = menu_at;
+    if (s.sub != overlay::ChooseTv || !menu_shot[0].tex || !menu_shot[1].tex) return false;
+    const int layout = overlay::layout_of(s);
+    GX2ClearColor(tv_cb, 0, 0, 0, 1);
+    restore_context();
+    GX2SetColorBuffer(tv_cb, GX2_RENDER_TARGET_0);
     cur_color = nullptr;
     begin_blit();
-    GX2SetViewport(0, 0, W, H, 0, 1);
-    GX2SetScissor(0, 0, w, h);
-    GX2SetColorControl(GX2_LOGIC_OP_COPY, 1, FALSE, TRUE);
-    GX2SetBlendControl(GX2_RENDER_TARGET_0, GX2_BLEND_MODE_SRC_ALPHA, GX2_BLEND_MODE_INV_SRC_ALPHA, GX2_BLEND_COMBINE_MODE_ADD, FALSE, GX2_BLEND_MODE_ONE,
-                       GX2_BLEND_MODE_ZERO, GX2_BLEND_COMBINE_MODE_ADD);
-    // the blue ground, lighter at the top
-    for (int b = 0; b < 24; b++) {
-        const float f = b / 23.0f;
-        paint(0.45f - 0.18f * f, 0.59f - 0.20f * f, 0.86f - 0.16f * f);
-        fill(0, std::floor(H * b / 24), W, std::floor(H * (b + 1) / 24));
+    for (int which = 0; which < 2; which++) {
+        Rect r;
+        if (screens::tv_rect(layout, which, tv_cb->surface.width, tv_cb->surface.height, r)) draw_screen(menu_shot[which], r.x, r.y, r.w, r.h, r.turn);
     }
-    // the heading band, its light edge, and the title on a shadow
-    for (int b = 0; b < 4; b++) {
-        paint(0.17f - 0.015f * b, 0.24f - 0.02f * b, 0.44f - 0.03f * b);
-        fill(0, at(14 * b), W, at(14 * (b + 1)));
-    }
-    paint(0.64f, 0.73f, 0.93f);
-    fill(0, at(56), W, at(58));
-    const char *title = "3Dii U Menu";
-    const float title_x = std::floor((W - text_w(title, 30)) / 2);
-    text(title, title_x + at(2), at(11) + at(2), 30, 0.04f, 0.07f, 0.16f);
-    text(title, title_x, at(11), 30, 1, 1, 1);
-    std::string status = save_backup::requests.view().message;
-#ifdef RECOMP_RESUMABLE
-    if (const char *result = checkpoint::result_message(); status.empty() && result) status = result;
-#endif
-    if (confirm == rows.restore) status = "The newest SD backup will replace this save next start. A confirms. B cancels.";
-    if (confirm >= 0 && confirm == rows.restart) status = "Unsaved progress will be lost. A confirms. B cancels.";
-    if (!status.empty()) {
-        const bool shorten = text_w(status.c_str(), 11) > W - at(80);
-        while (!status.empty() && text_w((status + (shorten ? "..." : "")).c_str(), 11) > W - at(80)) {
-            size_t end = status.size() - 1;
-            while (end && ((unsigned char)status[end] & 0xc0) == 0x80) --end;
-            status.resize(end);
-        }
-        if (shorten) status += "...";
-        text(status.c_str(), (W - text_w(status.c_str(), 11)) / 2, at(43), 11, 1, 1, 1);
-    }
-    // the dark frame and its tiles
-    paint(0.47f, 0.58f, 0.84f);
-    draw_round_rect(w, h, at(24), at(68), W - at(24), H - at(56), at(16));
-    paint(0.11f, 0.17f, 0.35f);
-    draw_round_rect(w, h, at(27), at(71), W - at(27), H - at(59), at(13));
-    const float tile = rows.height(), text_size = std::min(19.0f, tile);
-    const float x0 = at(40), x1 = W - at(40), side = at(16), bar = at(9), bar_gap = at(3), arrow_size = at(11);
-    for (int i = 0; i < count; i++) {
-        const float y0 = at(rows.top(i)), y1 = at(rows.top(i) + tile), mid = (y0 + y1) / 2;
-        const bool chosen = i == menu_item, adjustable = i != 0 && i < rows.states;
-        if (chosen) {
-            paint(0.18f, 0.76f, 1.0f);
-            draw_round_rect(w, h, x0 - at(4), y0 - at(4), x1 + at(4), y1 + at(4), at(11));
-            paint(1, 1, 1);
-            draw_round_rect(w, h, x0, y0, x1, y1, at(7));
-        } else {
-            paint(0.63f, 0.67f, 0.77f);
-            draw_round_rect(w, h, x0, y0, x1, y1, at(7));
-            paint(0.93f, 0.94f, 0.96f);
-            draw_round_rect(w, h, x0 + at(1.5f), y0 + at(1.5f), x1 - at(1.5f), y1 - at(1.5f), at(6));
-        }
-        const float ty = mid - text_size * k / 2;
-        if (i == quit) text(labels[i], x0 + side, ty, text_size, 0.78f, 0.16f, 0.12f);
-        else text(labels[i], x0 + side, ty, text_size, 0.17f, 0.19f, 0.24f);
-        if (!adjustable) continue;
-        float end = x1 - side;
-        if (chosen) {
-            arrow(end - arrow_size, mid - arrow_size / 2, arrow_size, false, 0.10f, 0.60f, 0.92f);
-            end -= arrow_size + at(10);
-        }
-        const float vw = text_w(values[i], text_size);
-        text(values[i], end - vw, ty, text_size, chosen ? 0.04f : 0.33f, chosen ? 0.38f : 0.37f, chosen ? 0.68f : 0.47f);
-        float start = end - vw;
-        if (i == 2) {  // the volume, as ten blocks before its number
-            for (int s = 9; s >= 0; s--) {
-                const float bx1 = start - at(12) - (9 - s) * (bar + bar_gap);
-                if (s < menu_volume / 10) paint(0.12f, 0.65f, 0.95f);
-                else paint(0.78f, 0.80f, 0.86f);
-                draw_round_rect(w, h, bx1 - bar, mid - at(7), bx1, mid + at(7), at(2));
-            }
-            start -= at(12) + 10 * (bar + bar_gap) - bar_gap;
-        }
-        if (chosen) arrow(start - at(10) - arrow_size, mid - arrow_size / 2, arrow_size, true, 0.10f, 0.60f, 0.92f);
-    }
-    // the dark bar at the foot: B to close, A to choose, left and right to change
-    const float by0 = H - at(46), by1 = H - at(10), bmid = (by0 + by1) / 2, ball = at(24), note = 16;
-    const char *const k_words[3] = {"Close", "Choose", "Change"};
-    float wide_bar = at(18);
-    for (int i = 0; i < 3; i++) wide_bar += ball + at(8) + text_w(k_words[i], note) + at(22);
-    paint(0.06f, 0.06f, 0.08f);
-    draw_round_rect(w, h, -at(30), by0, wide_bar, by1, (by1 - by0) / 2);
-    float x = at(18);
-    for (int i = 0; i < 3; i++) {
-        if (i < 2) {
-            paint(1, 1, 1);
-            draw_round_rect(w, h, x, bmid - ball / 2, x + ball, bmid + ball / 2, ball / 2);
-            const char *letter = i == 0 ? "B" : "A";
-            text(letter, x + (ball - text_w(letter, note)) / 2, bmid - note * k / 2, note, 0.12f, 0.12f, 0.15f);
-        } else {
-            arrow(x, bmid - ball / 4, ball / 2, true, 1, 1, 1);
-            arrow(x + ball / 2, bmid - ball / 4, ball / 2, false, 1, 1, 1);
-        }
-        x += ball + at(8);
-        text(k_words[i], x, bmid - note * k / 2, note, 1, 1, 1);
-        x += text_w(k_words[i], note) + at(22);
-    }
-    // what a change waits for, beside the bar
-    const char *hint = nullptr;
-    if (menu_item == 3 && menu_language() != kernel::cfg_language()) hint = "The game changes language when it next starts.";  // a game takes its language as it starts
-    if (menu_item == 5 && (pad_layout == 1 || pad_layout == 4)) hint = "Touch is off in top-only layouts.";
-    if (menu_item == 6 && g_settings.resolution != start_resolution) hint = "The resolution changes when the game next starts.";  // targets keep their size
-    if (hint) {
-        const float hx = wide_bar + at(16), hy = bmid - note * k / 2;
-        text(hint, hx + at(1), hy + at(1), note, 0.04f, 0.07f, 0.16f);
-        text(hint, hx, hy, note, 1, 1, 1);
-    }
-    GX2Invalidate(GX2_INVALIDATE_MODE_COLOR_BUFFER, cb->surface.image, cb->surface.imageSize);
+    MenuCanvas canvas(tv_cb);
+    overlay::draw_caption(canvas, overlay::layout_name(true, layout));
+    return true;
 }
 #endif
 #ifdef RECOMP_RESUMABLE
@@ -6541,42 +6589,27 @@ void draw_chat_on(GX2ColorBuffer *cb) {
     for(size_t i=0;i<border_chat.size();i++)draw_text(854,480,border_chat[i].c_str(),r.x+6,y+6+i*9*scale,scale);
     GX2Invalidate(GX2_INVALIDATE_MODE_COLOR_BUFFER,cb->surface.image,cb->surface.imageSize);
 }
-static void draw_network_on(GX2ColorBuffer *cb) {
-    const auto view=network_menu::view();
-    const float w=854,h=480;
-    GX2SetColorBuffer(cb,GX2_RENDER_TARGET_0);cur_color=nullptr;begin_blit();
-    GX2SetViewport(0,0,cb->surface.width,cb->surface.height,0,1);
-    GX2SetScissor(0,0,cb->surface.width,cb->surface.height);
-    GX2SetColorControl(GX2_LOGIC_OP_COPY,1,FALSE,TRUE);
-    GX2SetBlendControl(GX2_RENDER_TARGET_0,GX2_BLEND_MODE_SRC_ALPHA,GX2_BLEND_MODE_INV_SRC_ALPHA,GX2_BLEND_COMBINE_MODE_ADD,FALSE,GX2_BLEND_MODE_ONE,GX2_BLEND_MODE_ZERO,GX2_BLEND_COMBINE_MODE_ADD);
-    auto rect=[&](float x,float y,float width,float height,float r,float g,float b){
-        GX2SetPixelTexture(&black_tex,0);GX2SetPixelSampler(&blit_sampler,0);set_blit_colors(0,0,0,r,g,b);draw_rect(w,h,x,y,x+width,y+height,0,0,1,1);
-    };
-    auto text=[&](std::string value,float x,float y,int scale,float r,float g,float b,unsigned max){
-        if(value.size()>max)value=value.substr(0,max-3)+"...";
-        for(char &c:value)if(static_cast<unsigned char>(c)<32)c=' ';
-        GX2SetPixelTexture(&font_tex,0);GX2SetPixelSampler(&lut_sampler,0);set_blit_colors(r,g,b,0,0,0);draw_text(w,h,value.c_str(),x,y,scale);
-    };
-    rect(0,0,w,h,.08f,.13f,.23f);rect(0,0,w,58,.12f,.24f,.41f);
-    text(view.title,24,16,3,1,1,1,43);
-    text(view.status,24,70,2,.68f,.84f,1,65);
+static void draw_network() {
+    network_menu::View view = network_menu::view();
+    std::vector<const char *> words{view.title.c_str(), view.status.c_str()};
+    std::vector<overlay::ListRow> rows;
     using G=network::ListGesture;
-    GX2SetScissor(0,unsigned(G::top*cb->surface.height/h),cb->surface.width,unsigned((G::bottom-G::top)*cb->surface.height/h));
-    for(unsigned i=0;i<view.rows.size();i++) {
-        const float y=G::top+i*G::row-view.scroll;if(y+G::row<G::top||y>G::bottom)continue;
-        const auto &row=view.rows[i];bool selected=int(i)==view.selected;
-        rect(24,y,788,45,selected?.14f:.12f,selected?.43f:.20f,selected?.64f:.31f);
-        text(row.label,34,y+5,2,row.enabled?1:.5f,row.enabled?1:.5f,row.enabled?1:.5f,63);
-        text(row.value,34,y+25,2,.64f,.82f,.98f,63);
+    const auto clean=[](std::string &s){for(char &c:s)if(static_cast<unsigned char>(c)<32)c=' ';};
+    clean(view.title);clean(view.status);
+    for(size_t i=0;i<view.rows.size();i++) {
+        auto &row=view.rows[i];
+        clean(row.label);clean(row.value);
+        rows.push_back({row.label,row.value,row.enabled});
+        const float y=G::top+i*G::row-view.scroll;
+        if(y+G::row<G::top||y>G::bottom)continue;
+        words.push_back(row.label.c_str());words.push_back(row.value.c_str());
     }
-    GX2SetScissor(0,0,cb->surface.width,cb->surface.height);
-    const float area=G::bottom-G::top,total=std::max(area,view.rows.size()*G::row);
-    const float thumb=std::clamp(area*area/total,24.f,area);
-    const float y=G::top+(area-thumb)*(view.scroll/std::max(1.f,total-area));
-    rect(818,G::top,30,area,.16f,.23f,.34f);rect(820,y,26,thumb,.35f,.77f,1.f);
-    text(view.hint,24,432,2,.8f,.88f,1,65);
-    text("B: BACK     A: CHOOSE     RIGHT STICK / TOUCH: SCROLL",24,460,2,.65f,.75f,.9f,65);
-    GX2Invalidate(GX2_INVALIDATE_MODE_COLOR_BUFFER,cb->surface.image,cb->surface.imageSize);
+    ui_font::load();
+    ui_font::prepare(words.data(),words.size());  // players' names in any script
+    for(GX2ColorBuffer *cb:{drc_cb,tv_cb}) {
+        MenuCanvas canvas(cb);
+        overlay::draw_list(canvas,view.title,view.status,rows,view.selected,view.scroll,{G::top,G::bottom,G::row,G::left,G::right,G::scrollbar});
+    }
 }
 // ---- the Wii U's DS Virtual Console menu, from the player's own copy (builder/vcmenu.py packs it into content/vcmenu): its engine
 // (vcmenu_scene.cpp) runs its own scripts, made anew at each opening, and draws as quads; the game's last pictures where its screens go.
@@ -6703,9 +6736,10 @@ struct ConsoleHost : vcmenu::Host {
     }
     void stop_sounds() override { audio::stop_menu_sounds(); }
     void manual() override {
+#ifdef RECOMP_CLASSIC_MENU
         menu_item = 0;
-#ifndef RECOMP_CLASSIC_MENU
-        menu_confirm = -1;
+#else
+        menu_to_top();
 #endif
         vc_options = true;
     }
@@ -6913,15 +6947,24 @@ static void draw_vcmenu_on(GX2ColorBuffer *cb, bool drc) {
 }
 
 static void draw_menu() {
-    if(network_menu::active()) {draw_network_on(drc_cb);draw_network_on(tv_cb);tv_layout_shown=-1;state_lost=true;return;}
+    const auto options = [] {
+#ifndef RECOMP_CLASSIC_MENU
+        make_menu_art();
+#endif
+        draw_menu_on(drc_cb);
+#ifndef RECOMP_CLASSIC_MENU
+        if (draw_tv_preview()) return;
+#endif
+        draw_menu_on(tv_cb);
+    };
+    if(network_menu::active()) {make_menu_art();draw_network();tv_layout_shown=-1;state_lost=true;return;}
     if (vc_enabled && vc_fresh) {
         vc_fresh = false;
         vc_open();
     }
     if (vc_enabled && vc_scene && vc_make_textures()) {
         if (vc_options) {  // the options menu over it, which it waits for
-            draw_menu_on(drc_cb);
-            draw_menu_on(tv_cb);
+            options();
         } else {
             vcmenu::Input in = vc_input;
             if (vc_press_frames) in.buttons |= vc_pressed, vc_press_frames = vc_press_frames - 1;
@@ -6939,8 +6982,7 @@ static void draw_menu() {
             menu_is_open = false;
         }
     } else {
-        draw_menu_on(drc_cb);
-        draw_menu_on(tv_cb);
+        options();
     }
     tv_layout_shown = -1;  // once it closes, the TV is cleared before the game's next picture: the panel stood over the gaps between screens
     state_lost = true;

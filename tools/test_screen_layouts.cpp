@@ -6,7 +6,6 @@
 #include <cstdlib>
 
 #include "screen_layouts.h"
-#include "overlay_rows.h"
 
 using screens::Rect;
 static int failures;
@@ -136,27 +135,6 @@ int main() {
     CHECK(screens::next_pad_layout(1, 1) == 4 && screens::next_pad_layout(4, -1) == 1,
           "the GamePad 16:9 choice must follow the top screen without renumbering saved layouts");
     CHECK(screens::next_pad_layout(99, 1) == screens::kPadOrder[0], "an unknown GamePad layout steps to %d", screens::next_pad_layout(99, 1));
-
-    for (bool cap : {false, true})
-        for (bool states : {false, true})
-            for (bool reload : {false, true}) {
-                const wiiu::overlay::Rows modern(cap, states, true, reload);
-                const wiiu::overlay::Rows classic(cap, states, false, reload);
-                CHECK(classic.count() == 10 + cap + 2 * states, "classic menu rows shifted");
-                CHECK(classic.keyboard == -1 && modern.keyboard == modern.smooth + 1 && modern.states == modern.keyboard + 1,
-                      "the keyboard row is not between the screen filter and the actions");
-                CHECK(modern.restore == modern.backup + 1 && modern.quit == modern.restore + 1 + reload,
-                      "backup, restore and quit rows overlap");
-                CHECK(modern.restart == (reload ? modern.quit - 1 : -1), "restart visibility is wrong");
-                CHECK(modern.network == modern.states + 2 * states, "checkpoint controls overlap another action");
-                for (int row = 0; row < modern.count(); ++row) {
-                    const int middle = (int)(modern.top(row) + modern.height() / 2);
-                    CHECK(modern.hit(427, middle) == row, "tap missed menu row %d", row);
-                    CHECK(modern.hit(814, middle) < 0, "tap outside the panel selected row %d", row);
-                    CHECK(modern.hit(427, (int)(modern.top(row) + modern.height() + 2)) < 0,
-                          "tap in a gap selected an action after row %d", row);
-                }
-            }
 
     // the Wii Remote's pointer touches the bottom screen where the TV shows it, corner to corner, and nothing elsewhere
     for (int layout = 0; layout < screens::kTvLayouts; layout++)

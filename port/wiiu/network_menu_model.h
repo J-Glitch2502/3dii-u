@@ -9,7 +9,7 @@ struct ListGesture {
     bool touched = false, dragging = false, bar = false;
     float start_y = 0, previous_y = 0, distance = 0;
     int pressed_row = -1;
-    static constexpr float top=100,bottom=408,row=48,left=24,right=812,scrollbar=818;
+    static constexpr float top=82,bottom=388,row=48,left=24,right=812,scrollbar=818;
     float max_scroll(int count)const{return std::max(0.f,count*row-(bottom-top));}
     void clamp(int count){offset=std::clamp(offset,0.f,max_scroll(count));}
     void reveal(int selected,int count){offset=std::clamp(offset,selected*row-(bottom-top-row),selected*row);clamp(count);}

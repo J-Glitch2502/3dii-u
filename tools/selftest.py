@@ -320,9 +320,18 @@ def save_backups():
             [exe], [sys.executable, ROOT + '/tools/test_backup_menu.py']]
 
 
+def overlay_menu():
+    exe = build3ds.WORK + '/selftest/test_overlay_menu.exe'
+    os.makedirs(os.path.dirname(exe), exist_ok=True)
+    return [build3ds.HOST_CXX + ['-std=c++20', '-O2', '-Wall', '-static', ROOT + '/tools/test_overlay_menu.cpp', build3ds.PORT + '/wiiu/overlay_menu.cpp',
+                                 build3ds.PORT + '/wiiu/overlay_art.cpp', '-lpthread', '-o', exe], [exe]]
+
+
 def main():
     py = sys.executable
     checks = {
+        'options menu': overlay_menu(),
+        'options menu pictures from the console': [[py, ROOT + '/tools/test_overlay_pack.py']],
         'save backups': save_backups(),
         'experimental save states': [[py, ROOT + '/tools/test_' + name + '.py'] for name in (
             'checkpoint_scheduler', 'checkpoint_surface_lifetime', 'checkpoint_transaction',

@@ -102,7 +102,8 @@ def main():
     os.makedirs(WORK, exist_ok=True)
     exe = WORK + '/test_mii_picker_pack.exe'
     subprocess.run(build3ds.HOST_CXX + ['-std=c++20', '-O2', '-Wall', '-Werror', '-fno-exceptions', f'-I{build3ds.PORT}/wiiu', '-static',
-                                        ROOT + '/tools/test_mii_picker_pack.cpp', build3ds.PORT + '/wiiu/mii_picker_pack.cpp', '-lpthread', '-o', exe], check=True)
+                                        ROOT + '/tools/test_mii_picker_pack.cpp', build3ds.PORT + '/wiiu/mii_picker_pack.cpp',
+                                        build3ds.PORT + '/wiiu/overlay_art.cpp', '-lpthread', '-o', exe], check=True)
     for seed in range(3):
         file = f'{WORK}/made_{seed}.cmp'
         with open(file, 'wb') as f:

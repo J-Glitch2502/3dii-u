@@ -32,12 +32,21 @@ WUP saves use the installed title's NAND/USB save storage and appear in Data Man
 
 ### In-game overlay
 
-Use the configured shortcut to open the menu. On the GamePad, tap a row once
-to highlight it and again to activate it. Tap the left or right side of a
-setting to change its value. **Screen Filter** switches between smooth and
-sharp scaling on both displays and remembers the choice per game.
+Use the configured shortcut to open the menu. It has six pages: Game, Screens,
+Saves, Online, System and Exit. L and R (Minus and Plus on a Wii Remote), the
+arrows at the sides and the small icons at the foot turn the page; left and
+right change a setting, A opens or does what is highlighted, and B goes back.
+On the GamePad, tap a line once to highlight it and again to activate it.
 
-**Restart Game** is available for native WUP bases built with the matching-base
+**TV display** and **GamePad display** show every screen layout as a picture.
+While you choose the TV's, the TV shows the game in the highlighted one.
+**Screen filter** switches between smooth and sharp scaling on both displays.
+Choices are remembered per game.
+
+On a console the menu uses the icons of its own System Settings, read from the
+console itself and kept on its SD card. Where they can't be read, it uses its own.
+
+**Restart game** is available for native WUP bases built with the matching-base
 manifest. It asks you to confirm before discarding unsaved progress. If you
 stage an SD backup, it is restored at the next start.
 

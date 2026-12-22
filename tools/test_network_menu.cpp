@@ -17,7 +17,7 @@ int main(){
     ListGesture g;
     assert(!g.input(true,50,120,0,.016,1000));auto tap=g.input(false,50,120,0,.016,1000);assert(tap&&*tap==0);
     g={};g.input(true,50,300,0,.016,1000);g.input(true,50,180,0,.016,1000);assert(g.offset>100);assert(!g.input(false,50,180,0,.016,1000));
-    g={};g.input(true,832,400,0,.016,1000);assert(g.offset>40000);assert(!g.input(false,832,400,0,.016,1000));
+    g={};g.input(true,832,380,0,.016,1000);assert(g.offset>40000);assert(!g.input(false,832,380,0,.016,1000));
     g={};g.input(false,0,0,-1,.05,1000);assert(g.offset>0);g.reveal(999,1000);assert(g.offset>47000);g.clamp(2);assert(g.offset==0);
     g={};g.input(true,20,120,0,.016,1000);assert(!g.input(false,20,120,0,.016,1000));
     // Every card must remain wholly outside both screens in every layout.

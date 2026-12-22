@@ -34,16 +34,23 @@ code = r'''
 #include <string>
 #include <type_traits>
 #include "menu_shortcut.h"
-#include "overlay_rows.h"
+#include "overlay_menu.h"
 #include "save_backup.h"
 using u32 = unsigned;
 enum { VPAD_BUTTON_STICK_L=1, VPAD_BUTTON_ZL=2, VPAD_BUTTON_ZR=4,
        VPAD_BUTTON_A=8, VPAD_BUTTON_B=16, VPAD_BUTTON_UP=32,
-       VPAD_BUTTON_DOWN=64, VPAD_BUTTON_LEFT=128, VPAD_BUTTON_RIGHT=256 };
+       VPAD_BUTTON_DOWN=64, VPAD_BUTTON_LEFT=128, VPAD_BUTTON_RIGHT=256,
+       VPAD_BUTTON_L=512, VPAD_BUTTON_R=1024, VPAD_BUTTON_MINUS=2048, VPAD_BUTTON_PLUS=4096 };
 std::string settings_directory;
 namespace kernel { void set_clock_speed(int) {} std::string save_root() { return settings_directory; } }
 namespace audio { void set_volume(float) {} void menu_click() {} }
-namespace network_menu { bool active() { return false; } void open() {} void close() {} void buttons(unsigned) {} }
+namespace network_menu {
+enum class Start { Everything, Server, Rooms, Connect, Room };
+bool shown, on; int backs; Start started;
+bool active() { return shown; } void open(Start s) { started = s; shown = true; } void close() { shown = false; }
+void buttons(unsigned b) { if (b & VPAD_BUTTON_B) { ++backs; shown = false; } }
+void toggle_wireless() { on = !on; }
+}
 namespace network_keyboard { bool active() { return false; } }
 SETTINGS_DECLARATION
 namespace wiiu {
@@ -53,10 +60,12 @@ struct { unsigned long long program_id; } g_game{};
 bool has_darkmoon_profile() { return false; }
 void apply_darkmoon_profile() {}
 static volatile bool menu_is_open, menu_quit;
-static std::atomic<int> menu_confirm{-1};
 static std::atomic<bool> screen_smooth{true};
 static bool menu_can_restart, menu_restart;
-static volatile int menu_item, menu_speed=100, menu_volume=100;
+static std::atomic<overlay::State> menu_at;
+static std::atomic<float> menu_split{660};
+int tv_layout, pad_layout;
+static volatile int menu_speed=100, menu_volume=100;
 static bool menu_allowed=true, settings_due;
 static bool vc_enabled; static volatile bool vc_fresh, vc_options;  // the DS Virtual Console menu (off here)
 void next_language(int) {} void next_tv_layout(int) {} void next_pad_layout(int) {}
@@ -73,7 +82,8 @@ code += 'u32 top_rows = 720; int start_resolution = 720;\n'
 startup = next(line for line in source.splitlines() if line.strip().startswith('top_rows = start_resolution = '))
 code += 'void start_resolution_for_test() { ' + startup + '\n}\n'
 code += function(source, 'void rt_scale(') + '\n' + function(source, 'static void next_resolution(') + '\n'
-for signature in ['static overlay::Rows menu_rows()', 'void menu_input(u32 pressed, bool toggle)', 'void menu_touch(int x, int y)']:
+for signature in ['static overlay::Features menu_features()', 'static void menu_to_top()', 'static void menu_change(', 'static void menu_act(', 'static void menu_leave()',
+                  'static void menu_did(', 'void menu_input(u32 pressed, bool toggle)', 'void menu_touch(int x, int y)']:
     code += function(source, signature) + '\n'
 frontend = (ROOT / 'port' / 'wiiu' / 'frontend_wiiu.cpp').read_text()
 code += 'u32 overlay_combo;\n' + function(frontend, 'static bool overlay_pressed(')
@@ -85,6 +95,19 @@ int main(int argc, char **argv) {
 #define CHECK(test) do { ++checks; if (!(test)) { ++failures; std::printf("FAIL line %d: %s\n", __LINE__, #test); } } while (0)
     using namespace wiiu;
     using save_backup::Action;
+    // to a line, by the buttons a player has
+    auto go = [&](overlay::Item item) {
+        for (int page = 0; page < overlay::kPages; page++) {
+            for (int i = 0; i < overlay::lines(menu_at.load().page, menu_features()).count; i++) {
+                if (overlay::chosen(menu_at, menu_features()) == item) return true;
+                menu_input(VPAD_BUTTON_DOWN, false);
+            }
+            menu_input(VPAD_BUTTON_R, false);
+        }
+        return false;
+    };
+    auto asking = [&] { return menu_at.load().sub == overlay::Confirm; };
+    auto press = [&](u32 b) { menu_input(b, false); };
 
     constexpr menu_shortcut::Button keys[] = {{"A", VPAD_BUTTON_A}, {"B", VPAD_BUTTON_B}};
     constexpr u32 ab = VPAD_BUTTON_A | VPAD_BUTTON_B;
@@ -111,9 +134,10 @@ int main(int argc, char **argv) {
     CHECK(!overlay_pressed(0, ab));
     menu_input(VPAD_BUTTON_B, overlay_pressed(VPAD_BUTTON_B, ab));
     CHECK(menu_is_open);
-    menu_confirm = menu_rows().restore;
+    CHECK(go(overlay::Restore)); press(VPAD_BUTTON_A); CHECK(asking());
     menu_input(VPAD_BUTTON_B, overlay_pressed(VPAD_BUTTON_B, ab));
-    CHECK(menu_confirm == -1 && !menu_is_open);
+    CHECK(!menu_is_open);
+    menu_input(0, true); CHECK(!asking() && menu_at.load().page == overlay::PageSaves); menu_input(0, true);
     menu_allowed = false;
     menu_input(VPAD_BUTTON_A, overlay_pressed(VPAD_BUTTON_A, ab));
     CHECK(!menu_is_open);
@@ -146,7 +170,7 @@ int main(int argc, char **argv) {
         { std::ofstream file(settings_directory + "/settings.ini"); file << "resolution=" << invalid << '\n'; }
         g_settings = Settings{}; settings_load(); CHECK(g_settings.resolution == 720);
     }
-    g_settings = Settings{}; top_rows = start_resolution = 720; menu_is_open = true; menu_item = 6;
+    g_settings = Settings{}; top_rows = start_resolution = 720; menu_is_open = true; CHECK(go(overlay::Resolution));
     for (int rows : {240, 440, 480, 720, 240, 440, 480, 720}) {
         settings_due = false; menu_input(VPAD_BUTTON_RIGHT, 0);
         CHECK(g_settings.resolution == rows && settings_due);
@@ -161,53 +185,75 @@ int main(int argc, char **argv) {
     for (int cap : {0,30}) {
         cap_game=cap; cap_fps=cap; menu_is_open=false; menu_quit=false;
         menu_input(0, true);
-        assert(menu_is_open && menu_confirm == -1);
-        assert(menu_rows().count() == (cap ? 15 : 14));
-        menu_item=menu_rows().restore;
-        menu_input(VPAD_BUTTON_A,0);
-        assert(menu_confirm == menu_rows().restore && !save_backup::requests.view().busy);
-        menu_input(VPAD_BUTTON_B,0);
-        assert(menu_confirm == -1 && menu_is_open);
-        menu_input(VPAD_BUTTON_A,0);
-        menu_input(VPAD_BUTTON_UP,0);
-        assert(menu_confirm == -1);
-        menu_item=menu_rows().restore;
-        menu_input(VPAD_BUTTON_A,0); menu_input(VPAD_BUTTON_A,0);
+        assert(menu_is_open && !asking());
+        assert(go(overlay::Limit) == (cap != 0));
+        assert(go(overlay::Restore));
+        press(VPAD_BUTTON_A);
+        assert(asking() && !save_backup::requests.view().busy);
+        press(VPAD_BUTTON_B);
+        assert(!asking() && menu_is_open);
+        press(VPAD_BUTTON_A); press(VPAD_BUTTON_A);
         assert(save_backup::requests.take() == Action::StageRestore);
-        assert(menu_confirm == -1 && save_backup::requests.view().busy);
-        menu_input(VPAD_BUTTON_B,0);
+        assert(!asking() && save_backup::requests.view().busy);
+        press(VPAD_BUTTON_B);
         assert(menu_is_open); // cannot unpause/quit during the snapshot
+        menu_touch(50, 440);
+        assert(menu_is_open);
         assert(!save_backup::requests.request(Action::Export));
         save_backup::requests.complete("Restore pending");
-        menu_item=menu_rows().backup;
-        menu_input(VPAD_BUTTON_A,0);
+        assert(go(overlay::Backup));
+        press(VPAD_BUTTON_A);
         assert(save_backup::requests.take() == Action::Export);
         save_backup::requests.complete("Backup complete");
         if (cap) {
-            menu_item=8; menu_input(VPAD_BUTTON_A,0);
+            assert(go(overlay::Limit)); press(VPAD_BUTTON_A);
             assert(!cap_fps && !save_backup::requests.view().busy);
         }
-        menu_item=menu_rows().quit; menu_input(VPAD_BUTTON_A,0);
+        assert(go(overlay::Quit)); press(VPAD_BUTTON_A);
+        assert(!menu_quit && asking());
+        press(VPAD_BUTTON_A);
         assert(menu_quit);
     }
     menu_quit = false;
     menu_can_restart = true;
-    const auto rows = menu_rows();
-    auto tap = [&](int row) { menu_touch(700, (int)(rows.top(row) + rows.height() / 2)); };
     g_settings = Settings{};
-    tap(rows.smooth);
-    CHECK(menu_item == rows.smooth && g_settings.smooth);
-    tap(rows.smooth);
-    CHECK(!g_settings.smooth && !screen_smooth);
+
+    // the speed and the volume stop at their ends
+    CHECK(go(overlay::Speed));
+    for (int want : {200, 400, 400}) { press(VPAD_BUTTON_RIGHT); CHECK(menu_speed == want); }
+    for (int want : {200, 100, 100}) { press(VPAD_BUTTON_LEFT); CHECK(menu_speed == want); }
+    CHECK(go(overlay::Volume));
+    for (int i = 0; i < 12; i++) press(VPAD_BUTTON_LEFT);
+    CHECK(menu_volume == 0);
+    for (int i = 0; i < 12; i++) press(VPAD_BUTTON_RIGHT);
+    CHECK(menu_volume == 100);
+
+    // a layout from the chooser is kept
+    CHECK(go(overlay::Tv)); settings_due = false;
+    press(VPAD_BUTTON_A); press(VPAD_BUTTON_RIGHT); CHECK(tv_layout == 0 && !settings_due);
+    press(VPAD_BUTTON_A); CHECK(tv_layout == 6 && g_settings.tv_layout == 6 && settings_due);
+    CHECK(go(overlay::Pad)); press(VPAD_BUTTON_A); press(VPAD_BUTTON_LEFT); press(VPAD_BUTTON_B); CHECK(pad_layout == 0);
+    press(VPAD_BUTTON_A); press(VPAD_BUTTON_DOWN); press(VPAD_BUTTON_A); CHECK(pad_layout == 3 && g_settings.pad_layout == 3);
+
+    // the network's lines, and the way back from them by touch
+    CHECK(go(overlay::Wireless)); press(VPAD_BUTTON_A); CHECK(network_menu::on && !network_menu::shown);
+    for (auto [item, start] : {std::pair{overlay::Connect, network_menu::Start::Connect}, {overlay::Rooms, network_menu::Start::Rooms},
+                               {overlay::Room, network_menu::Start::Room}, {overlay::Server, network_menu::Start::Server}}) {
+        CHECK(go(item)); press(VPAD_BUTTON_A);
+        CHECK(network_menu::shown && network_menu::started == start);
+        const int backs = network_menu::backs;
+        menu_touch(400, 300); CHECK(network_menu::backs == backs);
+        menu_touch(50, 440); CHECK(network_menu::backs == backs + 1 && menu_is_open);
+    }
+
+    CHECK(go(overlay::Filter)); press(VPAD_BUTTON_A); CHECK(!g_settings.smooth && !screen_smooth);
     settings_save();
     g_settings = Settings{}; settings_load();
     CHECK(!g_settings.smooth);
 
     // KEYBOARD: Wii U, Off, around again; kept in settings.ini
-    CHECK(rows.keyboard == rows.smooth + 1 && rows.keyboard < rows.states);
     g_settings = Settings{};
-    tap(rows.keyboard);
-    CHECK(menu_item == rows.keyboard && g_settings.keyboard == 1);  // the Wii U's own keyboard by default
+    CHECK(go(overlay::Keyboard) && g_settings.keyboard == 1);  // the Wii U's own keyboard by default
     for (int want : {2, 1, 2}) {
         settings_due = false; menu_input(VPAD_BUTTON_RIGHT, 0);
         CHECK(g_settings.keyboard == want && settings_due);
@@ -236,14 +282,12 @@ int main(int argc, char **argv) {
     }
     g_settings.keyboard = 1;
 
-    tap(rows.restart);
-    CHECK(menu_item == rows.restart && menu_confirm == -1 && !menu_restart);
-    tap(rows.restart);
-    CHECK(menu_confirm == rows.restart && !menu_restart);
-    menu_input(VPAD_BUTTON_B, false);
-    CHECK(menu_confirm == -1 && menu_is_open && !menu_restart);
-    tap(rows.restart); tap(rows.restart);
-    CHECK(menu_confirm == -1 && menu_restart && !menu_quit);
+    CHECK(go(overlay::Restart));
+    press(VPAD_BUTTON_A); CHECK(asking() && !menu_restart);
+    menu_touch(50, 440); CHECK(!asking() && menu_is_open && !menu_restart);
+    press(VPAD_BUTTON_A); menu_touch(427, 318);
+    CHECK(!asking() && menu_restart && !menu_quit);
+    press(VPAD_BUTTON_B); CHECK(!menu_is_open);
 
     std::printf("overlay checks: %d, failures: %d\n", checks, failures);
     return failures ? 1 : 0;
@@ -254,7 +298,8 @@ out.mkdir(parents=True, exist_ok=True)
 cpp = out / 'test_menu.cpp'
 exe = out / 'test_menu.exe'
 cpp.write_text(code)
-subprocess.run(build3ds.HOST_CXX + ['-std=c++20', '-O1', '-static', '-I' + str(ROOT / 'port' / 'wiiu'), str(cpp), '-lpthread', '-o', str(exe)], check=True)
+subprocess.run(build3ds.HOST_CXX + ['-std=c++20', '-O1', '-static', '-I' + str(ROOT / 'port' / 'wiiu'), str(cpp),
+                                      str(ROOT / 'port' / 'wiiu' / 'overlay_menu.cpp'), str(ROOT / 'port' / 'wiiu' / 'overlay_art.cpp'), '-lpthread', '-o', str(exe)], check=True)
 with tempfile.TemporaryDirectory(prefix='3dii-resolution-') as folder:
     subprocess.run([str(exe), folder], check=True, timeout=10)
 print('backup menu: actual input confirmation, cancellation, queue and capped/uncapped rows passed')

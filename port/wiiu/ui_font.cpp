@@ -18,7 +18,7 @@
 namespace ui_font {
 namespace {
 // the menu's text on the GamePad (480 rows) and on the TV (720): notes, labels, its title; the title's size has no accents
-constexpr float kSizes[] = {16, 19, 24, 28, 30, 45};
+constexpr float kSizes[] = {16, 19, 24, 28, 30, 36, 45};
 constexpr int kCount = sizeof kSizes / sizeof kSizes[0], kAtlas = 1024;
 constexpr int kExtraRows = 224, kHeight = kAtlas + kExtraRows, kCell = 32, kExtraGlyphs = kAtlas / kCell * (kExtraRows / kCell);
 constexpr float kExtraSize = 24;
