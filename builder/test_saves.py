@@ -57,4 +57,25 @@ with tempfile.TemporaryDirectory() as tmp:
     packed = saves.pack(cp, content)
     assert os.listdir(packed) == ['main'], 'backup containers were packed instead of their files'
     assert open(os.path.join(packed, 'main'), 'rb').read() == b'latest renamed backup'
+
+    # the save's id: the same for the same files, another for other files or other names
+    ids = lambda: open(os.path.join(content, 'save_import.txt'), encoding='ascii').read()
+    saves.pack(plain, content)
+    first = ids()
+    assert len(first) == 33
+    saves.pack(cp, content)
+    assert ids() != first
+    saves.pack(plain, content)
+    assert ids() == first
+
+    # a file a browser or Windows renamed goes in under the name the game looks for, when that's clear
+    names = lambda *n: saves.own_names(list(n))
+    assert names('savedataArc_1.txt') == {'savedataArc_1.txt': 'savedataArc.txt'}
+    assert names('savedataArc (2).txt') == {'savedataArc (2).txt': 'savedataArc.txt'}
+    assert names('main (1)', 'other') == {'main (1)': 'main'}
+    assert names(os.path.join('sub', 'a - Copy.bin')) == {os.path.join('sub', 'a - Copy.bin'): os.path.join('sub', 'a.bin')}
+    assert not names('savedataArc.txt', 'savedataArc_1.txt') and not names('main (1)', 'main (2)') and not names('data_1.bin', 'slot1', 'save-2')
+    renamed_save = os.path.join(tmp, 'renamed')
+    put(os.path.join(renamed_save, 'savedataArc_1.txt'), b'island')
+    assert os.listdir(saves.pack(renamed_save, content)) == ['savedataArc.txt']
 print('saves: ok')

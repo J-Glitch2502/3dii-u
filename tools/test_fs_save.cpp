@@ -419,6 +419,12 @@ int main(int argc,char **argv) {
         assert(call(user, 0x080F0180, {1, 2, 3, 0, 0, 1}) == 0);
         const auto format = kernel::format_info(save.generic_string());
         assert(format.bytes == 512 && format.dirs == 2 && format.files == 3 && format.duplicate == 1);
+        // a packed save put in before the game had one goes in again after a format; one already settled doesn't
+        const fs::path marker = kernel::save_root() + "/save_imported";
+        put(marker, "taken abcd");
+        assert(call(user, 0x080F0180, {1, 2, 3, 0, 0, 1}) == 0 && get(marker) == "taken abcd");
+        put(marker, "first abcd");
+        assert(call(user, 0x080F0180, {1, 2, 3, 0, 0, 1}) == 0 && !fs::exists(marker));
     }
     {
         const fs::path ext = kernel::save_root() + "/extdata/1234567800000042";

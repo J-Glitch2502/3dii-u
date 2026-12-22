@@ -1317,6 +1317,18 @@ static FormatInfo format_info(const std::string &dir) {
 // This title's secure values share its user save root, beside the guest-visible archive.
 static const char secure_values_dir[] = "/savedata.secure";
 
+// A 3DS save the builder packed in, put in place before the game had one (save_from_content, port/wiiu/save_storage.cpp): the game didn't take
+// it as its own and has formatted. Without its marker it goes in again at the next start, with the game's own format record beside it.
+static void packed_save_formatted(const std::string &root) {
+    const std::string marker = root + "/save_imported";
+    char what[5] = {};
+    FILE *f = fopen(marker.c_str(), "rb");
+    if (!f) return;
+    const bool first = fread(what, 1, sizeof what, f) == sizeof what && !memcmp(what, "first", sizeof what);
+    fclose(f);
+    if (first && !remove(marker.c_str())) LOG("[fs] the packed 3DS save goes in again at the next start\n");
+}
+
 static bool secure_path_exists(const std::string &path, fsys::file_type type, std::error_code &ec) {
     const auto status = fsys::symlink_status(path, ec);
     if (ec == std::errc::no_such_file_or_directory) {
@@ -1902,6 +1914,7 @@ struct FsUser : Service {
                 break;
             }
             if (had_secure_values) fsys::remove_all(parked, ec);
+            packed_save_formatted(root);
             FS_NOTE("save: formatted");
             LOG("[fs] formatted save data at %s\n", d.c_str());
             save_changed(d);

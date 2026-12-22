@@ -233,6 +233,29 @@ static void paired_content_import(const fs::path &root) {
         } else {
             assert(get(save / "new.bin") == "imported" + BYTES && !fs::exists(secure));
             assert(!fs::exists(save / "old.bin") && get(previous_secure / slot) == value && get(done) == "taken");
+            // another save in a later build, over progress with secure values of its own
+            const std::string later("\x01\x02\x03\x04\x05\x06\x07\x08", 8);
+            put(save / "played.bin", "progress");
+            put(secure / slot, later);
+            put(done, "taken aaaa");
+            put(packed.string() + ".txt", "bbbb\n");
+            wiiu::save_from_content(packed.string(), save.string(), done.string());
+            assert(get(done) == "taken bbbb" && !fs::exists(save / "played.bin") && !fs::exists(secure));
+            assert(get(previous / "played.bin") == "progress" && get(previous_secure / slot) == later);
+            assert(!fs::exists(title / "savedata.secure_import") && !fs::exists(title / "savedata_old"));
+            // cut short, the marker of the save before must not stand for it: all as it was, and marked failed
+            for (unsigned cut = 1; cut <= 4; ++cut) {
+                put(save / "played.bin", "progress");
+                put(secure / slot, later);
+                put(done, "taken aaaa");
+                import_flush = 0;
+                fail_import_flush = cut;
+                wiiu::save_from_content(packed.string(), save.string(), done.string());
+                assert(get(save / "played.bin") == "progress" && get(secure / slot) == later);
+                assert(cut == 1 ? !fs::exists(done) : get(done) == "failed bbbb");
+            }
+            fail_import_flush = 0;
+            fs::remove(packed.string() + ".txt");
         }
     }
     fail_import_flush = 0;
@@ -294,9 +317,40 @@ int main() {
     put(packed / "main", "new" + BYTES);
     put(packed / "sub" / "more.bin", BYTES);
 
-    // no save folder: the game hasn't formatted on this console, so the packed save waits and nothing is made
+    // no save folder: the game has made no save on this console, so the packed one goes in at once, marked as the first
+    put(packed.string() + ".txt", "aaaa\n");
     run();
-    assert(!fs::exists(save) && !fs::exists(previous) && !fs::exists(done));
+    assert(get(save / "main") == "new" + BYTES && !fs::exists(previous) && get(done) == "first aaaa");
+    leftovers();
+    // the game formatted, which removes that marker (services/fs.cpp): in again at the next start, over the new save
+    fs::remove_all(save);
+    put(save / "old.bin", "formatted");
+    fs::remove(done);
+    run();
+    assert(get(save / "main") == "new" + BYTES && !fs::exists(save / "old.bin") && get(done) == "taken aaaa");
+    // a game that kept it: the next start only settles the marker, and a later format no longer brings it back
+    put(done, "first aaaa");
+    put(save / "main", "played");
+    run();
+    assert(get(save / "main") == "played" && get(done) == "taken aaaa");
+    // a build with another save: that one goes in, what was played kept beside it
+    put(packed.string() + ".txt", "bbbb\n");
+    run();
+    assert(get(save / "main") == "new" + BYTES && get(previous / "main") == "played" && get(done) == "taken bbbb");
+    // markers from before the ids, and an explicit restore's: the progress stays, and the marker learns this build's save
+    for (const char *old : {"taken", "failed", "Checkpoint restore\n", ""}) {
+        put(save / "main", "progress");
+        put(done, old);
+        run();
+        assert(get(save / "main") == "progress" && get(done) == "taken bbbb");
+    }
+    // a build from before the ids over a marker with one
+    fs::remove(packed.string() + ".txt");
+    run();
+    assert(get(save / "main") == "progress" && get(done) == "taken bbbb");
+    fs::remove(done);
+    fs::remove_all(save);
+    fs::remove_all(previous);
 
     // a packed save that can't be copied in (here a locked file where its copy goes) is tried once: the save stays as it was
     put(save / "old.bin", "old" + BYTES);

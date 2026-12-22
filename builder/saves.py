@@ -1,6 +1,8 @@
 """A 3DS save packed into a game as it is built: the files of a save, as Checkpoint, JKSM or an emulator keep them, go into the title as
-save_import, and the game takes them in on the console once it has made a save of its own (port/wiiu/save_storage.cpp, save_from_content).
+save_import, and the game takes them in on the console as it starts (port/wiiu/save_storage.cpp, save_from_content). save_import.txt beside
+them names the save: a later build with another save is taken in too, and one with the same save leaves the progress made since alone.
 No SD card: the save travels inside the game."""
+import hashlib
 import os
 import re
 import shutil
@@ -96,14 +98,31 @@ def checked_files(chosen):
     return source, found
 
 
+def own_names(names):
+    """{name: the name the game knows it by} for files that got another when they were downloaded or copied, as 'main (1)' or
+    'savedataArc_1.txt': under that a game never finds its save. Only when it's clear which: one such file, and none under the right name."""
+    right = {}
+    for name in names:
+        folder, base = os.path.split(name)
+        # Tomodachi Life's only file, also with _1 or -1 after it, which in general can be a save's own name
+        m = re.fullmatch(r'(savedataArc)[ _-]*\(?\d+\)?(\.txt)', base, re.I) or \
+            re.fullmatch(r'(.+?)(?: \(\d+\)| - (?:Copy|Kopie|Copie|Copia)(?: \(\d+\))?)(\.[^.]+)?', base)
+        if m:
+            right.setdefault(os.path.join(folder, m[1] + (m[2] or '')), []).append(name)
+    there = {n.lower() for n in names}
+    return {copies[0]: name for name, copies in right.items() if len(copies) == 1 and name.lower() not in there}
+
+
 def pack(chosen, content):
     """the save's files into a title's content folder, as save_import: the folder they went to"""
     source, found = checked_files(chosen)
+    names = own_names([name for name, _ in found])
+    digest = hashlib.sha256()
     target = os.path.join(content, 'save_import')
     os.makedirs(content, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='.save-', dir=content) as work:
         staged = os.path.join(work, 'save_import')
-        for name, expected in found:
+        for name, expected in sorted(found, key=lambda f: f[0]):  # one order, for the digest
             original = os.path.join(source, name)
             save_directory(os.path.dirname(original))
             info = save_stat(original)
@@ -116,11 +135,18 @@ def pack(chosen, content):
                 payload = f.read(size + 1)
             if len(payload) != size:
                 raise SaveError(f'The save changed while it was being copied: {original}')
-            copied = os.path.join(staged, name)
+            packed_as = names.get(name, name)
+            if packed_as != name:
+                print(f"The save's {name} goes in as {packed_as}, the name the game looks for", flush=True)
+            part = packed_as.replace(os.sep, '/').encode('utf-8', 'surrogatepass')
+            digest.update(b'%d %d ' % (len(part), size) + part + payload)
+            copied = os.path.join(staged, packed_as)
             os.makedirs(os.path.dirname(copied), exist_ok=True)
             with open(copied, 'wb') as f:
                 f.write(payload)
         if os.path.lexists(target):
             shutil.rmtree(target)
         os.replace(staged, target)
+    with open(target + '.txt', 'w', encoding='ascii', newline='\n') as f:
+        f.write(digest.hexdigest()[:32] + '\n')
     return target

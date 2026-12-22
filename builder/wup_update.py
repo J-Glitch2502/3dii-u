@@ -170,7 +170,7 @@ def verify_base(title, record, parts, *, inputs=None, contract=None):
     current = _content(title)
     # (Mario Kart 7's streaming hints are made with each build from the game's RomFS, which the base check already compares: a base
     # from before them gets them with its update)
-    assets = lambda files: {n:v for n,v in files.items() if n not in SHADER_FILES and n not in GENERATED and not n.startswith('save_import/')}
+    assets = lambda files: {n:v for n,v in files.items() if n not in SHADER_FILES and n not in GENERATED and not n.startswith(('save_import/', 'save_import.txt'))}
     expected, actual = assets(record['content']), assets(current)
     differences = sorted(n for n in expected.keys()|actual.keys() if expected.get(n)!=actual.get(n))
     if differences:
