@@ -68,6 +68,7 @@
     "0004000000126D00": {"name": "Adventure Time: The Secret of the Nameless Kingdom", "status": "Limited", "note": "Playtest report #288: didn't work. only stars the intro screen then black screen"},
     "0004000000127500": {"name": "Sonic Boom: Shattered Crystal", "status": "Limited", "note": "Playtest report #160: didn't work. it doesn´t work and gives the same error as the other builds of No Recompiled Code"},
     "0004000000132500": {"name": "Code Name: S.T.E.A.M.", "status": "Limited", "note": "Playtest report #198: didn't work. Game opens and runs on perfect stable 30 fps but extreme corruption and visual glitches through all of the game, including menus, even if the game opens it's in an unplayable state currently Imported save only appeared after closing the game and restarting it for…"},
+    "0004000000137500": {"name": "Winx Club: Saving Alfea", "status": "Plays", "note": "Playtest report #539: played well. some graphic issues but playable"},
     "0004000000137700": {"name": "Puzzle & Dragons Z + Super Mario Bros. Edition", "status": "Plays", "note": "Playtest report #215: played with issues. Graphic issues with floor and background only on top screen, works at 20-29fps, It could be playable"},
     "0004000000137E00": {"name": "New Super Mario Bros. 2: Gold Edition", "status": "Plays", "note": "Playtest report #159: played well. 60 FPS on console"},
     "0004000000148900": {"name": "Hatsune Miku: Project Mirai DX", "status": "Plays", "note": "Project playtest reported that the European edition played well."},
