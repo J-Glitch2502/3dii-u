@@ -2,6 +2,8 @@
 #include "save_backup.h"
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
+#include <cstdlib>
 #include <cstring>
 #include <cstdint>
 #include <cstdio>
@@ -20,7 +22,10 @@
 #include "cloud.h"
 #include "kernel.h"
 #include "loader.h"
+#include "rt.h"
+#include "save_swap.h"
 #include "wiiu.h"
+#include <malloc.h>
 #endif
 
 namespace wiiu::save_backup {
@@ -500,6 +505,76 @@ Restore take(const Context &c, std::string &message) {
 static Context current() { return {kernel::save_root(), card_mount, g_game.program_id, g_game.name}; }
 bool export_to_card(std::string &message) { return snapshot([&] { return export_backup(current(), time(nullptr), message); }); }
 bool stage_restore(std::string &message) { return snapshot([&] { return stage(current(), message); }); }
+// The way the game's own save files are read (save_storage.cpp, save_file_open), without checked(): on a console that turned a good save
+// away as missing (2026-12-22, saves on USB), and this reads one path made here, and changes nothing. What went wrong goes in the log.
+bool read_main(size_t size, std::vector<unsigned char> &out, std::string &message) {
+    return snapshot([&] {
+        const auto c = current();
+        const std::string file = (c.save / "savedata" / "main").string();
+        if (!flush()) return message = "The game was still saving. Wait a moment, then try again.", false;
+        errno = 0;
+        const int fd = open(file.c_str(), O_RDONLY);
+        if (fd < 0) {
+            const int error = errno;
+            LOG("[save sync] open %s: error %d\n", file.c_str(), error);
+            message = error == ENOENT ? no_save : "The save could not be opened (error " + std::to_string(error) + "). Nothing was sent.";
+            return false;
+        }
+        struct stat st {};
+        const bool known = !fstat(fd, &st);
+        const long long length = known ? (long long)st.st_size : -1;
+        bool ok = length == (long long)size;
+        long got = 0;
+        if (ok) {
+            void *buffer = memalign(64, size);  // aligned, as every whole read of a save here
+            ok = buffer && (got = pread(fd, buffer, size, 0)) == (long)size;
+            if (ok) out.assign((const unsigned char *)buffer, (const unsigned char *)buffer + size);
+            free(buffer);
+        }
+        close(fd);
+        LOG("[save sync] read %s: %ld of %lld bytes\n", file.c_str(), got, length);
+        if (!ok) message = "The save could not be read whole (" + std::to_string(length) + " bytes). Nothing was sent.";
+        // the checks a backup makes, for the log: which of them turns this save away
+        for (Path at = file; at != at.parent_path(); at = at.parent_path()) {
+            std::error_code ec;
+            const auto type = fs::symlink_status(at, ec).type();
+            LOG("[save check] %s: type %d, error %d, passes %d\n", at.string().c_str(), (int)type, ec.value(), (int)checked(at));
+            if (at == save_account_dir() || at == "fs:/vol/save/common") break;
+        }
+        std::error_code ec;
+        int files = 0;
+        for (fs::directory_iterator it(c.save / "savedata", ec), end; !ec && it != end; it.increment(ec)) ++files;
+        LOG("[save check] savedata lists %d files, error %d\n", files, ec.value());
+        return ok;
+    });
+}
+bool read_all(std::vector<unsigned char> &out, std::string &message) {
+    return snapshot([&] {
+        const std::string dir = (current().save / "savedata").string();
+        if (!flush()) return message = "The game was still saving. Wait a moment, then try again.", false;
+        std::error_code ec;
+        if (!fs::is_directory(dir, ec)) {
+            LOG("[save sync] %s: error %d\n", dir.c_str(), ec.value());
+            return message = no_save, false;
+        }
+        std::vector<save_archive::File> files;
+        std::vector<std::string> folders;
+        const bool read = save_archive::read_tree(dir, files, folders, message);
+        LOG("[save sync] read %s: %u files, %u folders, %s\n", dir.c_str(), (unsigned)files.size(), (unsigned)folders.size(), read ? "whole" : message.c_str());
+        for (const auto &f : files) LOG("[save sync]   %s: %u bytes\n", f.path.c_str(), (unsigned)f.data.size());
+        if (!read) return false;
+        if (!save_archive::has_data(files)) return message = no_save, false;
+        if (save_archive::virtual_console(files)) return message = "This looks like a Virtual Console save, which can't be shared from the Wii U yet.", false;
+        if (!save_archive::pack(std::move(files), out)) return message = "This save is too large to be shared from the Wii U.", false;
+        return true;
+    });
+}
+bool read_previous(size_t size, std::vector<unsigned char> &out) {
+    return snapshot([&] { return save_swap::read(save_swap::Files(current().save.string()).previous, size, out); });
+}
+bool stage_save(const std::vector<unsigned char> &save, bool from_server) {
+    return snapshot([&] { return save_swap::stage(current().save.string(), save, from_server ? save_swap::Kind::Server : save_swap::Kind::Previous, flush); });
+}
 // the newest backup's date and time, from its name (YYYYMMDD-HHMMSS...): the DS Virtual Console menu's restore point. false if there's none
 bool newest_backup(int when[6]) {
     const auto c = current();
