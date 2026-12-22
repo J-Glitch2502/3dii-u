@@ -647,5 +647,7 @@
   "Lower memory use during play.": "Menor uso de memoria al jugar.",
   "Course music loads ahead, for fewer stalls.": "La música de los circuitos se carga por adelantado, para que haya menos parones.",
   "The first save no longer fails in Cemu.": "El primer guardado ya no falla en Cemu.",
-  "A menu in the look of the DS Virtual Console.": "Un menú con el estilo de la consola virtual de DS."
+  "A menu in the look of the DS Virtual Console.": "Un menú con el estilo de la consola virtual de DS.",
+  "Does a game stop or freeze on your Wii U?": "¿Un juego se detiene o se congela en tu Wii U?",
+  "Get its logs here, and the Builder says what went wrong. The ftpiiu plugin must be on.": "Obtén aquí sus registros y el Builder dirá qué falló. El plugin ftpiiu debe estar activado."
 }

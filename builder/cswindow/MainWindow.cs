@@ -462,15 +462,19 @@ namespace BuilderWindow
                 {
                     var id = p[0];
                     bool current = page == id;
-                    var tile = new Grid { Width = 74, Height = 74, Margin = new Thickness(7, 12, 7, 0), Cursor = Cursors.Hand, Focusable = true, ToolTip = p[1] };
+                    var tile = new Grid { Width = 100, Height = 74, Margin = new Thickness(4, 12, 4, 0), Cursor = Cursors.Hand, Focusable = true, ToolTip = p[1] };
                     if (current) Ui.Lift(tile, liftedFrom != null ? 0 : -12, -12);  // the chosen tile rises with a little bounce
                     else if (id == liftedFrom) Ui.Lift(tile, -12, 0, 220);
                     tile.SetValue(AutomationProperties.NameProperty, p[1]);
                     tile.Children.Add(Ui.Glass(20, current));
                     if (current) tile.Children.Add(new Border { CornerRadius = new CornerRadius(20), BorderBrush = Pal.Ring(true), BorderThickness = new Thickness(3) });
-                    var glyph = Ui.Icon(PageIcon(id), 30, current ? "accentText" : "muted");
-                    glyph.HorizontalAlignment = HorizontalAlignment.Center; glyph.VerticalAlignment = VerticalAlignment.Center;
+                    var glyph = Ui.Icon(PageIcon(id), 25, current ? "accentText" : "muted");
+                    glyph.HorizontalAlignment = HorizontalAlignment.Center; glyph.VerticalAlignment = VerticalAlignment.Top; glyph.Margin = new Thickness(0, 13, 0, 0);
                     tile.Children.Add(glyph);
+                    var label = Ui.Text(p[1], 12, current ? "accentText" : "text", FontWeights.SemiBold, false, false);  // the open game's name can be long
+                    label.TextTrimming = TextTrimming.CharacterEllipsis; label.TextAlignment = TextAlignment.Center;
+                    label.VerticalAlignment = VerticalAlignment.Bottom; label.Margin = new Thickness(6, 0, 6, 9);
+                    tile.Children.Add(label);
                     if (id == "builds" && (app.B("building") || app.D("queuePending") > 0))
                     {
                         int q = (int)app.D("queuePending");

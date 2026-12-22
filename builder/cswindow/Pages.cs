@@ -110,24 +110,37 @@ namespace BuilderWindow
         {
             gamesLimit = GamesStep;
             col.Children.Add(Section(UpdateCard, UpdateNames));
-            var head = new DockPanel { Margin = new Thickness(0, 0, 0, 18) };
+            string drop = tr("Drop a .3ds, .cci, .cia or .cxi anywhere on this window to add it. Encrypted or decrypted.");
+            col.Children.Add(Section(() =>  // only until there's a game: the Add game button's tip says it after that
+            {
+                var holder = new StackPanel();
+                if (app.L("library").Length == 0) { var sub = Ui.Text(drop, 14, "muted"); sub.Margin = new Thickness(0, 0, 0, 14); holder.Children.Add(sub); }
+                return holder;
+            }, "library"));
+            // search and order on the left, adding games on the right
+            var head = new DockPanel { Margin = new Thickness(0, 0, 0, 12), LastChildFill = false };
             ContentControl list = null;
-            var search = Ui.Field(gamesQuery, tr("Search games"), 190, q => { gamesQuery = q; gamesLimit = GamesStep; if (list != null) Refresh(list); });
+            var search = Ui.Field(gamesQuery, tr("Search games"), ActualWidth < 1100 ? 170 : 280, q => { gamesQuery = q; gamesLimit = GamesStep; if (list != null) Refresh(list); });
             search.Height = 44;
-            var actions = Section(() => Line(
-                P(app.B("scanning") ? tr("Scanning...") : tr("Scan a folder"), "secondary", () => app.Call("scanFolder"), !IsBusy() && !app.B("scanning"), false),
-                P("+ " + tr("Add game"), "primary", () => app.CallThen("chooseGame", r => { if (app.B("hasGame")) Go("game"); }), !IsBusy(), false),
-                P("▦", "chip", () => app.Call("setLibraryList", false), true, false, !app.B("libraryList")),
-                P("☰", "chip", () => app.Call("setLibraryList", true), true, false, app.B("libraryList"))), With(Busy, "libraryList", "scanning"));
-            var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Bottom };
             search.Margin = new Thickness(0, 0, 8, 0);
-            right.Children.Add(search);
-            right.Children.Add(actions);
-            DockPanel.SetDock(right, System.Windows.Controls.Dock.Right);
-            head.Children.Add(right);
-            var sub = Ui.Text(tr("Drop a .3ds, .cci, .cia or .cxi anywhere on this window to add it. Encrypted or decrypted."), 14, "muted");
-            sub.VerticalAlignment = VerticalAlignment.Center; sub.Margin = new Thickness(0, 0, 16, 0);
-            head.Children.Add(sub);
+            var actions = Section(() =>
+            {
+                var add = P("+ " + tr("Add game"), "primary", () => app.CallThen("chooseGame", r => { if (app.B("hasGame")) Go("game"); }), !IsBusy(), false);
+                add.ToolTip = drop;
+                return Line(P(app.B("scanning") ? tr("Scanning...") : tr("Scan a folder"), "secondary", () => app.Call("scanFolder"), !IsBusy() && !app.B("scanning"), false), add,
+                    P("▦", "chip", () => app.Call("setLibraryList", false), true, true, !app.B("libraryList")),
+                    P("☰", "chip", () => app.Call("setLibraryList", true), true, true, app.B("libraryList")));
+            }, With(Busy, "libraryList", "scanning"));
+            DockPanel.SetDock(actions, System.Windows.Controls.Dock.Right);
+            head.Children.Add(actions);
+            head.Children.Add(search);
+            var sorts = new[] { "added", "name", "status", "built" };
+            var sort = Ui.Combo(new[] { tr("Recently added"), tr("Name"), tr("Wii U status"), tr("Last built") }, Math.Max(0, Array.IndexOf(sorts, prefs.LibrarySort)),
+                                i => { prefs.LibrarySort = sorts[i]; prefs.Save(); if (libraryRedraw != null) libraryRedraw(); }, 170);
+            sort.VerticalAlignment = VerticalAlignment.Center;
+            sort.ToolTip = tr("Sort");
+            sort.SetValue(System.Windows.Automation.AutomationProperties.NameProperty, tr("Sort"));
+            head.Children.Add(sort);
             col.Children.Add(head);
             ContentControl tools = null;
             tools = Live(() => LibraryTools(() => { Refresh(tools); Refresh(list); }), With(Busy, "library"));
@@ -198,7 +211,7 @@ namespace BuilderWindow
 
         UIElement LibraryTools(Action redo)
         {
-            var row = new DockPanel { Margin = new Thickness(0, 0, 0, 16), LastChildFill = false };
+            var row = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
             var all = app.L("library");
             int stale = all.Count(g => Conv.FB(g, "stale"));
             var chips = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
@@ -211,12 +224,10 @@ namespace BuilderWindow
                 b.Margin = new Thickness(0, 0, 6, 6);
                 chips.Children.Add(b);
             }
-            DockPanel.SetDock(chips, System.Windows.Controls.Dock.Left);
-            row.Children.Add(chips);
             if (stale > 0)
             {
                 var rebuild = P(tr("Rebuild outdated") + " (" + stale + ")", "primary", () =>
-                    app.CallThen("queueOutdated", r => { if (Conv.Num(r) > 0) Go("builds"); }), !IsBusy() && !MissingFiles());
+                    app.CallThen("queueOutdated", r => { if (Conv.Num(r) > 0) Go("builds"); }), !IsBusy() && !MissingFiles(), true);
                 var label2 = new StackPanel { Orientation = Orientation.Horizontal };  // a refresh icon beside the words
                 var spin = Ui.Icon("", 15, "onAccent"); spin.Foreground = Brushes.White; spin.Margin = new Thickness(0, 1, 8, 0);
                 label2.Children.Add(spin);
@@ -228,22 +239,14 @@ namespace BuilderWindow
                 row.Children.Add(rebuild);
                 if (app.L("gameNews").Length > 0)
                 {
-                    var whatsNew = P(tr("What's new for your games"), "secondary", OpenGameNews);
+                    var whatsNew = P(tr("What's new"), "secondary", OpenGameNews);
+                    whatsNew.ToolTip = tr("What's new for your games");
                     whatsNew.Margin = new Thickness(10, 0, 0, 6);
                     DockPanel.SetDock(whatsNew, System.Windows.Controls.Dock.Right);
                     row.Children.Add(whatsNew);
                 }
             }
-            var sorts = new[] { "added", "name", "status", "built" };
-            var sort = Ui.Combo(new[] { tr("Recently added"), tr("Name"), tr("Wii U status"), tr("Last built") }, Math.Max(0, Array.IndexOf(sorts, prefs.LibrarySort)),
-                                i => { prefs.LibrarySort = sorts[i]; prefs.Save(); redo(); }, 170);
-            sort.Margin = new Thickness(10, 0, 0, 6);
-            DockPanel.SetDock(sort, System.Windows.Controls.Dock.Right);
-            row.Children.Add(sort);
-            var label = Ui.Text(tr("Sort"), 13, "muted", null, false, false);
-            label.VerticalAlignment = VerticalAlignment.Center; label.Margin = new Thickness(10, 0, 0, 6);
-            DockPanel.SetDock(label, System.Windows.Controls.Dock.Right);
-            row.Children.Add(label);
+            row.Children.Add(chips);  // last: the chips wrap in what the buttons leave
             return row;
         }
 
@@ -337,30 +340,28 @@ namespace BuilderWindow
         {
             string name = Conv.F(g, "name"), path = Conv.F(g, "path");
             bool current = Conv.FB(g, "current");
-            var row = new Grid { Height = 116, Margin = new Thickness(0, 0, 0, 14) };
-            var glass = Ui.Glass(26, current);
+            var row = new Grid { MinHeight = 84, Margin = new Thickness(0, 0, 0, 10) };
+            var glass = Ui.Glass(22, current);
             row.Children.Add(glass);
             var ring = new Border { CornerRadius = new CornerRadius(26), BorderBrush = Pal.Ring(true), BorderThickness = new Thickness(3), Visibility = Ui.Vis(current), IsHitTestVisible = false };
             row.Children.Add(ring);
-            var inner = new DockPanel { Margin = new Thickness(14, 14, 22, 14) };
+            var inner = new DockPanel { Margin = new Thickness(12, 10, 20, 10) };
             var cover = Conv.F(g, "cover");
-            var img = Ui.RoundImage(cover.Length > 0 ? cover : Conv.F(g, "icon"), 88, 88, 18, name, 176);
-            img.Margin = new Thickness(0, 0, 18, 0);
+            var img = Ui.RoundImage(cover.Length > 0 ? cover : Conv.F(g, "icon"), 60, 60, 14, name, 120);
+            img.Margin = new Thickness(0, 0, 16, 0);
             DockPanel.SetDock(img, System.Windows.Controls.Dock.Left);
             inner.Children.Add(img);
             var right = new StackPanel { Width = 340, VerticalAlignment = VerticalAlignment.Center };
             DockPanel.SetDock(right, System.Windows.Controls.Dock.Right);
             var tr1 = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-            tr1.Children.Add(Ui.Text(BuiltText(g), 15, Conv.F(g, "lastWhen").Length > 0 && !Conv.FB(g, "lastOk") ? "dangerFg" : "text", FontWeights.Bold, true, false));
-            var crown = Ui.Text(Conv.FB(g, "lastOk") ? "♛" : "◇", 20, "muted", null, false, false);
+            tr1.Children.Add(Ui.Text(BuiltText(g), 13, Conv.F(g, "lastWhen").Length > 0 && !Conv.FB(g, "lastOk") ? "dangerFg" : "text", FontWeights.Bold, true, false));
+            var crown = Ui.Text(Conv.FB(g, "lastOk") ? "♛" : "◇", 16, "muted", null, false, false);
             if (Conv.FB(g, "lastOk")) crown.Foreground = new SolidColorBrush(Color.FromRgb(0xE8, 0xB9, 0x23));
-            crown.Margin = new Thickness(8, -4, 0, 0);
+            crown.Margin = new Thickness(8, -3, 0, 0);
+            tr1.Margin = new Thickness(0, 0, 0, 4);
             tr1.Children.Add(crown);
             right.Children.Add(tr1);
             var st = Conv.F(g, "status");
-            var bar = Ui.Bar(Conv.FB(g, "lastOk") ? 1 : st == "Plays" || st == "Complete" ? 0.66 : 0.12);
-            bar.Margin = new Thickness(0, 8, 0, 8);
-            right.Children.Add(bar);
             var btns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
             var o = P(tr("Options"), "secondary", () => OpenGame(path), !busy); o.Margin = new Thickness(0, 0, 6, 0);
             var b = P(Conv.FB(g, "built") ? tr("Rebuild") : tr("Build"), "primary", () => app.Call("rebuildGame", path), !busy && !missing); b.Margin = new Thickness(0, 0, 6, 0);
@@ -374,7 +375,7 @@ namespace BuilderWindow
             ((FrameworkElement)rowStar).Margin = new Thickness(0, 0, 10, 0);
             DockPanel.SetDock(rowStar, System.Windows.Controls.Dock.Left);
             title.Children.Add(rowStar);
-            title.Children.Add(Ui.Text(name, 24, "text", FontWeights.Black, true, false));
+            title.Children.Add(Ui.Text(name, 20, "text", FontWeights.Black, true, false));
             mid.Children.Add(title);
             var badges = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
             badges.Children.Add(Ui.Badge("Wii U: " + tr(st), Ui.StatusTone(st)));
@@ -913,6 +914,7 @@ namespace BuilderWindow
                                     P(tr("Clear queue"), "secondary", () => app.Call("clearQueue"), !IsBusy(), false)));
                 return holder;
             }, With(Busy, "queueItems", "queuePending")));
+            col.Children.Add(Section(LogsPanel, "wiiuAddress", "wiiuState"));
             col.Children.Add(Section(StatsPanel, "history"));
             col.Children.Add(Section(() =>
             {
@@ -943,6 +945,25 @@ namespace BuilderWindow
         {
             var t = TimeSpan.FromSeconds(seconds);
             return t.TotalHours >= 1 ? string.Format("{0} h {1:00} min", (int)t.TotalHours, t.Minutes) : t.TotalMinutes >= 1 ? string.Format("{0} min", (int)Math.Round(t.TotalMinutes)) : string.Format("{0} s", (int)t.TotalSeconds);
+        }
+
+        // the logs of a game that went wrong, where a player looks for them (Builds, Help); the Wii U's address is set in Settings
+        UIElement LogsPanel()
+        {
+            var holder = new StackPanel();
+            var c = Ui.Panel(holder, tr("Does a game stop or freeze on your Wii U?"), tr("Get its logs here, and the Builder says what went wrong. The ftpiiu plugin must be on."));
+            if (app.S("wiiuAddress").Length > 0)
+            {
+                c.Children.Add(Line(P(tr("Get logs"), "secondary", () => app.Call("fetchWiiuLogs"))));
+                if (app.S("wiiuState").Length > 0) c.Children.Add(Ui.Text(tr(app.S("wiiuState")), 12, "muted"));
+            }
+            else
+            {
+                var why = Ui.Text(tr("Set the Wii U's address in Settings"), 13, "muted", null, false, false);
+                why.VerticalAlignment = VerticalAlignment.Center;
+                c.Children.Add(Flow(P(tr("Settings"), "secondary", () => Go("settings")), why));
+            }
+            return holder;
         }
 
         UIElement StatsPanel()
@@ -1281,6 +1302,7 @@ namespace BuilderWindow
                 return t;
             }, "faq"));
             col.Children.Add(head);
+            col.Children.Add(Section(LogsPanel, "wiiuAddress", "wiiuState"));
             list = Live(() =>
             {
                 var holder = new Grid { Margin = new Thickness(0, 0, 0, 18) };

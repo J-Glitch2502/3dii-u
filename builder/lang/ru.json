@@ -647,5 +647,7 @@
   "Lower memory use during play.": "Меньше расход памяти во время игры.",
   "Course music loads ahead, for fewer stalls.": "Музыка трасс загружается заранее, поэтому задержек меньше.",
   "The first save no longer fails in Cemu.": "Первое сохранение больше не срывается в Cemu.",
-  "A menu in the look of the DS Virtual Console.": "Меню в стиле DS Virtual Console."
+  "A menu in the look of the DS Virtual Console.": "Меню в стиле DS Virtual Console.",
+  "Does a game stop or freeze on your Wii U?": "Игра останавливается или зависает на Wii U?",
+  "Get its logs here, and the Builder says what went wrong. The ftpiiu plugin must be on.": "Получите здесь её журналы, и Builder скажет, что пошло не так. Плагин ftpiiu должен быть включён."
 }

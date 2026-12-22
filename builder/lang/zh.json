@@ -647,5 +647,7 @@
   "Lower memory use during play.": "游玩时内存占用更低。",
   "Course music loads ahead, for fewer stalls.": "赛道音乐会提前加载，减少停顿。",
   "The first save no longer fails in Cemu.": "在 Cemu 中首次存档不再失败。",
-  "A menu in the look of the DS Virtual Console.": "DS Virtual Console 风格的菜单。"
+  "A menu in the look of the DS Virtual Console.": "DS Virtual Console 风格的菜单。",
+  "Does a game stop or freeze on your Wii U?": "游戏在你的 Wii U 上停止或卡死了吗？",
+  "Get its logs here, and the Builder says what went wrong. The ftpiiu plugin must be on.": "在这里获取日志，Builder 会说明出了什么问题。ftpiiu 插件必须开启。"
 }

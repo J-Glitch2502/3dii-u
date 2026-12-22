@@ -647,5 +647,7 @@
   "Lower memory use during play.": "플레이 중 메모리 사용량이 줄었습니다.",
   "Course music loads ahead, for fewer stalls.": "코스 음악을 미리 불러와 끊김을 줄입니다.",
   "The first save no longer fails in Cemu.": "Cemu에서 첫 저장이 더 이상 실패하지 않습니다.",
-  "A menu in the look of the DS Virtual Console.": "DS 버추얼 콘솔 느낌의 메뉴."
+  "A menu in the look of the DS Virtual Console.": "DS 버추얼 콘솔 느낌의 메뉴.",
+  "Does a game stop or freeze on your Wii U?": "Wii U에서 게임이 멈추거나 정지하나요?",
+  "Get its logs here, and the Builder says what went wrong. The ftpiiu plugin must be on.": "여기서 로그를 가져오면 Builder가 무엇이 잘못되었는지 알려 줍니다. ftpiiu 플러그인이 켜져 있어야 합니다."
 }

@@ -432,6 +432,22 @@ ApplicationWindow {
         }
     }
 
+    // the logs of a game that went wrong, where a player looks for them (Builds, Help); the Wii U's address is set in Settings
+    component LogsPanel: Panel {
+        title: tr("Does a game stop or freeze on your Wii U?")
+        sub: tr("Get its logs here, and the Builder says what went wrong. The ftpiiu plugin must be on.")
+        Row {
+            spacing: 10
+            Btn {
+                compact: true; text: app.wiiuAddress ? tr("Get logs") : tr("Settings")
+                accessibleName: app.wiiuAddress ? tr("Fetch the games' logs and crash reports from the Wii U") : tr("Set the Wii U's address in Settings")
+                onClicked: app.wiiuAddress ? app.fetchWiiuLogs() : win.page = "settings"
+            }
+            Label { visible: !app.wiiuAddress; anchors.verticalCenter: parent.verticalCenter; text: tr("Set the Wii U's address in Settings"); color: pal.muted; font.pixelSize: 13 }
+        }
+        Label { visible: app.wiiuAddress && app.wiiuState.length > 0; Layout.fillWidth: true; text: tr(app.wiiuState); color: pal.muted; font.pixelSize: 12; wrapMode: Text.WordWrap }
+    }
+
     // a line in a panel: a dot, what it is, what's chosen, and buttons on the right
     component SRow: Item {
         id: sr
@@ -702,23 +718,31 @@ ApplicationWindow {
             }
             Row {
                 anchors.centerIn: parent
-                spacing: 14
+                spacing: 8
                 Repeater {
                     model: win.pages_
                     Item {
                         id: tileItem
                         required property var modelData
                         readonly property bool current: win.page === modelData.id
-                        width: 74; height: 74
+                        width: 100; height: 74
                         y: current ? -6 : 0
                         Behavior on y { NumberAnimation { duration: 140; easing.type: Easing.OutBack } }
                         Glass { anchors.fill: parent; radius: 20; strong: tileItem.current }
                         Ring { radius: 20; visible: tileItem.current }
                         Label {
-                            anchors.centerIn: parent
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            y: 8; height: 36; verticalAlignment: Text.AlignVCenter
                             text: modelData.glyph
                             color: tileItem.current ? pal.accentText : pal.muted
-                            font.pixelSize: 30; font.weight: Font.Black
+                            font.pixelSize: 25; font.weight: Font.Black
+                        }
+                        Label {  // the page's name; the open game's can be long
+                            x: 6; y: 47; width: parent.width - 12
+                            horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight; maximumLineCount: 1
+                            text: modelData.label
+                            color: tileItem.current ? pal.accentText : pal.text
+                            font.pixelSize: 12; font.weight: Font.DemiBold
                         }
                         Rectangle {
                             visible: modelData.id === "builds" && (app.building || app.queuePending > 0)
@@ -764,10 +788,19 @@ ApplicationWindow {
                                                                                  && (!query || g.name.toLowerCase().indexOf(query.toLowerCase()) >= 0)))
                 readonly property int stale: win.library.filter(g => !!g.stale).length
                 UpdateCard { }
-                Header {
-                    sub: tr("Drop a .3ds, .cci, .cia or .cxi anywhere on this window to add it. Encrypted or decrypted.")
+                Label {  // only until there's a game: the Add game button's tip says it after that
+                    visible: win.library.length === 0
+                    Layout.fillWidth: true; wrapMode: Text.WordWrap
+                    text: tr("Drop a .3ds, .cci, .cia or .cxi anywhere on this window to add it. Encrypted or decrypted.")
+                    color: pal.muted; font.pixelSize: 14
+                }
+                // search and order on the left, adding games on the right
+                Item {
+                    Layout.fillWidth: true
+                    implicitHeight: 44
                     TextField {
-                        width: 190; height: 44
+                        id: searchBox
+                        width: Math.max(120, Math.min(320, parent.width - sortBox.width - addRow.width - 24)); height: 44
                         placeholderText: tr("Search games")
                         Accessible.name: tr("Search games")
                         color: pal.text; placeholderTextColor: pal.muted
@@ -776,15 +809,38 @@ ApplicationWindow {
                         background: Rectangle { radius: 22; color: pal.glass; border.color: parent.activeFocus ? pal.ring2 : pal.glassLine; border.width: 1.5 }
                         onTextChanged: gamesPage.query = text
                     }
-                    Btn { text: app.scanning ? tr("Scanning...") : tr("Scan a folder"); enabled: !win.busy && !app.scanning; onClicked: app.scanFolder() }
-                    Btn { text: "+ " + tr("Add game"); accessibleName: tr("Add game"); tone: "primary"; enabled: !win.busy; onClicked: { app.chooseGame(); if (app.hasGame) win.page = "game" } }
-                    Btn { text: "▦"; tone: "chip"; selected: !gamesPage.listMode; accessibleName: tr("Show as tiles"); onClicked: app.setLibraryList(false) }
-                    Btn { text: "☰"; tone: "chip"; selected: gamesPage.listMode; accessibleName: tr("Show as a list"); onClicked: app.setLibraryList(true) }
+                    Pick {
+                        id: sortBox
+                        anchors.left: searchBox.right; anchors.leftMargin: 8; anchors.verticalCenter: parent.verticalCenter
+                        width: win.narrow ? 170 : 200
+                        property var keys: ["added", "name", "status", "built"]
+                        model: [tr("Recently added"), tr("Name"), tr("Wii U status"), tr("Last built")]
+                        currentIndex: Math.max(0, keys.indexOf(app.librarySort))
+                        Accessible.name: tr("Sort")
+                        onActivated: index => app.setLibrarySort(keys[index])
+                    }
+                    Row {
+                        id: addRow
+                        anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
+                        spacing: 8
+                        Btn { text: app.scanning ? tr("Scanning...") : tr("Scan a folder"); enabled: !win.busy && !app.scanning; onClicked: app.scanFolder() }
+                        Btn {
+                            text: "+ " + tr("Add game"); accessibleName: tr("Add game"); tone: "primary"; enabled: !win.busy
+                            tip: tr("Drop a .3ds, .cci, .cia or .cxi anywhere on this window to add it. Encrypted or decrypted.")
+                            onClicked: { app.chooseGame(); if (app.hasGame) win.page = "game" }
+                        }
+                        Btn { compact: true; anchors.verticalCenter: parent.verticalCenter; text: "▦"; tone: "chip"; selected: !gamesPage.listMode; accessibleName: tr("Show as tiles"); onClicked: app.setLibraryList(false) }
+                        Btn { compact: true; anchors.verticalCenter: parent.verticalCenter; text: "☰"; tone: "chip"; selected: gamesPage.listMode; accessibleName: tr("Show as a list"); onClicked: app.setLibraryList(true) }
+                    }
                 }
-                // the filter's chips on a line of their own: a Flow inside a RowLayout sizes itself forever (the window stood still)
-                Flow {
+                // the filter's chips, and what outdated games need. The Flow has a width of its own: inside a RowLayout it sizes itself forever (the window stood still)
+                Item {
                     Layout.fillWidth: true
-                    spacing: 6
+                    implicitHeight: Math.max(chipFlow.implicitHeight, outdatedRow.height)
+                    Flow {
+                        id: chipFlow
+                        width: parent.width - (outdatedRow.width > 0 ? outdatedRow.width + 12 : 0)
+                        spacing: 6
                         Repeater {
                             model: [{ id: "all", label: tr("All") }, { id: "favorites", label: "★ " + tr("Favourites") }, { id: "plays", label: tr("Playable") },
                                     { id: "built", label: tr("Built") }, { id: "notbuilt", label: tr("Not built") }, { id: "outdated", label: tr("Outdated") }]
@@ -797,36 +853,28 @@ ApplicationWindow {
                                 onClicked: app.setLibraryFilter(modelData.id)
                             }
                         }
-                }
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 10
-                    Item { Layout.fillWidth: true }
-                    Pick {
-                        id: sortBox
-                        Layout.preferredWidth: 180
-                        property var keys: ["added", "name", "status", "built"]
-                        model: [tr("Recently added"), tr("Name"), tr("Wii U status"), tr("Last built")]
-                        currentIndex: Math.max(0, keys.indexOf(app.librarySort))
-                        Accessible.name: tr("Sort")
-                        onActivated: index => app.setLibrarySort(keys[index])
                     }
-                    Btn {
-                        visible: gamesPage.stale > 0
-                        tone: "primary"
-                        text: "⟳ " + tr("Rebuild outdated") + " (" + gamesPage.stale + ")"
-                        accessibleName: tr("Rebuild outdated")
-                        tip: tr("Builds every game made with an older Builder again, with its own options, one after the other")
-                        enabled: !win.busy && !win.missingFiles
-                        onClicked: if (app.queueOutdated() > 0) win.page = "builds"
+                    Row {
+                        id: outdatedRow
+                        anchors.right: parent.right
+                        spacing: 6
+                        Btn { visible: app.gameNews.length > 0; compact: true; text: tr("What's new"); accessibleName: tr("What's new for your games"); tip: tr("What's new for your games"); onClicked: extras.openGameNews() }
+                        Btn {
+                            visible: gamesPage.stale > 0
+                            compact: true; tone: "primary"
+                            text: "⟳ " + tr("Rebuild outdated") + " (" + gamesPage.stale + ")"
+                            accessibleName: tr("Rebuild outdated")
+                            tip: tr("Builds every game made with an older Builder again, with its own options, one after the other")
+                            enabled: !win.busy && !win.missingFiles
+                            onClicked: if (app.queueOutdated() > 0) win.page = "builds"
+                        }
                     }
-                    Btn { visible: app.gameNews.length > 0; text: tr("What's new for your games"); onClicked: extras.openGameNews() }
                 }
                 // the list: a big row of glass a game, the one under the mouse ringed
                 ColumnLayout {
                     visible: gamesPage.listMode
                     Layout.fillWidth: true
-                    spacing: 14
+                    spacing: 10
                     Repeater {
                         model: gamesPage.listMode ? gamesPage.shown : []
                         Loader {
@@ -839,21 +887,22 @@ ApplicationWindow {
                         sourceComponent: Item {
                             id: row
                             readonly property var modelData: rowHost.modelData
-                            implicitHeight: 116
+                            implicitHeight: Math.max(84, rowMid.implicitHeight + 24)
                             HoverHandler { id: rowHover }
-                            Glass { anchors.fill: parent; radius: 26; strong: rowHover.hovered || row.modelData.current }
-                            Ring { radius: 26; visible: rowHover.hovered || row.modelData.current }
+                            Glass { anchors.fill: parent; radius: 22; strong: rowHover.hovered || row.modelData.current }
+                            Ring { radius: 22; visible: rowHover.hovered || row.modelData.current }
                             RoundImage {
-                                x: 14; y: 14; width: 88; height: 88; radius: 18
+                                x: 12; anchors.verticalCenter: parent.verticalCenter; width: 60; height: 60; radius: 14
                                 source: row.modelData.cover || row.modelData.icon
                                 fallback: row.modelData.name
                             }
-                            Star { x: 8; y: 8; path: row.modelData.path }
+                            Star { x: 4; y: 4; path: row.modelData.path }
                             ColumnLayout {
-                                x: 120; anchors.verticalCenter: parent.verticalCenter
-                                width: parent.width - 120 - rowRight.width - 30
-                                spacing: 6
-                                Label { text: row.modelData.name; color: pal.text; font.family: T.display; font.pixelSize: 24; font.weight: Font.Black; elide: Text.ElideRight; Layout.fillWidth: true }
+                                id: rowMid
+                                x: 88; anchors.verticalCenter: parent.verticalCenter
+                                width: parent.width - 88 - rowRight.width - 30
+                                spacing: 4
+                                Label { text: row.modelData.name; color: pal.text; font.family: T.display; font.pixelSize: 20; font.weight: Font.Black; elide: Text.ElideRight; Layout.fillWidth: true }
                                 Flow {
                                     Layout.fillWidth: true; spacing: 6
                                     Badge { text: "Wii U: " + stTr(row.modelData.status); tone: statusTone(row.modelData.status) }
@@ -865,7 +914,7 @@ ApplicationWindow {
                                 id: rowRight
                                 anchors.right: parent.right; anchors.rightMargin: 22; anchors.verticalCenter: parent.verticalCenter
                                 width: Math.min(360, parent.width * 0.34)
-                                spacing: 10
+                                spacing: 4
                                 Row {
                                     anchors.right: parent.right
                                     spacing: 8
@@ -873,11 +922,10 @@ ApplicationWindow {
                                         anchors.verticalCenter: parent.verticalCenter
                                         text: !row.modelData.lastWhen ? tr("Never built") : (row.modelData.lastOk ? tr("Built") : tr("Build failed")) + " " + row.modelData.lastWhen
                                         color: row.modelData.lastWhen && !row.modelData.lastOk ? pal.dangerFg : pal.text
-                                        font.family: T.display; font.pixelSize: 15; font.weight: Font.Bold
+                                        font.family: T.display; font.pixelSize: 13; font.weight: Font.Bold
                                     }
-                                    Label { anchors.verticalCenter: parent.verticalCenter; text: row.modelData.lastOk ? "♛" : "◇"; color: row.modelData.lastOk ? "#e8b923" : pal.muted; font.pixelSize: 20 }
+                                    Label { anchors.verticalCenter: parent.verticalCenter; text: row.modelData.lastOk ? "♛" : "◇"; color: row.modelData.lastOk ? "#e8b923" : pal.muted; font.pixelSize: 16 }
                                 }
-                                Bar { width: parent.width; value: row.modelData.lastOk ? 1 : row.modelData.status === "Plays" || row.modelData.status === "Complete" ? 0.66 : 0.12 }
                                 Row {
                                     anchors.right: parent.right
                                     spacing: 6
@@ -1792,6 +1840,7 @@ ApplicationWindow {
                         Btn { text: tr("Clear queue"); enabled: !win.busy; onClicked: app.clearQueue() }
                     }
                 }
+                LogsPanel { }
                 Panel {
                     id: stats
                     visible: app.history.length > 0
@@ -2267,6 +2316,7 @@ ApplicationWindow {
                         onTextChanged: helpPage.query = text
                     }
                 }
+                LogsPanel { visible: !helpPage.query }
                 Panel {
                     padding: 0
                     Repeater {
