@@ -41,6 +41,34 @@ sharp scaling on both displays and remembers the choice per game.
 manifest. It asks you to confirm before discarding unsaved progress. If you
 stage an SD backup, it is restored at the next start.
 
+### Saves shared with 3dssavesync
+
+**3dssavesync: Compare, Send or Load Saves**, in the menu, shares the save with a
+[3dssavesync](https://github.com/programgames/3dssavesync) server of your own. Only
+Pokemon Ultra Sun has it for now.
+
+It needs the server's address and access code, in a file on the **Wii U's SD card**:
+
+1. On the card, make the folder `3ds/3dssavesync` if it isn't there.
+2. In it, put a text file named `config.ini`, so that its path is `SD:/3ds/3dssavesync/config.ini`:
+
+   ```ini
+   url=https://saves.example.com
+   jeton=YOUR_ACCESS_CODE
+   ```
+
+   `url` is the server's address, without `/saves` at the end. `jeton` is its access code (token): the name is
+   French and must stay as it is. It is the same file as on a 3DS paired with 3dssavesync, so you can copy that one.
+3. Put the card back in the Wii U, start the game and save once in it. Then open the menu and choose the row.
+
+Without this file the menu says "Copy 3dssavesync's config.ini to SD:/3ds/3dssavesync/ first."
+The access code opens all the saves on your server: don't share the file or a picture of it. Over the internet, use an
+`https://` address; `http://` sends the code unprotected and is only for a server on your own network.
+
+The page shows both saves (trainer, play time, date) before anything is changed, and replacing either one takes a
+second press. A save loaded from the server is put in place when the game next starts: the Wii U save is
+first copied to `SD:/3dii-u/`, and the page can put it back.
+
 ### Native WUP updates
 
 Choose **WUP update** under Package, then **Binary only** or **Binary + shaders** (the default).

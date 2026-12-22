@@ -300,10 +300,19 @@ def save_backups():
             [exe], [sys.executable, ROOT + '/tools/test_backup_menu.py']]
 
 
+def save_sync():
+    exe = build3ds.WORK + '/selftest/test_save_sync.exe'
+    swap = build3ds.WORK + '/selftest/test_save_swap.exe'
+    os.makedirs(os.path.dirname(exe), exist_ok=True)
+    return [build3ds.HOST_CXX + ['-std=c++20', '-O1', '-static', ROOT + '/tools/test_save_sync.cpp', '-o', exe], [exe],
+            build3ds.HOST_CXX + ['-std=c++20', '-O1', '-static', ROOT + '/tools/test_save_swap.cpp', '-o', swap], [swap, os.path.dirname(swap)]]
+
+
 def main():
     py = sys.executable
     checks = {
         'save backups': save_backups(),
+        '3dssavesync upload': save_sync(),
         'experimental save states': [[py, ROOT + '/tools/test_' + name + '.py'] for name in (
             'checkpoint_scheduler', 'checkpoint_surface_lifetime', 'checkpoint_transaction',
             'state_archive', 'recomp_resumable', 'state_overlay_scanout')],

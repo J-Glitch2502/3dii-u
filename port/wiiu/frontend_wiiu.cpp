@@ -59,6 +59,7 @@
 #include "services/services.h"
 #include "settings.h"
 #include "save_backup.h"
+#include "save_sync.h"
 #include "wiiu.h"
 #include "physical_file.h"
 #include "shader_compile.h"
@@ -1141,12 +1142,24 @@ static int card_thread(int, void *) {
         OSSleepTicks(OSMillisecondsToTicks(200));
         checkpoint::Scope state_lock(checkpoint::gate());
         wiiu::gfx_report_draw_trace();
+        if (wiiu::save_sync::watch()) {  // where every thread is, for the log; first what came before, as this may wait for what a stuck one holds
+            wiiu::save_sync::write_log(true);
+            wiiu::log_threads();
+            wiiu::save_sync::write_log(true);
+        } else wiiu::save_sync::write_log(false);
         const auto backup = wiiu::save_backup::requests.take();
         if (backup != wiiu::save_backup::Action::None) {
             std::string message;
-            const bool ok = backup == wiiu::save_backup::Action::Export ? wiiu::save_backup::export_to_card(message) : wiiu::save_backup::stage_restore(message);
-            LOG("[save backup] %s: %s\n", ok ? "done" : "not completed", message.c_str());
-            wiiu::save_backup::requests.complete(message);
+            using wiiu::save_backup::Action;
+            using wiiu::save_sync::Job;
+            const bool sync = backup != Action::Export && backup != Action::StageRestore;
+            const Job job = backup == Action::Compare ? Job::Compare : backup == Action::Send ? Job::Send : backup == Action::SendReplacing ? Job::Replace :
+                            backup == Action::Load ? Job::Load : Job::PutBack;
+            const bool ok = sync ? wiiu::save_sync::begin(job, message) : backup == Action::Export ? wiiu::save_backup::export_to_card(message) : wiiu::save_backup::stage_restore(message);
+            if (!sync || !ok) {  // what goes over the network answers for itself, from its own thread
+                LOG("[save backup] %s: %s\n", sync ? "3dssavesync" : ok ? "done" : "not completed", message.c_str());
+                wiiu::save_backup::requests.complete(message);
+            }
         }
         if (pass == 1 || backup == wiiu::save_backup::Action::Export) {  // the newest backup's date, for the DS Virtual Console menu (which draws, so never reads the card)
             wiiu::fs_begin(0xC011);
@@ -1464,6 +1477,7 @@ void frontend_run() {
         }
     }
     kernel::shutdown_romfs_workers();
+    wiiu::save_sync::shutdown();
     kernel::shutdown_room_uds();
     want_hang_dump = 1;  // a player who shuts down a frozen game shows what it was stuck on
     for (int i = 0; i < 100 && want_hang_dump; i++) OSSleepTicks(OSMillisecondsToTicks(10));
@@ -1615,8 +1629,17 @@ int main(int argc, char **argv) {
             wiiu::save_backup::requests.complete(message);
         }
         if (restored == wiiu::save_backup::Restore::Unsafe) report_stuck(message.c_str());
-        // A pending explicit restore keeps the current save. A successful one marks save_imported.
+        bool replaced = false;
         if (restored == wiiu::save_backup::Restore::None) {
+            const bool safe = wiiu::save_sync::take_loaded(message, replaced);
+            if (!message.empty()) {
+                LOG("[save sync] %s\n", message.c_str());
+                wiiu::save_backup::requests.complete(message);
+            }
+            if (!safe) report_stuck(message.c_str());
+        }
+        // A pending explicit restore keeps the current save. A successful one marks save_imported.
+        if (restored == wiiu::save_backup::Restore::None && !replaced) {
             wiiu::save_from_vanilla(std::string(CONTENT_DIR) + "/vanilla_save.txt", kernel::save_root());
             wiiu::save_from_content(std::string(CONTENT_DIR) + "/save_import", kernel::save_root() + "/savedata", kernel::save_root() + "/save_imported");
         }

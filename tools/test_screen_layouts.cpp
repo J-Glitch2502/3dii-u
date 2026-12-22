@@ -148,6 +148,10 @@ int main() {
                 CHECK(modern.restore == modern.backup + 1 && modern.quit == modern.restore + 1 + reload,
                       "backup, restore and quit rows overlap");
                 CHECK(modern.restart == (reload ? modern.quit - 1 : -1), "restart visibility is wrong");
+                const wiiu::overlay::Rows syncing(cap, states, true, reload, true);
+                CHECK(modern.sync == -1 && syncing.sync == syncing.restore + 1 && syncing.count() == modern.count() + 1 &&
+                          syncing.restart == (reload ? syncing.sync + 1 : -1) && syncing.height() > 8,
+                      "the 3dssavesync row is misplaced");
                 CHECK(modern.network == modern.states + 2 * states, "checkpoint controls overlap another action");
                 for (int row = 0; row < modern.count(); ++row) {
                     const int middle = (int)(modern.top(row) + modern.height() / 2);

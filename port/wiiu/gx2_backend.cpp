@@ -70,6 +70,7 @@
 #include "surface_readback.h"
 #include "settings.h"
 #include "save_backup.h"
+#include "save_sync.h"
 #include "overlay_rows.h"
 #include "shader_compile.h"
 #include "tex_pack.h"
@@ -5938,7 +5939,7 @@ static overlay::Rows menu_rows() {
 #else
         true,
 #endif
-        menu_can_restart);
+        menu_can_restart, save_sync::game(g_game.program_id) != nullptr);
 }
 static volatile bool menu_is_open;
 static volatile int menu_item, menu_speed = 100, menu_volume = 100;
@@ -5988,7 +5989,7 @@ bool menu_wants_quit() { return menu_quit; }
 void menu_quit_now() { menu_quit = true; }
 void menu_enable_restart() { menu_can_restart = true; }
 static bool menu_restart;
-bool menu_wants_restart() { return menu_restart; }
+bool menu_wants_restart() { return menu_restart || (menu_can_restart && save_sync::restart_due && !save_backup::requests.view().busy); }
 
 #ifndef RECOMP_CLASSIC_MENU
 static std::atomic<int> menu_confirm{-1};
@@ -6015,6 +6016,29 @@ void menu_input(u32 pressed, bool toggle) {
         if(toggle && !network_keyboard::active()) {network_menu::close();return;}
         network_menu::buttons(pressed);return;
     }
+#ifndef RECOMP_CLASSIC_MENU
+    if (save_sync::page_open) {  // the two saves; what replaces one of them takes two presses
+        using namespace save_sync;
+        if (toggle || (pressed & VPAD_BUTTON_B)) {
+            page_open = false;
+            if (toggle) menu_is_open = false;
+            return;
+        }
+        if (pressed & (VPAD_BUTTON_UP | VPAD_BUTTON_DOWN | VPAD_BUTTON_A)) audio::menu_click();
+        if (pressed & VPAD_BUTTON_UP) page_line = (page_line + Lines - 1) % Lines;
+        if (pressed & VPAD_BUTTON_DOWN) page_line = (page_line + 1) % Lines;
+        const int line = page_line;
+        const Page shown = page();
+        if (!(pressed & VPAD_BUTTON_A) || !shown.can[line]) return;
+        if (line == BackLine) { page_open = false; return; }
+        const bool asks = line != SendLine || shown.send_asks;
+        if (asks && menu_confirm != 100 + line) { menu_confirm = 100 + line; return; }
+        menu_confirm = -1;
+        save_backup::requests.request(line == LoadLine ? save_backup::Action::Load : line == PutBackLine ? save_backup::Action::PutBack :
+                                      asks ? save_backup::Action::SendReplacing : save_backup::Action::Send);
+        return;
+    }
+#endif
     if (vc_enabled && !vc_options) {  // the DS Virtual Console menu reads the GamePad itself (menu_pad)
         if (toggle) menu_is_open = false;
         return;
@@ -6084,6 +6108,7 @@ void menu_input(u32 pressed, bool toggle) {
         }
 #ifndef RECOMP_CLASSIC_MENU
         if (menu_item == rows.backup) save_backup::requests.request(save_backup::Action::Export);
+        if (menu_item == rows.sync) save_backup::requests.request(save_backup::Action::Compare);
         if (menu_item == rows.restore || menu_item == rows.restart) {
             if (menu_confirm == menu_item) {
                 if (menu_item == rows.restore) save_backup::requests.request(save_backup::Action::StageRestore);
@@ -6100,6 +6125,17 @@ void menu_touch(int x, int y) {
     if (vc_enabled && !vc_options) return;  // the DS Virtual Console menu takes touch itself
 #ifndef RECOMP_CLASSIC_MENU
     if (save_backup::requests.view().busy) return;
+    if (save_sync::page_open) {  // as below: a first tap only chooses the line
+        const int line = overlay::SavePage::hit(x, y);
+        if (line < 0) return;
+        if (line == save_sync::page_line) menu_input(VPAD_BUTTON_A, false);
+        else {
+            save_sync::page_line = line;
+            menu_confirm = -1;
+            audio::menu_click();
+        }
+        return;
+    }
     const auto rows = menu_rows();
     const int row = rows.hit(x, y);
     if (row < 0) return;
@@ -6207,8 +6243,8 @@ static void draw_menu_on(GX2ColorBuffer *cb) {
         }
         GX2SetPixelTexture(&ui_font::texture(), 0);
         GX2SetPixelSampler(&blit_sampler, 0);
-        ui_font::Quad q[64];
-        const int n = ui_font::quads(s, size * k, std::floor(x), std::floor(y), q, 64);
+        ui_font::Quad q[160];
+        const int n = ui_font::quads(s, size * k, std::floor(x), std::floor(y), q, 160);
         for (int i = 0; i < n; i++) draw_rect(w, h, q[i].x0, q[i].y0, q[i].x1, q[i].y1, q[i].u0, q[i].v0, q[i].u1, q[i].v1);
     };
     const auto paint = [&](float r, float g, float b) {  // round shapes and plain areas after it
@@ -6260,6 +6296,7 @@ static void draw_menu_on(GX2ColorBuffer *cb) {
     labels[rows.network] = "Network Settings";
     labels[rows.backup] = "Back Up Save to SD Card";
     labels[rows.restore] = confirm == rows.restore ? "Confirm Restore Next Start" : "Restore Newest Backup Next Start";
+    if (rows.sync >= 0) labels[rows.sync] = "3dssavesync: Compare, Send or Load Saves";
     if (rows.restart >= 0) labels[rows.restart] = confirm == rows.restart ? "Confirm Restart" : "Restart Game";
     labels[quit] = "Return to Wii U Menu";
     values[quit] = "";
@@ -6294,6 +6331,10 @@ static void draw_menu_on(GX2ColorBuffer *cb) {
     if (const char *result = checkpoint::result_message(); status.empty() && result) status = result;
 #endif
     if (confirm == rows.restore) status = "The newest SD backup will replace this save next start. A confirms. B cancels.";
+    const bool two_saves = save_sync::page_open;
+    if (two_saves && confirm == 100 + save_sync::SendLine) status = "Replace the server's save? Its history keeps the old one. A again confirms. B goes back.";
+    if (two_saves && confirm == 100 + save_sync::LoadLine) status = "Replace the Wii U save? It is kept, and the game restarts. A again confirms. B goes back.";
+    if (two_saves && confirm == 100 + save_sync::PutBackLine) status = "Put that save back? The current one is kept, and the game restarts. A again confirms.";
     if (confirm >= 0 && confirm == rows.restart) status = "Unsaved progress will be lost. A confirms. B cancels.";
     if (!status.empty()) {
         const bool shorten = text_w(status.c_str(), 11) > W - at(80);
@@ -6312,7 +6353,51 @@ static void draw_menu_on(GX2ColorBuffer *cb) {
     draw_round_rect(w, h, at(27), at(71), W - at(27), H - at(59), at(13));
     const float tile = rows.height(), text_size = std::min(19.0f, tile);
     const float x0 = at(40), x1 = W - at(40), side = at(16), bar = at(9), bar_gap = at(3), arrow_size = at(11);
-    for (int i = 0; i < count; i++) {
+    if (two_saves) {
+        using overlay::SavePage;
+        const auto shown = save_sync::page();
+        const auto card = [&](float cx0, float cx1, const char *title, const save_sync::Info &s, const std::string &origin) {
+            paint(0.93f, 0.94f, 0.96f);
+            draw_round_rect(w, h, at(cx0), at(SavePage::card_top), at(cx1), at(SavePage::card_bottom), at(8));
+            text(title, at(cx0 + 14), at(SavePage::card_top + 8), 19, 0.04f, 0.38f, 0.68f);
+            if (!s.known) {
+                text(s.there ? "This save could not be read." : "No save.", at(cx0 + 14), at(SavePage::card_top + 40), 16, 0.33f, 0.37f, 0.47f);
+                return;
+            }
+            char id[16], played[24], money[24];
+            snprintf(id, sizeof id, " (%06u)", s.id);
+            snprintf(played, sizeof played, "%u h %02u min", s.hours, s.minutes);
+            snprintf(money, sizeof money, "%u", s.money);
+            const std::pair<const char *, std::string> lines[] = {
+                {"Trainer", s.trainer + id}, {"Play time", played}, {"Saved in game", s.saved}, {"Money", money}, {"Sent from", origin}};
+            for (int i = 0; i < 5; i++) {
+                if (lines[i].second.empty()) continue;
+                const float y = at(SavePage::card_top + 40 + 25 * i);
+                text(lines[i].first, at(cx0 + 14), y, 16, 0.33f, 0.37f, 0.47f);
+                text(lines[i].second.c_str(), at(cx1 - 14) - text_w(lines[i].second.c_str(), 16), y, 16, 0.17f, 0.19f, 0.24f);
+            }
+        };
+        card(40, 421, "Wii U", shown.console, "");
+        card(433, 814, "Server", shown.server, shown.origin);
+        const char *verdict = save_sync::verdict_text(shown.verdict);
+        text(verdict, (W - text_w(verdict, 16)) / 2, at(SavePage::verdict), 16, 1, 1, 1);
+        std::string back = "Put Back the Previous Wii U Save";
+        if (shown.previous.known) back += " (" + shown.previous.trainer + ", " + std::to_string(shown.previous.hours) + " h " + std::to_string(shown.previous.minutes) + " min)";
+        const std::string lines[SavePage::count] = {"Send the Wii U Save to the Server", "Load the Server's Save on the Wii U", back, "Back"};
+        for (int i = 0; i < SavePage::count; i++) {
+            const float y0 = at(SavePage::top(i)), y1 = at(SavePage::top(i) + SavePage::height);
+            if (i == save_sync::page_line) {
+                paint(0.18f, 0.76f, 1.0f);
+                draw_round_rect(w, h, x0 - at(3), y0 - at(3), x1 + at(3), y1 + at(3), at(9));
+            }
+            const float light = shown.can[i] ? 0.95f : 0.55f;
+            paint(light, light, light);
+            draw_round_rect(w, h, x0, y0, x1, y1, at(6));
+            const std::string label = confirm == 100 + i ? "Confirm: " + lines[i] : lines[i];
+            text(label.c_str(), x0 + side, (y0 + y1) / 2 - 17 * k / 2, 17, 0.17f, 0.19f, 0.24f);
+        }
+    }
+    for (int i = 0; i < count && !two_saves; i++) {
         const float y0 = at(rows.top(i)), y1 = at(rows.top(i) + tile), mid = (y0 + y1) / 2;
         const bool chosen = i == menu_item, adjustable = i != 0 && i < rows.states;
         if (chosen) {
@@ -6375,7 +6460,8 @@ static void draw_menu_on(GX2ColorBuffer *cb) {
     const char *hint = nullptr;
     if (menu_item == 3 && menu_language() != kernel::cfg_language()) hint = "The game changes language when it next starts.";  // a game takes its language as it starts
     if (menu_item == 5 && (pad_layout == 1 || pad_layout == 4)) hint = "Touch is off in top-only layouts.";
-    if (menu_item == 6 && g_settings.resolution != start_resolution) hint = "The resolution changes when the game next starts.";  // targets keep their size
+    if (two_saves) hint = nullptr;
+    else if (menu_item == 6 && g_settings.resolution != start_resolution) hint = "The resolution changes when the game next starts.";  // targets keep their size
     if (hint) {
         const float hx = wide_bar + at(16), hy = bmid - note * k / 2;
         text(hint, hx + at(1), hy + at(1), note, 0.04f, 0.07f, 0.16f);

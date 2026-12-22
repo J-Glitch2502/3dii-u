@@ -1,4 +1,9 @@
 #include "network_lobby.h"
+#ifdef _WIN32
+#include <winsock2.h>
+#else
+#include <sys/socket.h>
+#endif
 #include <curl/curl.h>
 #include <mutex>
 #include "../../third_party/nlohmann/json.hpp"
@@ -16,6 +21,41 @@ size_t receive(char *p, size_t size, size_t n, void *opaque) {
 }
 int progress(void *p, curl_off_t, curl_off_t, curl_off_t, curl_off_t) {
     return static_cast<const std::atomic<bool> *>(p)->load() ? 1 : 0;
+}
+bool http_ready() {
+    static std::once_flag init; static CURLcode initialized = CURLE_FAILED_INIT;
+    std::call_once(init, [] { initialized = curl_global_init(CURL_GLOBAL_DEFAULT); });
+    return initialized == CURLE_OK;
+}
+struct Sending {
+    CURL *curl;
+    const std::atomic<bool> &cancel;
+    const std::function<void(const std::string &)> &step;
+    size_t size;
+    std::string shown;
+    void show(const std::string &s) { if (step && s != shown) step(shown = s); }
+};
+int sending(void *p, curl_off_t, curl_off_t got, curl_off_t, curl_off_t sent) {
+    auto &s = *static_cast<Sending *>(p);
+    curl_off_t found = 0, connected = 0, secured = 0;
+    curl_easy_getinfo(s.curl, CURLINFO_NAMELOOKUP_TIME_T, &found);
+    curl_easy_getinfo(s.curl, CURLINFO_CONNECT_TIME_T, &connected);
+    curl_easy_getinfo(s.curl, CURLINFO_APPCONNECT_TIME_T, &secured);
+    if (got > 0 && !s.size) s.show("3dssavesync: receiving, " + std::to_string(got / 1024) + " KB...");
+    else if (sent > 0 && s.size) s.show((size_t)sent >= s.size ? "3dssavesync: sent, waiting for the server's answer..." :
+                         "3dssavesync: sending, " + std::to_string(sent * 100 / (curl_off_t)s.size) + "%...");
+    else if (secured) s.show("3dssavesync: secure connection made...");
+    else if (connected) s.show("3dssavesync: connected, securing the connection...");
+    else if (found) s.show("3dssavesync: server found, connecting...");
+    return s.cancel.load() ? 1 : 0;
+}
+size_t receive_etag(char *p, size_t size, size_t n, void *opaque) {
+    std::string line(p, size * n);
+    if (line.size() > 5 && curl_strnequal(line.c_str(), "etag:", 5)) {
+        const auto a = line.find('"'), b = line.rfind('"');
+        *static_cast<std::string *>(opaque) = a < b && b != std::string::npos ? line.substr(a + 1, b - a - 1) : "";
+    }
+    return size * n;
 }
 bool shallow_json(const std::string &text) {
     int depth = 0; bool quoted = false, escaped = false;
@@ -46,9 +86,7 @@ HttpResult web_request(const Config &config, const std::string &path, const char
     if (!api_valid(config.web_api_url) || !header_valid(bearer) || !validate(config).empty()) {
         result.error = "Invalid Web API settings."; return result;
     }
-    static std::once_flag init; static CURLcode initialized = CURLE_FAILED_INIT;
-    std::call_once(init, [] { initialized = curl_global_init(CURL_GLOBAL_DEFAULT); });
-    if (initialized != CURLE_OK) { result.error = "Could not initialize HTTP."; return result; }
+    if (!http_ready()) { result.error = "Could not initialize HTTP."; return result; }
     CURL *curl = curl_easy_init(); if (!curl) { result.error = "Not enough memory for HTTP."; return result; }
     if ((!bearer.empty() || (credentials && !config.network_token.empty())) &&
         !config.web_api_url.starts_with("https://")) {
@@ -93,6 +131,85 @@ HttpResult web_request(const Config &config, const std::string &path, const char
     else result.error = "Directory returned HTTP " + std::to_string(result.status) + ". Check the URL and account settings.";
     curl_slist_free_all(headers); curl_easy_cleanup(curl);
     return result;
+}
+// One request to a 3dssavesync server. data: a save to put there, or null to get what the address holds
+Session::Session() : curl(http_ready() ? curl_easy_init() : nullptr) {}
+static std::atomic<curl_socket_t> live_socket{CURL_SOCKET_BAD};
+static int socket_made(void *, curl_socket_t s, curlsocktype) { live_socket = s; return CURL_SOCKOPT_OK; }
+void Session::interrupt() {
+    const curl_socket_t s = live_socket.exchange(CURL_SOCKET_BAD);
+    if (s != CURL_SOCKET_BAD) ::shutdown(s, 2);  // both ways
+}
+Session::~Session() {
+    if (!curl) return;
+    interrupt();
+    curl_easy_cleanup(static_cast<CURL *>(curl));
+}
+static GetResult save_request(Session &session, long seconds, const std::string &url, const std::string &token, const unsigned char *data, size_t size,
+                              const std::string &expected, const std::atomic<bool> &cancel, const std::function<void(const std::string &)> &step) {
+    GetResult result;
+    if (!api_valid(url) || !header_valid(token) || !header_valid(expected)) { result.error = "invalid server address or access code."; return result; }
+    CURL *curl = static_cast<CURL *>(session.curl); if (!curl) { result.error = "could not initialize HTTP."; return result; }
+    curl_easy_reset(curl);  // the options, not the connection
+    Response response;
+    Sending state{curl, cancel, step, size, {}};
+    state.show("3dssavesync: looking for the server...");
+    curl_slist *headers = nullptr;
+    headers = curl_slist_append(headers, ("Authorization: Bearer " + token).c_str());
+    headers = curl_slist_append(headers, "X-Client: wiiu");
+    if (data) {
+        headers = curl_slist_append(headers, "Content-Type: application/octet-stream");
+        headers = curl_slist_append(headers, "Expect:");
+        headers = curl_slist_append(headers, expected.empty() ? "If-None-Match: *" : ("If-Match: \"" + expected + "\"").c_str());
+        curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, "PUT");
+        curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE_LARGE, (curl_off_t)size);
+        curl_easy_setopt(curl, CURLOPT_POSTFIELDS, data);
+    } else curl_easy_setopt(curl, CURLOPT_ACCEPT_ENCODING, "gzip");  // the ETag is still that of the save itself
+    curl_blob ca{const_cast<char *>(certificate_authorities), sizeof(certificate_authorities) - 1, CURL_BLOB_NOCOPY};
+    curl_easy_setopt(curl, CURLOPT_CAINFO_BLOB, &ca);
+    curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+    curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "http,https");
+    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L); // Never forward the access code to a redirected host.
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+    curl_easy_setopt(curl, CURLOPT_USERAGENT, "3Dii-U/1.0");
+    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, 5000L);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, seconds * 1000L);
+    curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+    curl_easy_setopt(curl, CURLOPT_SOCKOPTFUNCTION, socket_made);
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, receive);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &response);
+    curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, receive_etag);
+    curl_easy_setopt(curl, CURLOPT_HEADERDATA, &result.etag);
+    curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, sending);
+    curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &state);
+    curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
+    const auto code = curl_easy_perform(curl);
+    if (code == CURLE_OK) { curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &result.status); result.body = std::move(response.body); }
+    else result.error = cancel.load() ? "cancelled." : response.too_large ? "the server's answer is too large." : std::string(curl_easy_strerror(code)) + ". Is the server on?";
+    state.show("3dssavesync: answered (" + std::to_string(result.status) + "), " + std::to_string(result.body.size()) + " bytes...");
+    curl_easy_reset(curl);  // it no longer points to anything of this request
+    curl_slist_free_all(headers);
+    return result;
+}
+PutResult put_save(Session &session, const std::string &url, const std::string &token, const unsigned char *data, size_t size,
+                   const std::string &expected, const std::atomic<bool> &cancel, const std::function<void(const std::string &)> &step) {
+    auto r = save_request(session, 30, url, token, data, size, expected, cancel, step);
+    return {r.status, std::move(r.etag), std::move(r.error)};
+}
+GetResult get_save(Session &session, const std::string &url, const std::string &token, const std::atomic<bool> &cancel, const std::function<void(const std::string &)> &step, long seconds) {
+    return save_request(session, seconds, url, token, nullptr, 0, "", cancel, step);
+}
+bool save_origin(const std::string &history, const std::string &hash, std::string &client, long long &age) {
+    if (!shallow_json(history)) return false;
+    const auto root = nlohmann::json::parse(history, nullptr, false);
+    if (!root.is_array()) return false;
+    for (auto it = root.rbegin(); it != root.rend(); ++it) {
+        if (!it->is_object() || !it->contains("hash") || (*it)["hash"] != hash) continue;
+        if (!it->contains("client") || !(*it)["client"].is_string() || !it->contains("age") || !(*it)["age"].is_number_integer()) return false;
+        client = (*it)["client"].get<std::string>().substr(0, 16); age = (*it)["age"].get<long long>();
+        return true;
+    }
+    return false;
 }
 bool decode_rooms(const std::string &body, std::vector<Room> &out, std::string &error) {
     if (body.size() > response_limit || !shallow_json(body)) { error = "Invalid or excessively nested directory response."; return false; }

@@ -36,6 +36,7 @@ code = r'''
 #include "menu_shortcut.h"
 #include "overlay_rows.h"
 #include "save_backup.h"
+#include "save_sync.h"
 using u32 = unsigned;
 enum { VPAD_BUTTON_STICK_L=1, VPAD_BUTTON_ZL=2, VPAD_BUTTON_ZR=4,
        VPAD_BUTTON_A=8, VPAD_BUTTON_B=16, VPAD_BUTTON_UP=32,
@@ -239,6 +240,51 @@ int main(int argc, char **argv) {
     CHECK(menu_confirm == -1 && menu_is_open && !menu_restart);
     tap(rows.restart); tap(rows.restart);
     CHECK(menu_confirm == -1 && menu_restart && !menu_quit);
+
+    // 3dssavesync: only for a game it knows; the two saves are shown first, and replacing either takes two presses
+    CHECK(menu_rows().sync == -1);
+    g_game.program_id = 0x00040000001B5000ull;
+    {
+        using namespace save_sync;
+        const auto r = menu_rows();
+        auto &q = save_backup::requests;
+        CHECK(r.sync == r.restore + 1 && r.restart == r.sync + 1 && r.quit == r.restart + 1);
+        const auto open = [&](bool asks, int line) {
+            menu_is_open = true; menu_confirm = -1;
+            page_data = Page{}; for (bool &c : page_data.can) c = true;
+            page_data.send_asks = asks; page_line = line; page_open = true;
+        };
+        menu_is_open = true; menu_item = r.sync;
+        menu_input(VPAD_BUTTON_A, false);
+        CHECK(q.take() == Action::Compare && menu_confirm == -1);
+        menu_input(VPAD_BUTTON_B, false); CHECK(menu_is_open);  // busy
+        q.complete("");
+        open(false, SendLine); menu_input(VPAD_BUTTON_A, false);
+        CHECK(q.take() == Action::Send); q.complete("");
+        const struct { int line; Action action; } risky[] = {{SendLine, Action::SendReplacing}, {LoadLine, Action::Load}, {PutBackLine, Action::PutBack}};
+        for (const auto &x : risky) {
+            open(true, x.line); menu_input(VPAD_BUTTON_A, false);
+            CHECK(q.take() == Action::None && menu_confirm == 100 + x.line && page_open);
+            menu_input(VPAD_BUTTON_B, false);
+            CHECK(menu_confirm == -1 && page_open && q.take() == Action::None);
+            menu_input(VPAD_BUTTON_A, false); menu_input(VPAD_BUTTON_DOWN, false);
+            CHECK(menu_confirm == -1 && page_line == x.line + 1 && q.take() == Action::None);
+            menu_input(VPAD_BUTTON_UP, false); menu_input(VPAD_BUTTON_A, false); menu_input(VPAD_BUTTON_A, false);
+            CHECK(q.take() == x.action && menu_confirm == -1); q.complete("");
+            page_data.can[x.line] = false;
+            menu_input(VPAD_BUTTON_A, false); menu_input(VPAD_BUTTON_A, false);
+            CHECK(q.take() == Action::None && menu_confirm == -1);
+        }
+        open(true, BackLine);
+        const auto touch = [&](int line) { menu_touch(400, (int)(overlay::SavePage::top(line) + 10)); };
+        touch(LoadLine); CHECK(page_line == LoadLine && menu_confirm == -1);
+        touch(LoadLine); CHECK(menu_confirm == 100 + LoadLine && q.take() == Action::None);
+        touch(LoadLine); CHECK(q.take() == Action::Load); q.complete("");
+        open(true, BackLine); menu_input(VPAD_BUTTON_A, false); CHECK(!page_open && menu_is_open && q.take() == Action::None);
+        open(true, LoadLine); menu_input(VPAD_BUTTON_B, false); CHECK(!page_open && menu_is_open);
+        open(true, LoadLine); menu_input(0, true); CHECK(!page_open && !menu_is_open);
+        CHECK(overlay::SavePage::top(3) + overlay::SavePage::height <= 421 && Lines == overlay::SavePage::count);
+    }
 
     std::printf("overlay checks: %d, failures: %d\n", checks, failures);
     return failures ? 1 : 0;
