@@ -70,6 +70,7 @@
 #include "surface_readback.h"
 #include "settings.h"
 #include "save_backup.h"
+#include "overlay_controllers.h"
 #include "overlay_menu.h"
 #include "overlay_pack.h"
 #include "shader_compile.h"
@@ -4250,6 +4251,10 @@ void dyn_res_update() {
 // What goes to a screen is a copy. Aroma draws its notifications, and its plugins their overlays, onto the buffer it is handed on its way
 // to the screen, and the buffers here are kept from frame to frame and only redrawn where and when the game draws: what was written beside
 // the picture stayed for good, letters of a notification in the corner of both screens (four testers, 2026-11-12).
+bool pointer_shown();
+void draw_pointer(GX2ColorBuffer *cb, const screens::Rect *within = nullptr);
+bool pointer_on_copy;  // the Wii Remote's pointer goes over what the TV is sent, so it leaves no trail in the game's picture
+
 void to_screen(GX2ColorBuffer *from, GX2ScanTarget target) {
     static GX2ColorBuffer copies[2];
     GX2ColorBuffer &to = copies[target == GX2_SCAN_TARGET_DRC];
@@ -4276,13 +4281,16 @@ void to_screen(GX2ColorBuffer *from, GX2ScanTarget target) {
             to.surface.image ? "ready" : "unavailable");
         visible[screen] = overlay;
     }
-    if (to.surface.image && overlay) {
+    const bool pointing = target == GX2_SCAN_TARGET_TV && pointer_shown();
+    if (target == GX2_SCAN_TARGET_TV) pointer_on_copy = to.surface.image != nullptr;
+    if (to.surface.image && (overlay || pointing)) {
         // The scanout copy already holds the clean picture. Draw on that
         // disposable target so no full-screen restore copy is needed.
         // Native GX2CopySurface changes GX2 state, so rebind before drawing.
         restore_context();
         GX2Invalidate(GX2_INVALIDATE_MODE_COLOR_BUFFER, to.surface.image, to.surface.imageSize);
         if (chat_overlay) wiiu::draw_chat_on(&to);
+        if (pointing) draw_pointer(&to);
 #ifdef RECOMP_RESUMABLE
         if (saving_overlay) wiiu::draw_state_saving_on(&to);
 #endif
@@ -4530,7 +4538,7 @@ void draw_rect(u32 w, u32 h, float x0, float y0, float x1, float y1, float u0, f
 
 // where the Wii Remote's pointer is on the TV, in its pixels, while it is over the bottom screen there; -1 otherwise (pointer_to_bottom)
 std::atomic<int> pointer_tv_x{-1}, pointer_tv_y{-1};
-void draw_pointer(u32 w, u32 h, float x, float y, const Rect &within);
+std::atomic<bool> pointer_down{false};
 
 Screen menu_shot[2];  // what each screen showed last: the DS Virtual Console menu draws the game from these (draw_vcmenu_on)
 void show_screen(int which, GX2Texture *tex, bool flip, float v_lo = 0, float v_hi = 1, float u_hi = 1) {
@@ -4557,9 +4565,8 @@ void show_screen(int which, GX2Texture *tex, bool flip, float v_lo = 0, float v_
         cur_color = nullptr;
         begin_blit();
         draw_screen(sc, r.x, r.y, r.w, r.h, r.turn);
-        // the pointer's cursor, over the bottom screen only: the bottom screen's next picture covers it again, so it leaves no trail
-        const int px = pointer_tv_x.load(std::memory_order_relaxed), py = pointer_tv_y.load(std::memory_order_relaxed);
-        if (which == 1 && px >= 0) draw_pointer(tv_cb->surface.width, tv_cb->surface.height, (float)px, (float)py, r);
+        // with no copy for the TV (to_screen) the pointer goes in the picture, over the bottom screen only: its next one covers it again
+        if (which == 1 && !pointer_on_copy && pointer_shown()) draw_pointer(tv_cb, &r);
         GX2Invalidate(GX2_INVALIDATE_MODE_COLOR_BUFFER, tv_cb->surface.image, tv_cb->surface.imageSize);
     }
     const u32 dw = drc_cb->surface.width, dh = drc_cb->surface.height;
@@ -4658,11 +4665,26 @@ void set_blit_tint(float r, float g2, float b, float a) {
     GX2SetPixelUniformBlock(0, 32, u);
 }
 
+// a picture of luminance and alpha from one colour (its black) to another (its white)
+void blit_between(u32 black, u32 white) {
+    auto *u = (u32 *)ring_alloc(256, 256);
+    const auto part = [](u32 c, int i) { return (c >> (16 - 8 * i) & 255) / 255.0f; };
+    for (int i = 0; i < 3; i++) u[i] = swap_float(part(white, i) - part(black, i)), u[4 + i] = swap_float(part(black, i));
+    u[3] = swap_float(1), u[7] = swap_float(0);
+    GX2Invalidate((GX2InvalidateMode)(GX2_INVALIDATE_MODE_CPU | GX2_INVALIDATE_MODE_UNIFORM_BLOCK), u, 32);
+    GX2SetPixelUniformBlock(0, 32, u);
+}
+
+void draw_quad(u32 w, u32 h, const overlay::Point (&at)[4], float u0, float v0, float u1, float v1);
 // a rectangle in pixels on a buffer w x h, mapped onto [u0, u1] x [v0, v1] of the bound texture
 void draw_rect(u32 w, u32 h, float x0, float y0, float x1, float y1, float u0, float v0, float u1, float v1) {
-    const float px0 = x0 / w * 2 - 1, px1 = x1 / w * 2 - 1, py0 = 1 - y0 / h * 2, py1 = 1 - y1 / h * 2;
+    draw_quad(w, h, {{x0, y0}, {x1, y0}, {x0, y1}, {x1, y1}}, u0, v0, u1, v1);
+}
+// and any four corners: top left, top right, bottom left, bottom right
+void draw_quad(u32 w, u32 h, const overlay::Point (&at)[4], float u0, float v0, float u1, float v1) {
     float *q = (float *)ring_alloc(4 * 16 + 64, 64);
-    const float data[16] = {px0, py0, u0, v0, px1, py0, u1, v0, px0, py1, u0, v1, px1, py1, u1, v1};
+    float data[16];
+    for (int i = 0; i < 4; i++) data[i * 4] = at[i].x / w * 2 - 1, data[i * 4 + 1] = 1 - at[i].y / h * 2, data[i * 4 + 2] = i & 1 ? u1 : u0, data[i * 4 + 3] = i & 2 ? v1 : v0;
     memcpy(q, data, sizeof data);
     DCFlushRange(q, sizeof data);
     GX2SetAttribBuffer(0, sizeof data, 16, q);
@@ -4684,21 +4706,77 @@ void draw_text(u32 w, u32 h, const char *text, float x, float y, float scale) {
 // rectangles and whose middle is solid, and an arrow pointing right
 GX2Texture disk_tex, arrow_tex;
 
-// the Wii Remote pointer's cursor: a white dot ringed in black, its size the same share of any TV's height
-void draw_pointer(u32 w, u32 h, float x, float y, const Rect &within) {
+// a texture of luminance and alpha, linear as its rows come; false without the memory. Made once, its picture may change (la_rows)
+bool make_la(GX2Texture &t, u32 w, u32 h) {
+    GX2Surface &s = t.surface;
+    s.dim = GX2_SURFACE_DIM_TEXTURE_2D;
+    s.width = w;
+    s.height = h;
+    s.depth = s.mipLevels = 1;
+    s.format = GX2_SURFACE_FORMAT_UNORM_R8_G8;
+    s.aa = GX2_AA_MODE1X;
+    s.use = GX2_SURFACE_USE_TEXTURE;
+    s.tileMode = GX2_TILE_MODE_LINEAR_ALIGNED;
+    t.viewNumMips = t.viewNumSlices = 1;
+    t.compMap = 0x00000001;  // L, L, L, A
+    GX2CalcSurfaceSizeAndAlignment(&s);
+    GX2InitTextureRegs(&t);
+    s.image = memalign(s.alignment, s.imageSize);
+    return s.image != nullptr;
+}
+void la_rows(GX2Texture &t, const u8 *la) {
+    const GX2Surface &s = t.surface;
+    for (u32 y = 0; y < s.height; y++) memcpy((u8 *)s.image + (size_t)y * s.pitch * 2, la + (size_t)y * s.width * 2, s.width * 2);
+    GX2Invalidate(GX2_INVALIDATE_MODE_CPU_TEXTURE, s.image, s.imageSize);
+}
+
+bool pointer_shown() {
+    return pointer_tv_x.load(std::memory_order_relaxed) >= 0 && !wiiu::menu_open() && !wiiu::keyboard_open() && !wiiu::mii_selector_open();
+}
+// The Wii Remote pointer's cursor: the Wii U's own hand, from the console's System Settings (overlay_pack.h), its size the same share of any
+// TV's height; it gets a little smaller as it presses. Without it, a white dot ringed in black.
+void draw_pointer(GX2ColorBuffer *cb, const Rect *within) {
+    const u32 w = cb->surface.width, h = cb->surface.height;
+    const float x = (float)pointer_tv_x.load(std::memory_order_relaxed), y = (float)pointer_tv_y.load(std::memory_order_relaxed);
+    GX2SetColorBuffer(cb, GX2_RENDER_TARGET_0);
+    cur_color = nullptr;
+    begin_blit();
     GX2SetViewport(0, 0, (float)w, (float)h, 0, 1);
-    GX2SetScissor(within.x, within.y, within.w, within.h);  // past the picture's edge nothing draws over it again: it left dots there (issue 470)
-    GX2SetPixelTexture(&disk_tex, 0);
-    GX2SetPixelSampler(&blit_sampler, 0);
+    if (within) GX2SetScissor(within->x, within->y, within->w, within->h);  // past the picture's edge nothing draws over it again: it left dots there (issue 470)
+    else GX2SetScissor(0, 0, w, h);
     GX2SetColorControl(GX2_LOGIC_OP_COPY, 1, FALSE, TRUE);
     GX2SetBlendControl(GX2_RENDER_TARGET_0, GX2_BLEND_MODE_SRC_ALPHA, GX2_BLEND_MODE_INV_SRC_ALPHA, GX2_BLEND_COMBINE_MODE_ADD, FALSE, GX2_BLEND_MODE_ONE, GX2_BLEND_MODE_ZERO, GX2_BLEND_COMBINE_MODE_ADD);
-    const float s = h / 720.0f, outer = 12 * s, inner = 8 * s;
-    set_blit_colors(0, 0, 0, 0, 0, 0);
-    draw_rect(w, h, x - outer, y - outer, x + outer, y + outer, 0, 0, 1, 1);
-    set_blit_colors(1, 1, 1, 0, 0, 0);
-    draw_rect(w, h, x - inner, y - inner, x + inner, y + inner, 0, 0, 1, 1);
+    using namespace overlay::pack;
+    static GX2Texture hand_tex[2];  // the hand, and its outline
+    static bool made;
+    if (const u8 *la = made ? nullptr : hand()) {
+        made = true;
+        if (make_la(hand_tex[0], kHand, kHand) && make_la(hand_tex[1], kHand, kHand))
+            for (int i = 0; i < 2; i++) la_rows(hand_tex[i], la + i * kHandBytes / 2);
+        else LOG("[gx2] no memory for the pointer's hand\n");
+    }
+    const float s = h / 720.0f;
+    if (hand_tex[1].surface.image) {
+        const float k = s * (pointer_down.load(std::memory_order_relaxed) ? 0.68f : 0.75f), x0 = x - kHandX * k, y0 = y - kHandY * k;
+        for (int i = 0; i < 2; i++) {
+            GX2SetPixelTexture(&hand_tex[i], 0);
+            GX2SetPixelSampler(&blit_sampler, 0);
+            if (i) blit_between(0x3c3c3c, 0x008cff);  // the first player's blue, as the console's layout tints it
+            else set_blit_colors(1, 1, 1, 0, 0, 0);
+            draw_rect(w, h, x0, y0, x0 + kHand * k, y0 + kHand * k, 0, 0, 1, 1);
+        }
+    } else {
+        GX2SetPixelTexture(&disk_tex, 0);
+        GX2SetPixelSampler(&blit_sampler, 0);
+        const float outer = 12 * s, inner = 8 * s;
+        set_blit_tint(0, 0, 0, 1);
+        draw_rect(w, h, x - outer, y - outer, x + outer, y + outer, 0, 0, 1, 1);
+        set_blit_colors(1, 1, 1, 0, 0, 0);
+        draw_rect(w, h, x - inner, y - inner, x + inner, y + inner, 0, 0, 1, 1);
+    }
     GX2SetColorControl(GX2_LOGIC_OP_COPY, 0, FALSE, TRUE);
     set_blit_colors(1, 1, 1, 0, 0, 0);
+    GX2Invalidate(GX2_INVALIDATE_MODE_COLOR_BUFFER, cb->surface.image, cb->surface.imageSize);
 }
 void make_shape(GX2Texture &t, u32 n, float (*coverage)(float x, float y, float n)) {
     GX2Surface &s = t.surface;
@@ -6010,6 +6088,8 @@ void gfx_vblank() { vblank_pending = true; }
 // that rate, the rest of it may look better without (the user, 2026-11-14)
 static bool menu_can_restart;
 static volatile bool menu_is_open;
+static std::atomic<int> menu_kind{buttons::GamePad};
+void menu_controller(buttons::Kind kind) { menu_kind.store(kind, std::memory_order_relaxed); }
 static volatile int menu_speed = 100, menu_volume = 100;
 #ifdef RECOMP_CLASSIC_MENU
 static volatile int menu_item;
@@ -6028,12 +6108,20 @@ static int classic_lines(overlay::Item (&line)[16]) {  // NoItem: back to the ga
 #else
 static std::atomic<overlay::State> menu_at;      // where the player is in it (overlay_menu.h)
 static std::atomic<float> menu_split{660};       // between the chosen line's arrows, as it was last drawn on the GamePad
+static volatile bool menu_closing;               // it's on its way out: the game goes on once it's gone (draw_menu)
+static volatile bool menu_fresh;                 // it was just opened
+static volatile int menu_pushed = 1;             // the way the last change went
 static overlay::Features menu_features() {
 #ifdef RECOMP_RESUMABLE
-    return {cap_game != 0, true, menu_can_restart};
+    overlay::Features f{cap_game != 0, true, menu_can_restart};
 #else
-    return {cap_game != 0, false, menu_can_restart};
+    overlay::Features f{cap_game != 0, false, menu_can_restart};
 #endif
+    static_assert(sizeof f.map == sizeof g_settings.buttons);
+    memcpy(f.map, g_settings.buttons, sizeof f.map);
+    f.controller = (buttons::Kind)menu_kind.load(std::memory_order_relaxed);
+    f.extra_pad = kernel::extra_pad_connected();
+    return f;
 }
 static void menu_to_top() {  // the page last looked at, at its first line
     overlay::State s = menu_at;
@@ -6158,7 +6246,11 @@ static void menu_act(overlay::Item item) {
 
 static void menu_leave() {
     if (vc_enabled) vc_options = false;  // back to the DS Virtual Console menu
+#ifdef RECOMP_CLASSIC_MENU
     else menu_is_open = false;
+#else
+    else menu_closing = true;
+#endif
 }
 
 #ifndef RECOMP_CLASSIC_MENU
@@ -6168,13 +6260,21 @@ static void menu_did(const overlay::State &s, const overlay::Event &e) {
     audio::menu_click();
     switch (e.kind) {
     case overlay::Event::Close: menu_leave(); break;
-    case overlay::Event::Change: menu_change(e.item, e.value); break;
+    case overlay::Event::Change: menu_pushed = e.value, menu_change(e.item, e.value); break;
     case overlay::Event::Pick:
         if (e.item == overlay::Tv) tv_layout = g_settings.tv_layout = e.value;
         else pad_layout = g_settings.pad_layout = e.value;
         wiiu::settings_due = true;
         break;
     case overlay::Event::Act: menu_act(e.item); break;
+    case overlay::Event::Work:
+        buttons::choose(g_settings.buttons[s.kind], overlay::button_of(s), (buttons::Target)e.value);
+        wiiu::settings_due = true;
+        break;
+    case overlay::Event::Reset:
+        memset(g_settings.buttons[s.kind], 0, sizeof g_settings.buttons[s.kind]);
+        wiiu::settings_due = true;
+        break;
     default: break;
     }
 }
@@ -6190,6 +6290,8 @@ void menu_input(u32 pressed, bool toggle) {
             menu_item = 0;
 #else
             menu_to_top();
+            menu_closing = false;
+            menu_fresh = true;
 #endif
             vc_fresh = vc_enabled;  // the DS Virtual Console menu, made anew
             vc_options = false;
@@ -6197,6 +6299,9 @@ void menu_input(u32 pressed, bool toggle) {
         }
         return;
     }
+#ifndef RECOMP_CLASSIC_MENU
+    if (menu_closing) return;
+#endif
     if (network_menu::active()) {
         if(toggle && !network_keyboard::active()) {network_menu::close();return;}
         network_menu::buttons(pressed);return;
@@ -6205,6 +6310,9 @@ void menu_input(u32 pressed, bool toggle) {
         if (toggle) menu_is_open = false;
         return;
     }
+#ifndef RECOMP_CLASSIC_MENU
+    if (toggle && !vc_enabled) { menu_closing = true; return; }
+#endif
     if (toggle) { menu_is_open = false; return; }
 #ifdef RECOMP_CLASSIC_MENU
     if (pressed & VPAD_BUTTON_B) return menu_leave();
@@ -6224,7 +6332,7 @@ void menu_input(u32 pressed, bool toggle) {
         u32 keys;
         Button button;
     } k_buttons[] = {{VPAD_BUTTON_B, Button::B}, {VPAD_BUTTON_UP, Button::Up}, {VPAD_BUTTON_DOWN, Button::Down}, {VPAD_BUTTON_LEFT, Button::Left},
-                     {VPAD_BUTTON_RIGHT, Button::Right}, {VPAD_BUTTON_A, Button::A}, {VPAD_BUTTON_L | VPAD_BUTTON_ZL | VPAD_BUTTON_MINUS, Button::Previous},
+                     {VPAD_BUTTON_RIGHT, Button::Right}, {VPAD_BUTTON_A, Button::A}, {VPAD_BUTTON_X, Button::X}, {VPAD_BUTTON_L | VPAD_BUTTON_ZL | VPAD_BUTTON_MINUS, Button::Previous},
                      {VPAD_BUTTON_R | VPAD_BUTTON_ZR | VPAD_BUTTON_PLUS, Button::Next}};
     for (const auto &b : k_buttons)
         if (pressed & b.keys) {  // one at a time: the next look has the next
@@ -6242,7 +6350,7 @@ void menu_touch(int x, int y) {
     }
     if (vc_enabled && !vc_options) return;  // the DS Virtual Console menu takes touch itself
 #ifndef RECOMP_CLASSIC_MENU
-    if (save_backup::requests.view().busy) return;
+    if (menu_closing || save_backup::requests.view().busy) return;
     overlay::State s = menu_at;
     const overlay::Event e = overlay::touch(s, menu_features(), (float)x, (float)y, menu_split, tv_layout, pad_layout);
     menu_did(s, e);
@@ -6262,20 +6370,7 @@ static void make_menu_art() {
     const OSTime t0 = OSGetSystemTime();
     GX2Surface &s = menu_art.surface;
     if (!s.image) {
-        s.dim = GX2_SURFACE_DIM_TEXTURE_2D;
-        s.width = overlay::art::kWidth;
-        s.height = overlay::art::kHeight;
-        s.depth = s.mipLevels = 1;
-        s.format = GX2_SURFACE_FORMAT_UNORM_R8_G8;
-        s.aa = GX2_AA_MODE1X;
-        s.use = GX2_SURFACE_USE_TEXTURE;
-        s.tileMode = GX2_TILE_MODE_LINEAR_ALIGNED;
-        menu_art.viewNumMips = menu_art.viewNumSlices = 1;
-        menu_art.compMap = 0x00000001;  // L, L, L, A
-        GX2CalcSurfaceSizeAndAlignment(&s);
-        GX2InitTextureRegs(&menu_art);
-        s.image = memalign(s.alignment, s.imageSize);
-        if (!s.image) return;  // no memory for them now: the menu goes without
+        if (!make_la(menu_art, overlay::art::kWidth, overlay::art::kHeight)) return;  // no memory for them now: the menu goes without
     } else {
         draw_done();  // the last look at it may still be drawing
     }
@@ -6287,11 +6382,52 @@ static void make_menu_art() {
         if (!menu_art_from) free(s.image), s.image = nullptr;
         return;
     }
-    constexpr u32 row = overlay::art::kWidth * 2;
-    for (u32 y = 0; y < (u32)overlay::art::kHeight; y++) memcpy((u8 *)s.image + (size_t)y * s.pitch * 2, la + (size_t)y * row, row);
+    la_rows(menu_art, la);
     free(la);
-    GX2Invalidate(GX2_INVALIDATE_MODE_CPU_TEXTURE, s.image, s.imageSize);
     LOG("[menu] its pictures: %s, in %u ms\n", menu_art_from == 2 ? "this console's System Settings'" : "our own", (u32)OSTicksToMilliseconds(OSGetSystemTime() - t0));
+}
+
+// The picture of the controller the Buttons page is at (builder/controllerpics.py), one at a time; and over our own drawing of a GamePad, the
+// front from the console's own System Settings
+static GX2Texture controller_art, gamepad_front;
+static int controller_shown = -1;
+static bool vc_texture(const std::vector<u8> &b, GX2Texture &t, std::vector<void *> &linear);
+static void drop_controller() {
+    if (controller_shown < 0) return;
+    draw_done();  // the last look at it may still be drawing
+    for (GX2Texture *t : {&controller_art, &gamepad_front}) free(t->surface.image), t->surface.image = nullptr;
+    controller_shown = -1;
+}
+static void make_controller(int kind) {
+    if (kind == controller_shown) return;
+    drop_controller();
+    controller_shown = kind;
+    static constexpr const char *k_names[buttons::kKinds] = {"gamepad", "pro", "gamecube", "nunchuk", "sideways", "classic"};
+    const auto read = [](const std::string &name) {
+        wiiu::romfs_begin();
+        std::vector<u8> d = read_whole(("fs:/vol/content/controllers/" + name + ".tex").c_str(), 0);
+        wiiu::romfs_end();
+        return d;
+    };
+    std::vector<u8> d = read(k_names[kind]);
+    const bool ours = d.empty() && kind == buttons::GamePad;
+    if (ours) d = read("gamepad-own");
+    std::vector<void *> linear;
+    if (!vc_texture(d, controller_art, linear)) {
+        LOG("[menu] no picture of controller %d\n", kind);
+        return;
+    }
+    restore_context();
+    state_lost = true;
+    draw_done();
+    for (void *p : linear) free(p);
+    if (!ours) return;
+    if (u8 *la = (u8 *)malloc(overlay::pack::kPadBytes)) {
+        if (overlay::pack::load_gamepad(la) && la[(overlay::pack::kPadHeight / 2 * overlay::pack::kPadWidth + overlay::pack::kPadWidth / 2) * 2 + 1] &&
+            make_la(gamepad_front, overlay::pack::kPadWidth, overlay::pack::kPadHeight))
+            la_rows(gamepad_front, la);
+        free(la);
+    }
 }
 
 class MenuCanvas final : public overlay::Canvas {
@@ -6308,8 +6444,8 @@ public:
     }
     ~MenuCanvas() { GX2Invalidate(GX2_INVALIDATE_MODE_COLOR_BUFFER, cb_->surface.image, cb_->surface.imageSize); }
 
-    void piece(overlay::art::Piece p, float x0, float y0, float x1, float y1, float u0, float v0, float u1, float v1, overlay::Colour black, overlay::Colour white,
-               float alpha) override {
+    void quad(overlay::art::Piece p, const overlay::Point (&at)[4], float u0, float v0, float u1, float v1, overlay::Colour black, overlay::Colour white,
+              float alpha) override {
         using namespace overlay;
         if (menu_art.surface.image) {
             bind(&menu_art, &blit_sampler);
@@ -6324,12 +6460,23 @@ public:
             bind(p == art::Triangle ? &arrow_tex : &disk_tex, &blit_sampler);
         }
         colours({white.r - black.r, white.g - black.g, white.b - black.b, alpha, black.r, black.g, black.b, 0});
-        draw_rect(w_, h_, x0 * kx_, y0 * k_, x1 * kx_, y1 * k_, u0, v0, u1, v1);
+        draw_quad(w_, h_, {{at[0].x * kx_, at[0].y * k_}, {at[1].x * kx_, at[1].y * k_}, {at[2].x * kx_, at[2].y * k_}, {at[3].x * kx_, at[3].y * k_}}, u0, v0, u1, v1);
+    }
+    void controller(buttons::Kind kind, float x0, float y0, float x1, float y1, float alpha) override {
+        if (kind != controller_shown || !controller_art.surface.image) return;
+        colours({1, 1, 1, alpha, 0, 0, 0, 0});
+        bind(&controller_art, &blit_sampler);
+        draw_rect(w_, h_, x0 * kx_, y0 * k_, x1 * kx_, y1 * k_, 0, 0, 1, 1);
+        if (!gamepad_front.surface.image) return;
+        using namespace overlay;
+        const float k = (x1 - x0) / kPictureW, fx = x0 + (kFrontX - kPictureX) * k, fy = y0 + (kFrontY - kPictureY) * k;
+        bind(&gamepad_front, &blit_sampler);
+        draw_rect(w_, h_, fx * kx_, fy * k_, (fx + kFrontW * k) * kx_, (fy + kFrontH * k) * k_, 0, 0, 1, 1);
     }
     float text_width(const char *text, float size) override { return (font_ ? ui_font::width(text, size * k_) : (6.0f * strlen(text) - 1) * pixel(size)) / kx_; }
-    void text(const char *text, float x, float y, float size, overlay::Colour c) override {
+    void text(const char *text, float x, float y, float size, overlay::Colour c, float alpha = 1) override {
         x = std::floor(x * kx_ + 0.5f), y = std::floor(y * k_ + 0.5f);
-        colours({c.r, c.g, c.b, 1, 0, 0, 0, 0});
+        colours({c.r, c.g, c.b, alpha, 0, 0, 0, 0});
         if (!font_) {  // the built-in one, without the console's
             bind(&font_tex, &lut_sampler);
             draw_text(w_, h_, text, x, std::floor(y + (size * k_ - 7 * pixel(size)) / 2), pixel(size));
@@ -6452,6 +6599,7 @@ static overlay::Content menu_content() {
     m.features = menu_features();
     m.state = menu_at;
     m.volume = menu_volume;
+    m.pushed = menu_pushed;
     if (vc_enabled) m.close = "Back";
     m.value[Speed] = std::to_string(menu_speed) + "%";
     m.value[Volume] = std::to_string(menu_volume) + "%";
@@ -6488,11 +6636,28 @@ static overlay::Content menu_content() {
     return m;
 }
 
-static void draw_menu_on(GX2ColorBuffer *cb) {
+static void draw_menu_on(GX2ColorBuffer *cb, const overlay::Content &content) {
     MenuCanvas canvas(cb);
     float split = menu_split;
-    overlay::draw(canvas, menu_content(), split);
+    overlay::draw(canvas, content, split);
     if (cb == drc_cb) menu_split = split;
+    const float game = 1 - content.motion.open;
+    if (game <= 0) return;
+    // on its way in or out: the game's last pictures over it, less and less of them, or more and more
+    const u32 w = cb->surface.width, h = cb->surface.height;
+    GX2SetPixelTexture(&black_tex, 0);
+    GX2SetPixelSampler(&blit_sampler, 0);
+    // by the blend's own alpha: a game leaves anything in its picture's, and black_tex has none
+    GX2SetBlendConstantColor(0, 0, 0, game);
+    GX2SetBlendControl(GX2_RENDER_TARGET_0, GX2_BLEND_MODE_CONSTANT_ALPHA, GX2_BLEND_MODE_INV_CONSTANT_ALPHA, GX2_BLEND_COMBINE_MODE_ADD, FALSE, GX2_BLEND_MODE_ONE,
+                       GX2_BLEND_MODE_ZERO, GX2_BLEND_COMBINE_MODE_ADD);
+    set_blit_colors(1, 1, 1, 0, 0, 0);
+    draw_rect(w, h, 0, 0, (float)w, (float)h, 0, 0, 1, 1);
+    for (int which = 0; which < 2; which++) {
+        Rect r, own;
+        if (!menu_shot[which].tex || !(cb == tv_cb ? screens::tv_rect(tv_layout, which, w, h, r) : screens::pad_rect(pad_layout, which, w, h, r, own))) continue;
+        draw_screen(menu_shot[which], r.x, r.y, r.w, r.h, r.turn);
+    }
 }
 
 // The TV while the player looks for a layout for it: the game's last pictures as that layout puts them, and its name. false: there are none yet
@@ -6950,12 +7115,26 @@ static void draw_menu() {
     const auto options = [] {
 #ifndef RECOMP_CLASSIC_MENU
         make_menu_art();
-#endif
+        static overlay::Animator animator;
+        static OSTime last;
+        const OSTime now = OSGetSystemTime();
+        if (menu_fresh) menu_fresh = false, animator.opened(), last = now;
+        overlay::Content content = menu_content();
+        content.motion = animator.step(content, OSTicksToMicroseconds(now - last) / 1e6f, menu_closing);
+        last = now;
+        if (vc_enabled) content.motion.open = 1;  // over the DS Virtual Console menu it's there at once
+        if (content.state.sub == overlay::Controls || content.state.sub == overlay::Works) make_controller(content.state.kind);
+        draw_menu_on(drc_cb, content);
+        if (!draw_tv_preview()) draw_menu_on(tv_cb, content);
+        if (menu_closing && animator.closed()) {
+            drop_controller();
+            menu_is_open = false;
+            menu_closing = false;
+        }
+#else
         draw_menu_on(drc_cb);
-#ifndef RECOMP_CLASSIC_MENU
-        if (draw_tv_preview()) return;
-#endif
         draw_menu_on(tv_cb);
+#endif
     };
     if(network_menu::active()) {make_menu_art();draw_network();tv_layout_shown=-1;state_lost=true;return;}
     if (vc_enabled && vc_fresh) {
@@ -8456,6 +8635,7 @@ static void write_report() {
     report_draws_per_flip = draws / flips;
 }
 
+void pointer_pressed(bool down) { pointer_down.store(down, std::memory_order_relaxed); }
 bool pointer_to_bottom(bool valid, float x, float y, u16 &tx, u16 &ty) {
     u32 bx, by;
     const u32 w = tv_cb ? tv_cb->surface.width : 0, h = tv_cb ? tv_cb->surface.height : 0;

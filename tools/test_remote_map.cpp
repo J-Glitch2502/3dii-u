@@ -1,5 +1,6 @@
 // remote_map.h on a PC: every button and stick direction of a Classic Controller, + and - together, how a Wii Remote's axes become a 3DS's,
 // and the steadied pointer. Build: g++ -std=c++20 -Iport/wiiu tools/test_remote_map.cpp
+#include "button_map.h"
 #include "remote_map.h"
 
 #include <cstdio>
@@ -50,6 +51,41 @@ int main() {
     CHECK(steps * 4.3f < 100, "a quick move across the TV takes %f ms", steps * 4.3f);
     p.lost(), p.step(0.9f, 0, 0.0043f);
     CHECK(p.x == 0.9f, "seen again: there at once");
+    // the player's own buttons (button_map.h). As they come: what each controller always gave
+    using namespace buttons;
+    const Row usual_row{};
+    const auto pressed = [](const Row &row, uint32_t held, bool extra) { Pressed p; press(row, held, extra, p); return p; };
+    constexpr uint32_t k_3ds[kKeys] = {1 << 0, 1 << 1, 1 << 10, 1 << 11, 1 << 3, 1 << 2, 1 << 9, 1 << 8, 1 << 9, 1 << 8, 1 << 6, 1 << 7, 1 << 5, 1 << 4};
+    uint32_t every = 0;
+    for (int k = 0; k < kKeys; k++) {
+        const uint32_t held = bit((Key)k);
+        every |= held;
+        const Pressed p = pressed(usual_row, held, false), q = pressed(usual_row, held, true);
+        const bool z = k == ZL || k == ZR;
+        CHECK(p.pad == k_3ds[k] && p.zl == (k == ZL) && p.zr == (k == ZR), "button %d gives %x", k, p.pad);
+        CHECK(q.pad == (z ? 0 : k_3ds[k]) && q.zl == (k == ZL) && q.zr == (k == ZR) && q.r == (k == R), "with a Circle Pad Pro button %d gives %x", k, q.pad);
+    }
+    CHECK(pressed(usual_row, every, false).pad == 0xFFF, "all of them");
+    for (int k = 0; k < kKeys; k++)
+        for (int t = 0; t < kTargets; t++) {  // any as any other, the rest as they were
+            Row row{};
+            choose(row, (Key)k, (Target)t);
+            CHECK(target(row, (Key)k) == t, "button %d as %d is %d", k, t, target(row, (Key)k));
+            for (int o = 0; o < kKeys; o++) CHECK(o == k || (row[o] == 0 && target(row, (Key)o) == usual((Key)o)), "button %d changed with %d", o, k);
+            const Pressed p = pressed(row, bit((Key)k), true);
+            CHECK(t != AsNothing || (!p.pad && !p.zl && !p.zr && !p.r), "Nothing gives %x", p.pad);
+            CHECK(t == AsNothing || p.pad || p.zl || p.zr, "button %d as %d gives nothing", k, t);
+            choose(row, (Key)k, usual((Key)k));
+            CHECK(row[k] == 0, "the usual isn't written down");
+        }
+    for (int kind = 0; kind < kKinds; kind++) CHECK(!missing((Kind)kind, usual_row, false) && !missing((Kind)kind, usual_row, true), "controller %d misses one", kind);
+    Row row{};
+    choose(row, L, AsNothing);
+    CHECK(!missing(Pro, row, false) && missing(Pro, row, true) == 1u << AsL && missing(Nunchuk, row, false) == 1u << AsL, "L, and ZL in its place");
+    CHECK(!missing(Sideways, row, false), "a sideways Wii Remote never had an L");
+    row[A] = 200;  // out of a damaged settings.ini
+    CHECK(target(row, A) == AsA, "no such button");
+
     if (failures) return printf("%d checks failed\n", failures), 1;
     printf("remote map: buttons, sticks, the menu, axes and pointer\n");
     return 0;

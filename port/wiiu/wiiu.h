@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+#include "button_map.h"
 #include "cpu.h"
 
 namespace audio {
@@ -120,10 +121,12 @@ void touch_to_bottom(u16 x, u16 y, bool &touch, u16 &tx, u16 &ty);
 // The Wii Remote's pointer, x and y from -1 to 1 across the TV (valid: it sees the sensor bar): true with the bottom screen's point where the
 // TV shows the bottom screen there, which the TV then shows a cursor at
 bool pointer_to_bottom(bool valid, float x, float y, u16 &tx, u16 &ty);
+void pointer_pressed(bool down);  // its hand on the TV presses
 // (input thread) the menu overlay takes input while it is open
 void input_override(u32 &buttons, bool &touch, u16 &tx, u16 &ty);
 // the options menu
 void menu_input(u32 pressed, bool toggle);
+void menu_controller(buttons::Kind kind);  // the one last used, which the menu's Buttons page starts with
 void menu_touch(int x, int y);
 void menu_enable_restart();
 bool menu_wants_restart();  // the GamePad's buttons (VPAD_BUTTON_*), from either controller

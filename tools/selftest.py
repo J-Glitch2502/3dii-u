@@ -461,6 +461,7 @@ def main():
         'system archives': [[py, ROOT + '/builder/test_system_archives.py']],
         'DS Virtual Console menu pack': [[py, ROOT + '/builder/test_vcmenu.py']],
         'Mii list pictures': [[py, ROOT + '/builder/test_miipicker.py']],
+        'controller pictures': [[py, ROOT + '/builder/test_controllerpics.py']],
         'builder app': [[py, ROOT + '/builder/test_app.py'], [py, ROOT + '/builder/test_pipeline_outputs.py']],
         'builder input validation': [[py, ROOT + '/builder/test_input_validation.py']],
         'builder lifecycle': [[py, ROOT + '/tools/test_builder_lifecycle.py']],

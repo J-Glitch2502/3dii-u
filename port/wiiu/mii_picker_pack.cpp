@@ -660,19 +660,37 @@ void yaz0(const u8 *d, size_t n, Bundle &out) {
     out.size = size;
 }
 
+enum Also { HandShadow = art::kPieces, HandWhite, HandLine, PadFront };  // what isn't one of the menu's pieces
 struct Wanted {
-    art::Piece piece;
+    int piece;
     const char *layout, *picture;
 };
 constexpr Wanted k_wanted[] = {
     {art::Game, "ConfigScrollTop_01", "PictB_120"},   {art::Screens, "ConfigScrollTop_01", "PictB_239"}, {art::Saves, "ConfigScrollTop_01", "PictB_174"},
     {art::Online, "ConfigScrollTop_01", "PictB_171"}, {art::System, "ConfigScrollTop_01", "PictB_132"},  {art::Exit, "ConfigScrollTop_01", "PictB_500"},
     {art::Back, "BtnCornerLB", "PictB_012"},          {art::Close, "BtnCornerLB", "PictT_029"},          {art::KeyB, "BtnCornerLB", "BtnKeyB_s"},
-    {art::KeyA, "BtnCornerRB", "BtnKeyA_s"},          {art::SideArrow, "BtnSlide_00", "BtnLauncherR_00"}};
+    {art::KeyA, "BtnCornerRB", "BtnKeyA_s"},          {art::SideArrow, "BtnSlide_00", "BtnLauncherR_00"},
+    {HandShadow, "Cursor", "CursorBaseShadow"},       {HandWhite, "Cursor", "CursorBase_00"},      {HandLine, "Cursor", "CursorBaseAlpha_01"},
+    {PadFront, "ConfigReminderDRC", "FirstBootPict_04"}};
+
+// a picture over what is in luminance and alpha there, of the same size; dark: what its black becomes
+bool lay(uint8_t *la, int w, int h, const Image &im, float dark) {
+    if (im.w != w || im.h != h) return false;
+    for (size_t i = 0; i < (size_t)w * h; i++) {
+        const u8 *s = &im.px[i * 4];
+        const float l = dark + (1 - dark) * ((s[0] * 77 + s[1] * 150 + s[2] * 29) >> 8) / 255.0f, a = s[3] / 255.0f;
+        const float under = la[i * 2 + 1] / 255.0f * (1 - a), out = a + under;
+        la[i * 2] = out > 0 ? (u8)((l * a + la[i * 2] / 255.0f * under) / out * 255 + 0.5f) : 0;
+        la[i * 2 + 1] = (u8)(out * 255 + 0.5f);
+    }
+    return true;
+}
 }  // namespace
 
 int make(const Read &read, uint8_t *la, std::string &error) {
     int placed = 0;
+    uint8_t *const hand = la + art::kBytes, *const gamepad = hand + kHandBytes;
+    memset(hand, 0, kHandBytes + kPadBytes);
     error.clear();
     g_error.clear();
     std::vector<u8> head;
@@ -721,8 +739,15 @@ int make(const Read &read, uint8_t *la, std::string &error) {
             if (base.substr(0, base.find('^')) != w.picture) continue;
             const Image im = picture(f.second.first, f.second.second);
             if (bad() || !im.w) break;
-            art::place(la, w.piece, im.px.data(), im.w, im.h);
-            placed++;
+            bool fits = true;
+            switch (w.piece) {
+            case HandShadow: fits = lay(hand, kHand, kHand, im, 0.2f); break;
+            case HandWhite: fits = lay(hand, kHand, kHand, im, 0); break;
+            case HandLine: fits = lay(hand + kHandBytes / 2, kHand, kHand, im, 0); break;
+            case PadFront: fits = lay(gamepad, kPadWidth, kPadHeight, im, 0); break;
+            default: art::place(la, (art::Piece)w.piece, im.px.data(), im.w, im.h);
+            }
+            placed += fits;
             break;
         }
         if (bad() && error.empty()) error = g_error;
@@ -887,13 +912,14 @@ bool ready() {
 namespace overlay::pack {
 namespace {
 constexpr char k_folder[] = "fs:/vol/external01/3dii-u/overlay", k_file[] = "fs:/vol/external01/3dii-u/overlay/pieces.bin";
-constexpr u8 k_head[8] = {'O', 'V', 'A', 'R', 0, 0, 0, 2};  // the last its version: another when overlay_art.h's cells or drawings change
+constexpr u8 k_head[8] = {'O', 'V', 'A', 'R', 0, 0, 0, 3};  // the last its version: another when overlay_art.h's cells or drawings change
 std::atomic<bool> done;
+u8 *pointing;  // the hand, kept here for whenever it's first drawn
 
 bool there(FILE *f) {
     u8 head[sizeof k_head];
     return fread(head, 1, sizeof head, f) == sizeof head && !memcmp(head, k_head, sizeof head) && !fseek(f, 0, SEEK_END) &&
-           ftell(f) == (long)sizeof head + art::kBytes && !fseek(f, sizeof head, SEEK_SET);
+           ftell(f) == (long)sizeof head + kBytes && !fseek(f, sizeof head, SEEK_SET);
 }
 
 void make_pieces() {
@@ -911,7 +937,7 @@ void make_pieces() {
         SystemFile file(path);
         wiiu::fs_end();
         if (!file.size()) continue;
-        u8 *la = (u8 *)malloc(art::kBytes);
+        u8 *la = (u8 *)malloc(kBytes);
         if (!la) return;
         art::draw_own(la);
         std::string error;
@@ -929,7 +955,7 @@ void make_pieces() {
             mkdir("fs:/vol/external01/3dii-u", 0777);
             mkdir(k_folder, 0777);
             if ((f = fopen(k_file, "wb"))) {
-                ok = fwrite(k_head, 1, sizeof k_head, f) == sizeof k_head && fwrite(la, 1, art::kBytes, f) == (size_t)art::kBytes;
+                ok = fwrite(k_head, 1, sizeof k_head, f) == sizeof k_head && fwrite(la, 1, kBytes, f) == (size_t)kBytes;
                 ok = fclose(f) == 0 && ok;
             }
             wiiu::fs_end();
@@ -941,6 +967,15 @@ void make_pieces() {
     }
     LOG("[menu] no System Settings to take pictures from: the options menu has its own\n");
 }
+
+bool read_part(u32 at, u32 n, u8 *to) {
+    wiiu::fs_begin(0xC015);
+    FILE *f = fopen(k_file, "rb");
+    const bool ok = f && there(f) && !fseek(f, (long)(sizeof k_head + at), SEEK_SET) && fread(to, 1, n, f) == n;
+    if (f) fclose(f);
+    wiiu::fs_end();
+    return ok;
+}
 }  // namespace
 
 void prepare() {
@@ -948,17 +983,15 @@ void prepare() {
         Making one;
         make_pieces();
     }
+    u8 *h = (u8 *)malloc(kHandBytes);
+    if (h && read_part(art::kBytes, kHandBytes, h) && std::any_of(h, h + kHandBytes, [](u8 b) { return b; })) pointing = h;
+    else free(h);
     done.store(true, std::memory_order_release);
 }
 bool ready() { return done.load(std::memory_order_acquire); }
 
-bool load(uint8_t *la) {
-    wiiu::fs_begin(0xC015);
-    FILE *f = fopen(k_file, "rb");
-    const bool ok = f && there(f) && fread(la, 1, art::kBytes, f) == (size_t)art::kBytes;
-    if (f) fclose(f);
-    wiiu::fs_end();
-    return ok;
-}
+bool load(uint8_t *la) { return read_part(0, art::kBytes, la); }
+bool load_gamepad(uint8_t *la) { return read_part(art::kBytes + kHandBytes, kPadBytes, la); }
+const uint8_t *hand() { return ready() ? pointing : nullptr; }
 }  // namespace overlay::pack
 #endif

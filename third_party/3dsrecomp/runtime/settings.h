@@ -45,6 +45,7 @@ struct Settings {
     bool smooth = true;       // Wii U: filter the presented game screens
     int keyboard = 1;         // Wii U: what a game asking for text gets (gx2_backend.cpp keyboard_input): 1 the Wii U's own keyboard, 2 none: the
                               // text the game suggested (the keyboard if that can't be confirmed)
+    unsigned char buttons[6][14] = {};  // Wii U: what each controller's buttons work as (port/wiiu/button_map.h: a Row for each Kind)
 };
 
 extern Settings g_settings;

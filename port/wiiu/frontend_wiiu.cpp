@@ -55,6 +55,7 @@
 #include "wup_update_guard.h"
 #include "motion_input.h"
 #include "motion_plus.h"
+#include "button_map.h"
 #include "remote_map.h"
 #include "balance_board.h"
 #include "gc_adapter.h"
@@ -173,7 +174,7 @@ static volatile bool route_quit;
 void frontend_live_key(const std::string &key) {  // a route's "KEY <name>"
     if (key == "menu") wiiu::menu_input(0, true);
     static const std::pair<const char *, u32> k_menu[] = {{"up", VPAD_BUTTON_UP}, {"down", VPAD_BUTTON_DOWN}, {"left", VPAD_BUTTON_LEFT}, {"right", VPAD_BUTTON_RIGHT},
-                                                          {"a", VPAD_BUTTON_A}, {"b", VPAD_BUTTON_B}, {"l", VPAD_BUTTON_L}, {"r", VPAD_BUTTON_R}};
+                                                          {"a", VPAD_BUTTON_A}, {"b", VPAD_BUTTON_B}, {"l", VPAD_BUTTON_L}, {"r", VPAD_BUTTON_R}, {"x", VPAD_BUTTON_X}};
     for (const auto &[name, button] : k_menu)
         if (key == name && wiiu::menu_open()) wiiu::menu_input(button, false);
     if (key != "quit") return;
@@ -399,26 +400,33 @@ static int gpu_thread(int, void *) {
     return 0;
 }
 
-// A Wii U Pro Controller's buttons, as the GamePad's are mapped (map_buttons)
-static u32 map_pro(u32 h, bool z_too) {
-    u32 b = 0;
-    if (h & WPAD_PRO_BUTTON_A) b |= 1u << 0;
-    if (h & WPAD_PRO_BUTTON_B) b |= 1u << 1;
-    if (h & WPAD_PRO_BUTTON_MINUS) b |= 1u << 2;
-    if (h & WPAD_PRO_BUTTON_PLUS) b |= 1u << 3;
-    if (h & WPAD_PRO_BUTTON_RIGHT) b |= 1u << 4;
-    if (h & WPAD_PRO_BUTTON_LEFT) b |= 1u << 5;
-    if (h & WPAD_PRO_BUTTON_UP) b |= 1u << 6;
-    if (h & WPAD_PRO_BUTTON_DOWN) b |= 1u << 7;
-    if (h & (WPAD_PRO_BUTTON_R | (z_too ? WPAD_PRO_BUTTON_ZR : 0))) b |= 1u << 8;
-    if (h & (WPAD_PRO_BUTTON_L | (z_too ? WPAD_PRO_BUTTON_ZL : 0))) b |= 1u << 9;
-    if (h & WPAD_PRO_BUTTON_X) b |= 1u << 10;
-    if (h & WPAD_PRO_BUTTON_Y) b |= 1u << 11;
-    return b;
+// The buttons that work as a 3DS's (button_map.h), in the GamePad's bits and in a Pro Controller's
+static constexpr struct { buttons::Key key; u32 pad, pro; } k_keys[] = {
+    {buttons::A, VPAD_BUTTON_A, WPAD_PRO_BUTTON_A},          {buttons::B, VPAD_BUTTON_B, WPAD_PRO_BUTTON_B},
+    {buttons::X, VPAD_BUTTON_X, WPAD_PRO_BUTTON_X},          {buttons::Y, VPAD_BUTTON_Y, WPAD_PRO_BUTTON_Y},
+    {buttons::Plus, VPAD_BUTTON_PLUS, WPAD_PRO_BUTTON_PLUS}, {buttons::Minus, VPAD_BUTTON_MINUS, WPAD_PRO_BUTTON_MINUS},
+    {buttons::L, VPAD_BUTTON_L, WPAD_PRO_BUTTON_L},          {buttons::R, VPAD_BUTTON_R, WPAD_PRO_BUTTON_R},
+    {buttons::ZL, VPAD_BUTTON_ZL, WPAD_PRO_BUTTON_ZL},       {buttons::ZR, VPAD_BUTTON_ZR, WPAD_PRO_BUTTON_ZR},
+    {buttons::Up, VPAD_BUTTON_UP, WPAD_PRO_BUTTON_UP},       {buttons::Down, VPAD_BUTTON_DOWN, WPAD_PRO_BUTTON_DOWN},
+    {buttons::Left, VPAD_BUTTON_LEFT, WPAD_PRO_BUTTON_LEFT}, {buttons::Right, VPAD_BUTTON_RIGHT, WPAD_PRO_BUTTON_RIGHT},
+};
+static_assert(std::size(k_keys) == buttons::kKeys);
+static void press_as_3ds(buttons::Kind kind, u32 hold, bool extra_pad, buttons::Pressed &to) {
+    u32 held = 0;
+    for (const auto &k : k_keys)
+        if (hold & (kind == buttons::GamePad ? k.pad : k.pro)) held |= buttons::bit(k.key);
+    buttons::press(g_settings.buttons[kind], held, extra_pad, to);
+}
+static buttons::Kind remote_kind(const KPADStatus &ks) {
+    switch (ks.extensionType) {
+    case WPAD_EXT_NUNCHUK: case WPAD_EXT_MPLUS_NUNCHUK: return buttons::Nunchuk;
+    case WPAD_EXT_CLASSIC: case WPAD_EXT_MPLUS_CLASSIC: return buttons::Classic;
+    default: return buttons::Sideways;
+    }
 }
 
 // A Wii Remote, with a Nunchuk or a Classic Controller or alone, as the Pro Controller it stands in for (players asked, 2026-12-17): its
-// buttons in a Pro Controller's bits and its sticks, so map_pro, the menu and the rest take it as they take one. False for a controller
+// buttons in a Pro Controller's bits and its sticks, so press_as_3ds, the menu and the rest take it as they take one. False for a controller
 // that isn't one of these (a Pro Controller, a Balance Board, a guitar).
 // - With a Nunchuk, held upright: the Nunchuk's stick is the Circle Pad, A and B are A and B, 1 and 2 are X and Y, Z and C are L and R.
 // - With a Classic Controller (Pro): its buttons are a Pro Controller's (remote_map.h).
@@ -602,24 +610,6 @@ static bool overlay_pressed(u32 down, u32 held) {
     return (down & VPAD_BUTTON_STICK_L) != 0;
 }
 
-// 3DS button bits as hid.cpp expects them: A B Select Start Right Left Up Down R L X Y
-static u32 map_buttons(u32 h, bool z_too) {
-    u32 b = 0;
-    if (h & VPAD_BUTTON_A) b |= 1u << 0;
-    if (h & VPAD_BUTTON_B) b |= 1u << 1;
-    if (h & VPAD_BUTTON_MINUS) b |= 1u << 2;
-    if (h & VPAD_BUTTON_PLUS) b |= 1u << 3;
-    if (h & VPAD_BUTTON_RIGHT) b |= 1u << 4;
-    if (h & VPAD_BUTTON_LEFT) b |= 1u << 5;
-    if (h & VPAD_BUTTON_UP) b |= 1u << 6;
-    if (h & VPAD_BUTTON_DOWN) b |= 1u << 7;
-    if (h & (VPAD_BUTTON_R | (z_too ? VPAD_BUTTON_ZR : 0))) b |= 1u << 8;
-    if (h & (VPAD_BUTTON_L | (z_too ? VPAD_BUTTON_ZL : 0))) b |= 1u << 9;
-    if (h & VPAD_BUTTON_X) b |= 1u << 10;
-    if (h & VPAD_BUTTON_Y) b |= 1u << 11;
-    return b;
-}
-
 // The list is on the TV too, and every controller works it
 bool mii_select_shown() { return true; }
 
@@ -650,7 +640,8 @@ static int hid_thread(int, void *) {
     // a Pro Controller's buttons, or a Wii Remote's as one (remote_as_pro), for the 4 controller channels; then the 4 ports of a GameCube
     // adapter (gc_as_pro)
     constexpr int kSlots = 8;
-    u32 buttons = 0, pad_held = 0, pro_hold[kSlots] = {};
+    u32 pad_held = 0, pro_hold[kSlots] = {};
+    buttons::Kind kinds[kSlots] = {buttons::Pro, buttons::Pro, buttons::Pro, buttons::Pro, buttons::GameCube, buttons::GameCube, buttons::GameCube, buttons::GameCube};
     float pad_x = 0, pad_y = 0, pro_x[kSlots] = {}, pro_y[kSlots] = {};
     float pad_rx = 0, pad_ry = 0, pro_rx[kSlots] = {}, pro_ry[kSlots] = {};  // the right sticks: the C-stick
     s16 cx = 0, cy = 0;
@@ -717,8 +708,10 @@ static int hid_thread(int, void *) {
         }
         const u32 pad_presses = presses;  // the other controllers' apart, for the Wii U's keyboard
         presses = 0;
-        const bool z_too = !kernel::extra_pad_connected();
-        buttons = map_buttons(pad_held, z_too);
+        const bool extra_pad = kernel::extra_pad_connected();
+        buttons::Pressed pressed;
+        press_as_3ds(buttons::GamePad, pad_held, extra_pad, pressed);
+        if (pad_presses) wiiu::menu_controller(buttons::GamePad);
         float sx = pad_x, sy = pad_y;
         bool pointed = false, remote_touch = false, moved = false, leaned = false;
         s16 board_accel[3] = {}, board_gyro[3] = {};
@@ -744,12 +737,14 @@ static int hid_thread(int, void *) {
                 ks = last_read[ch], usable = true;
             if (read && ks.extensionType == WPAD_EXT_PRO_CONTROLLER) {
                 pro_hold[ch] = ks.pro.hold;
+                kinds[ch] = buttons::Pro;
                 pro_x[ch] = ks.pro.leftStick.x;
                 pro_y[ch] = ks.pro.leftStick.y;
                 pro_rx[ch] = ks.pro.rightStick.x;
                 pro_ry[ch] = ks.pro.rightStick.y;
                 if(std::abs(pro_ry[ch])>std::abs(network_ry))network_ry=pro_ry[ch];
                 const u32 down = pro_as_gamepad(ks.pro.trigger);
+                if (down) wiiu::menu_controller(buttons::Pro);
                 presses |= down;
                 toggle_menu |= overlay_pressed(down, pro_as_gamepad(pro_hold[ch]));
             } else if (u32 hold; usable && remote_is_remote(ks)) {
@@ -774,6 +769,8 @@ static int hid_thread(int, void *) {
                 if (!moved) moved = remote_motion(ks, remote_accel, remote_gyro);
                 const u32 down = pro_as_gamepad(hold & ~pro_hold[ch]);  // (KPAD's trigger is in the Wii Remote's own bits)
                 pro_hold[ch] = hold;
+                kinds[ch] = remote_kind(ks);
+                if (down || both) wiiu::menu_controller(kinds[ch]);
                 if(std::abs(pro_ry[ch])>std::abs(network_ry))network_ry=pro_ry[ch];
                 presses |= down;
                 toggle_menu |= overlay_pressed(down, pro_as_gamepad(hold));
@@ -785,7 +782,7 @@ static int hid_thread(int, void *) {
                 pro_hold[ch] = 0;
                 pro_x[ch] = pro_y[ch] = pro_rx[ch] = pro_ry[ch] = 0;
             }
-            buttons |= map_pro(pro_hold[ch], z_too);
+            press_as_3ds(kinds[ch], pro_hold[ch], extra_pad, pressed);
             if (std::fabs(pro_x[ch]) + std::fabs(pro_y[ch]) > std::fabs(sx) + std::fabs(sy)) {
                 sx = pro_x[ch];
                 sy = pro_y[ch];
@@ -803,7 +800,8 @@ static int hid_thread(int, void *) {
             pro_x[i] = gp.x, pro_y[i] = gp.y, pro_rx[i] = gp.cx, pro_ry[i] = gp.cy;
             presses |= down;
             toggle_menu |= overlay_pressed(down, pro_as_gamepad(hold));
-            buttons |= map_pro(hold, z_too);
+            press_as_3ds(kinds[i], hold, extra_pad, pressed);
+            if (down || both) wiiu::menu_controller(kinds[i]);
             if (std::fabs(pro_x[i]) + std::fabs(pro_y[i]) > std::fabs(sx) + std::fabs(sy)) sx = pro_x[i], sy = pro_y[i];
         }
         u32 other_hold = 0;
@@ -812,21 +810,18 @@ static int hid_thread(int, void *) {
         presses |= pad_presses;
         if (!pointed) wiiu::pointer_to_bottom(false, 0, 0, touch_x, touch_y);  // no cursor
         remote_touching = remote_touch;
+        wiiu::pointer_pressed(remote_touch);
         if (remote_touch) touch = true, tx = touch_x, ty = touch_y;
         // a Wii Remote in the hand moves the 3DS, not a GamePad left lying; someone on the Balance Board does before either
         s16 *accel = moved ? remote_accel : pad_accel, *gyro = moved ? remote_gyro : pad_gyro;
         if (leaned) accel = board_accel, gyro = board_gyro;
         if (moved || pad_motion || leaned) kernel::hid_motion(*(s16(*)[3])accel, *(s16(*)[3])gyro);
         float rx = pad_rx, ry = pad_ry;
-        bool zl = pad_held & VPAD_BUTTON_ZL, zr = pad_held & VPAD_BUTTON_ZR, r = pad_held & VPAD_BUTTON_R;
         for (int ch = 0; ch < kSlots; ch++) {
             if (std::fabs(pro_rx[ch]) + std::fabs(pro_ry[ch]) > std::fabs(rx) + std::fabs(ry)) {
                 rx = pro_rx[ch];
                 ry = pro_ry[ch];
             }
-            zl |= (pro_hold[ch] & WPAD_PRO_BUTTON_ZL) != 0;
-            zr |= (pro_hold[ch] & WPAD_PRO_BUTTON_ZR) != 0;
-            r |= (pro_hold[ch] & WPAD_PRO_BUTTON_R) != 0;
         }
         cx = (s16)(sx * 156.0f);
         cy = (s16)(sy * 156.0f);
@@ -860,7 +855,7 @@ static int hid_thread(int, void *) {
         }
         if (autoplay) {
             const u32 phase = tick % 468;
-            if (phase < 12) buttons |= 1;
+            if (phase < 12) pressed.pad |= 1;
             if (phase >= 234 && phase < 246) {
                 static const u16 spots[][2] = {{240, 206}, {160, 206}, {160, 120}, {240, 206}, {280, 30}, {40, 30}};
                 const u16 *s = spots[(tick / 468) % 6];
@@ -869,15 +864,15 @@ static int hid_thread(int, void *) {
                 ty = s[1];
             }
         }
-        wiiu::input_override(buttons, touch, tx, ty);
+        wiiu::input_override(pressed.pad, touch, tx, ty);
         if (menu_took_input) {
-            buttons = 0;
+            pressed = {};
             cx = cy = 0;
             touch = false;
             kernel::hid_extra_pad(0, 0, false, false, false);
         }
-        else kernel::hid_extra_pad(rx, ry, zl, zr, r);
-        kernel::hid_update(buttons, cx, cy, touch, tx, ty);
+        else kernel::hid_extra_pad(rx, ry, pressed.zl, pressed.zr, pressed.r);
+        kernel::hid_update(pressed.pad, cx, cy, touch, tx, ty);
         if (kMeasure) {
             all_samples = all_samples + 1;
             if (kernel::guest_idle()) idle_samples = idle_samples + 1;

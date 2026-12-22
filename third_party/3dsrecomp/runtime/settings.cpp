@@ -68,6 +68,16 @@ void settings_load() {
     num("smooth", s.smooth);
     // 0 was a keyboard of our own on the GamePad, no longer there: the Wii U's
     num(kv.count("keyboard_choice") ? "keyboard_choice" : "keyboard", s.keyboard);
+    for (size_t kind = 0; kind < std::size(s.buttons); kind++) {
+        const auto it = kv.find("buttons" + std::to_string(kind));
+        const char *at = it == kv.end() ? "" : it->second.c_str();
+        for (unsigned char &b : s.buttons[kind]) {
+            char *end;
+            const long v = strtol(at, &end, 10);
+            b = v > 0 && v < 256 ? (unsigned char)v : 0;
+            at = *end == ',' ? end + 1 : "";
+        }
+    }
     s.scale = std::clamp(s.scale, 0, 4);
     s.layout = std::max(s.layout, 0);  // (the frontend clamps it to its layouts)
     s.speed = std::clamp(s.speed, 25, 400);
@@ -101,6 +111,12 @@ void settings_save() {
       << "\ntex_filter=" << s.tex_filter << "\nstack_items=" << s.stack_items << "\nlanguage=" << s.language
       << "\nwiiu_render_mode=" << s.wiiu_render_mode << "\nsmooth=" << s.smooth << "\nkeyboard_choice=" << s.keyboard
       << "\ntv_layout=" << s.tv_layout << "\npad_layout=" << s.pad_layout << "\nresolution=" << s.resolution << "\n";
+    for (size_t kind = 0; kind < std::size(s.buttons); kind++) {  // only a controller whose buttons were changed
+        if (std::all_of(std::begin(s.buttons[kind]), std::end(s.buttons[kind]), [](unsigned char b) { return !b; })) continue;
+        f << "buttons" << kind << '=';
+        for (size_t i = 0; i < std::size(s.buttons[kind]); i++) f << (i ? "," : "") << (int)s.buttons[kind][i];
+        f << "\n";
+    }
 }
 
 // ---- saves

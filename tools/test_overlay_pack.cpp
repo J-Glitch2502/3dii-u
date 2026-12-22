@@ -9,7 +9,7 @@
 int main(int argc, char **argv) {
     FILE *f = argc > 2 ? fopen(argv[1], "rb") : nullptr;
     if (!f) return 2;
-    std::vector<uint8_t> la(overlay::art::kBytes);
+    std::vector<uint8_t> la(overlay::pack::kBytes);
     overlay::art::draw_own(la.data());
     std::string error;
     unsigned long long read = 0;

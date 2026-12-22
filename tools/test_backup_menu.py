@@ -23,6 +23,7 @@ def function(source, signature):
 source = (ROOT / 'port' / 'wiiu' / 'gx2_backend.cpp').read_text()
 code = r'''
 #undef NDEBUG
+#include <cstring>
 #include <cassert>
 #include <algorithm>
 #include <atomic>
@@ -40,9 +41,9 @@ using u32 = unsigned;
 enum { VPAD_BUTTON_STICK_L=1, VPAD_BUTTON_ZL=2, VPAD_BUTTON_ZR=4,
        VPAD_BUTTON_A=8, VPAD_BUTTON_B=16, VPAD_BUTTON_UP=32,
        VPAD_BUTTON_DOWN=64, VPAD_BUTTON_LEFT=128, VPAD_BUTTON_RIGHT=256,
-       VPAD_BUTTON_L=512, VPAD_BUTTON_R=1024, VPAD_BUTTON_MINUS=2048, VPAD_BUTTON_PLUS=4096 };
+       VPAD_BUTTON_L=512, VPAD_BUTTON_R=1024, VPAD_BUTTON_MINUS=2048, VPAD_BUTTON_PLUS=4096, VPAD_BUTTON_X=8192 };
 std::string settings_directory;
-namespace kernel { void set_clock_speed(int) {} std::string save_root() { return settings_directory; } }
+namespace kernel { bool extra_pad_connected() { return false; } void set_clock_speed(int) {} std::string save_root() { return settings_directory; } }
 namespace audio { void set_volume(float) {} void menu_click() {} }
 namespace network_menu {
 enum class Start { Everything, Server, Rooms, Connect, Room };
@@ -62,6 +63,12 @@ void apply_darkmoon_profile() {}
 static volatile bool menu_is_open, menu_quit;
 static std::atomic<bool> screen_smooth{true};
 static bool menu_can_restart, menu_restart;
+static volatile bool menu_closing, menu_fresh;
+static volatile int menu_pushed = 1;
+static std::atomic<int> menu_kind{0};
+void menu_controller(buttons::Kind kind) { menu_kind = kind; }
+// what draw_menu does once the menu has gone from the screen
+static void gone() { if (menu_closing) { menu_is_open = false; menu_closing = false; } }
 static std::atomic<overlay::State> menu_at;
 static std::atomic<float> menu_split{660};
 int tv_layout, pad_layout;
@@ -136,8 +143,9 @@ int main(int argc, char **argv) {
     CHECK(menu_is_open);
     CHECK(go(overlay::Restore)); press(VPAD_BUTTON_A); CHECK(asking());
     menu_input(VPAD_BUTTON_B, overlay_pressed(VPAD_BUTTON_B, ab));
+    CHECK(menu_closing); gone();
     CHECK(!menu_is_open);
-    menu_input(0, true); CHECK(!asking() && menu_at.load().page == overlay::PageSaves); menu_input(0, true);
+    menu_input(0, true); CHECK(!menu_closing && menu_fresh && !asking() && menu_at.load().page == overlay::PageSaves); menu_input(0, true); gone();
     menu_allowed = false;
     menu_input(VPAD_BUTTON_A, overlay_pressed(VPAD_BUTTON_A, ab));
     CHECK(!menu_is_open);
@@ -282,12 +290,38 @@ int main(int argc, char **argv) {
     }
     g_settings.keyboard = 1;
 
+    // a controller's buttons: chosen, kept in settings.ini by themselves, and the usual again
+    menu_controller(buttons::Nunchuk);
+    CHECK(go(overlay::Buttons)); press(VPAD_BUTTON_A);
+    CHECK(menu_at.load().sub == overlay::Controls && menu_at.load().kind == buttons::Nunchuk);
+    settings_due = false;
+    press(VPAD_BUTTON_A); press(VPAD_BUTTON_LEFT); CHECK(!settings_due);
+    press(VPAD_BUTTON_A);  // the D-pad's up, whose card opened at up: one to the left, round to Nothing
+    CHECK(settings_due && buttons::target(g_settings.buttons[buttons::Nunchuk], buttons::Up) == buttons::AsNothing);
+    settings_save();
+    g_settings = Settings{}; settings_load();
+    for (int kind = 0; kind < buttons::kKinds; kind++)
+        for (int k = 0; k < buttons::kKeys; k++)
+            CHECK(buttons::target(g_settings.buttons[kind], (buttons::Key)k) == (kind == buttons::Nunchuk && k == buttons::Up ? buttons::AsNothing : buttons::usual((buttons::Key)k)));
+    { std::ofstream file(settings_path()); file << "buttons3=1,99,x,300,-4,,2\nbuttons9=1\nbuttons0=15\n"; }  // a damaged one
+    { const auto keep = g_settings; g_settings = Settings{}; settings_load();
+      CHECK(buttons::target(g_settings.buttons[3], buttons::A) == buttons::AsA && buttons::target(g_settings.buttons[3], buttons::B) == buttons::AsB);
+      CHECK(buttons::target(g_settings.buttons[0], buttons::A) == buttons::AsNothing && buttons::target(g_settings.buttons[0], buttons::B) == buttons::AsB);
+      g_settings = keep; }
+    settings_due = false; press(VPAD_BUTTON_X);
+    CHECK(settings_due && buttons::target(g_settings.buttons[buttons::Nunchuk], buttons::Up) == buttons::AsUp);
+    press(VPAD_BUTTON_B); CHECK(menu_at.load().sub == overlay::Main && menu_is_open && !menu_closing);
+
     CHECK(go(overlay::Restart));
     press(VPAD_BUTTON_A); CHECK(asking() && !menu_restart);
     menu_touch(50, 440); CHECK(!asking() && menu_is_open && !menu_restart);
     press(VPAD_BUTTON_A); menu_touch(427, 318);
     CHECK(!asking() && menu_restart && !menu_quit);
-    press(VPAD_BUTTON_B); CHECK(!menu_is_open);
+    press(VPAD_BUTTON_B); CHECK(menu_closing && menu_is_open);
+    const auto still = menu_at.load();
+    press(VPAD_BUTTON_DOWN); menu_touch(233, 426); menu_input(0, true);  // nothing more as it goes
+    CHECK(menu_at.load().row == still.row && menu_at.load().page == still.page && menu_closing);
+    gone(); CHECK(!menu_is_open);
 
     std::printf("overlay checks: %d, failures: %d\n", checks, failures);
     return failures ? 1 : 0;

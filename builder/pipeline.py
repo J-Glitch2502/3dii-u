@@ -52,6 +52,7 @@ WORK_GAMES = os.path.join(BUILD, 'builder_work')
 ARCHIVES = os.path.join(WORK, 'system_archives') if WORK != ROOT else os.path.join(ROOT, 'games', 'system_archives')
 VC_MENU = os.path.join(WORK, 'vc_menu') if WORK != ROOT else os.path.join(ROOT, 'games', 'vc_menu')  # the player's DS Virtual Console menu (vcmenu.py)
 MII_PICKER = os.path.join(os.path.dirname(VC_MENU), 'mii_picker')  # the Mii list's pictures, from the player's amiibo Settings (miipicker.py)
+CONTROLLERS = os.path.join(os.path.dirname(VC_MENU), 'controllers')  # the controllers' pictures (controllerpics.py)
 STAGES = [('Reading your game', 2), ('Decrypting', 8), ('Unpacking', 7), ('Finding the game\'s code', 2), ('Recompiling', 48), ('Shaders', 14),
           ('Making the title', 2), ('Packing the WUP', 10), ('Copying', 7)]
 
@@ -249,6 +250,29 @@ def mii_picker(source, content):
     print("the Mii list has the Wii U's own look, from your own amiibo Settings", flush=True)
 
 
+def controller_pictures(source, content):
+    """The controllers' pictures for the options menu's Buttons page into the title (content/controllers): the Wii U's own from the player's
+    copy of Super Smash Bros. for Wii U, given or found, else our own drawings (controllerpics.py); made into CONTROLLERS once."""
+    import controllerpics
+    say = lambda s: print(s, flush=True)  # noqa: E731
+    smash = controllerpics.smash_content(source) if source else controllerpics.find()
+    if source and not smash:
+        fail(f"{source} holds no Super Smash Bros. for Wii U. Choose the game's folder, with content, code and meta in it.")
+    try:
+        try:
+            controllerpics.pack(CONTROLLERS, smash, VC_MENU, say)
+        except (controllerpics.ControllerPicsError, OSError) as e:
+            if source:
+                fail(f"The controllers' pictures couldn't be read: {e}")
+            if not smash:
+                raise
+            print(f"The controllers' pictures couldn't be read from {smash}: {e}", flush=True)
+            controllerpics.pack(CONTROLLERS, None, VC_MENU, say)
+        shutil.copytree(CONTROLLERS, os.path.join(content, 'controllers'), dirs_exist_ok=True, ignore=shutil.ignore_patterns('source.txt'))
+    except (controllerpics.ControllerPicsError, OSError) as e:  # the page names every button without them
+        print(f"The controllers' pictures were left out: {e}", flush=True)
+
+
 def clean_name(name):
     """a name the player typed, as the Wii U Menu can show it: one line, without control characters; '' for none"""
     return ' '.join(''.join(c if c.isprintable() else ' ' for c in name or '').split())[:100].strip()
@@ -383,6 +407,9 @@ def main():
     ap.add_argument('--mii-picker', metavar='FOLDER', help="amiibo Settings' title folder, from your Wii U: a game's list of Miis gets the look of "
                     "its Mii picker (miipicker.py). Kept for later builds; looked for in Cemu, Downloads, Documents and Desktop otherwise")
     ap.add_argument('--no-mii-picker', action='store_true', help="give the Mii list its plain look, even with amiibo Settings found")
+    ap.add_argument('--controller-pictures', metavar='FOLDER', help="Super Smash Bros. for Wii U's folder, from your Wii U: the options menu's "
+                    "Buttons page shows the controllers' pictures from it (controllerpics.py). Looked for in Cemu's games, Downloads, Documents and "
+                    "Desktop otherwise; our own drawings without")
     ap.add_argument('--save', help="a 3DS save to pack in, which the game takes on the console (saves.py): Checkpoint's, JKSM's or an emulator's folder")
     menu = ap.add_mutually_exclusive_group()
     ap.add_argument('--menu-style', choices=('new', 'classic'), default='new', help='choose the in-game options layout when building code')
@@ -881,6 +908,8 @@ def build(a):
         vc_menu(a.vc_menu, os.path.join(out, 'title', 'content'))
     if not a.no_mii_picker:
         mii_picker(a.mii_picker, os.path.join(out, 'title', 'content'))
+    if not a.no_menu and a.menu_style != 'classic':
+        controller_pictures(a.controller_pictures, os.path.join(out, 'title', 'content'))
     os.makedirs(os.path.join(out,'title','content'),exist_ok=True)
     with open(os.path.join(out,'title','content','menu_enabled.txt'),'w',encoding='ascii',newline='\n') as f:
         f.write('0\n' if a.no_menu else '1\n')
