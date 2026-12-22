@@ -15,6 +15,7 @@ struct Request {
     bool numpad = false, password = false, multiline = false, can_cancel = false;
     bool digits_limited = false, no_at = false, no_percent = false, no_backslash = false;
     int valid = 0;              // 0 anything, 1 not empty, 2 not empty or blank, 3 not blank, 4 fixed length
+    bool refused = false;       // the game took a look at the last text and wants another; `initial` is that text, `hint` why
     unsigned serial = 0;        // changes with every request
 };
 inline int utf16_units(std::string_view text) {
@@ -40,6 +41,16 @@ inline bool confirmable(const Request &request, std::string_view text) {
     case 4: return units == request.max_len;
     default: return true;
     }
+}
+
+// A text the game takes, for when there is no keyboard to ask the player with
+inline std::string stand_in(const Request &request) {
+    if (confirmable(request, request.initial)) return request.initial;
+    const size_t most = request.max_len > 0 ? request.max_len : 63;
+    for (const std::string &text : {std::string("Player").substr(0, request.numpad ? 0 : most), std::string("1"), std::string(),
+                                    std::string(most, request.numpad ? '1' : 'A')})
+        if (confirmable(request, text) && !(text.empty() && request.valid != 3)) return text;
+    return request.initial;
 }
 
 bool pending(Request *out);                       // (any thread) a request waits for the player

@@ -49,8 +49,11 @@ static void send_parameter(Parameter p) {
     apt.param_ev->signal();
 }
 
+static void swkbd_answer(u32 ptr, u32 size);
+
 // Library applets run as HLE: they answer the capture-buffer request and finish at once.
 static void applet_receive(u32 id, u32 signal, u32 ptr, u32 size) {
+    if (signal == 5) swkbd_answer(ptr, size);  // Message: what the game thinks of the text
     if (signal == 2) {  // Request: wants a shared memory block for the screen capture
         u32 cap = size >= 4 ? r32(ptr) : 0x1000;
         if (!cap) cap = 0x1000;
@@ -132,6 +135,7 @@ swkbd::Request swkbd_req;
 bool swkbd_active = false;
 SwkbdPending swkbd_wait;
 unsigned swkbd_serial = 0;
+constexpr u32 SWKBD_CALLBACK = 0x20;  // filter: the game looks at the text itself before the keyboard closes
 }  // namespace
 
 // fills in the text and the button pressed (ok: the confirm button, else the cancel one)
@@ -142,13 +146,16 @@ static void swkbd_result(std::vector<u8> &cfg, ObjPtr mem, std::u16string text, 
     buttons = le32(buttons) + 1;
     auto sm = std::dynamic_pointer_cast<SharedMem>(mem);
     if (max_len && text.size() > max_len) text.resize(max_len);
-    if (sm && (text.size() + 1) * 2 <= sm->size) {
+    // Cancelled: no text (games initialise text_offset to -1 and look at it, not only at the button)
+    const bool none = !ok && buttons > 1;
+    if (!none && sm && (text.size() + 1) * 2 <= sm->size) {
         for (size_t i = 0; i < text.size(); i++) w16(sm->backing + 2 * (u32)i, text[i]);
         w16(sm->backing + 2 * (u32)text.size(), 0);
     }
     // D0_CLICK / D1_CLICK0, D1_CLICK1 / D2_CLICK0, D2_CLICK2: the left button cancels, the right one confirms
     wr32(0x138, buttons >= 3 ? (ok ? 5 : 3) : buttons == 2 ? (ok ? 2 : 1) : 0);
-    wr32(0x144, 0);  // text_offset
+    wr32(0x144, none ? ~0u : 0);  // text_offset
+    if (none) text.clear();
     cfg[0x148] = (u8)text.size();
     cfg[0x149] = (u8)(text.size() >> 8);
     wr32(0x14C, 0);  // callback_result: OK
@@ -156,7 +163,8 @@ static void swkbd_result(std::vector<u8> &cfg, ObjPtr mem, std::u16string text, 
 }
 
 // true if the applet finished (else it waits for the player: swkbd::finish)
-static bool swkbd_run(u32 id, std::vector<u8> &cfg, ObjPtr mem) {
+static bool swkbd_run(u32 id, std::vector<u8> &cfg, ObjPtr mem, const std::string &refusal = {}, bool refused = false,
+                      const std::string &typed = {}) {
     if (cfg.size() < 0x150) return true;
     auto rd32 = [&](size_t o) { u32 v; memcpy(&v, &cfg[o], 4); return le32(v); };
     auto rd16s = [&](size_t o, size_t n) {
@@ -180,8 +188,9 @@ static bool swkbd_run(u32 id, std::vector<u8> &cfg, ObjPtr mem) {
         return true;
     }
     swkbd::Request r;
-    r.hint = utf8(rd16s(0x90, 65));
-    r.initial = utf8(initial);
+    r.refused = refused;
+    r.hint = refusal.empty() ? utf8(rd16s(0x90, 65)) : refusal;
+    r.initial = refused ? typed : utf8(initial);
     r.ok = utf8(rd16s(0x26 + 34 * (std::min(buttons, 3u) - 1), 17));
     r.cancel = buttons > 1 ? utf8(rd16s(0x26, 17)) : "";
     r.can_cancel = buttons > 1;
@@ -204,12 +213,37 @@ static bool swkbd_run(u32 id, std::vector<u8> &cfg, ObjPtr mem) {
     return false;
 }
 
-// The game's MiiSelectorConf, held until the player picks a console Mii or cancels.
-// The 3DS whitelist addresses 100 database slots. An unrestricted request can also select the Wii U's extra Miis.
+// The game looked at the text (SWKBD_CALLBACK): the keyboard closes, or it asks again with the game's message
+static void swkbd_answer(u32 ptr, u32 size) {
+    if (swkbd_active || !swkbd_wait.id) return;
+    SwkbdPending w = std::move(swkbd_wait);
+    swkbd_wait = {};
+    const u32 answer = size >= 0x150 ? r32(ptr + 0x14C) : 0;  // 0 fine, 1 close, 2 ask again
+    if (answer == 2) {
+        std::u16string why;
+        for (u32 o = 0x150; o + 2 <= std::min<u32>(size, 0x352) && r16(ptr + o); o += 2) why += (char16_t)r16(ptr + o);
+        LOG("[apt] software keyboard: the game refuses the text (\"%s\")\n", utf8(why).c_str());
+        std::u16string typed;
+        if (auto sm = std::dynamic_pointer_cast<SharedMem>(w.mem))
+            for (u32 o = 0; o + 2 <= sm->size && r16(sm->backing + o); o += 2) typed += (char16_t)r16(sm->backing + o);
+        if (!swkbd_run(w.id, w.cfg, w.mem, utf8(why), true, utf8(typed))) return;
+    } else if (answer == 1) {
+        const u32 banned = le32(30);
+        memcpy(&w.cfg[0x138], &banned, 4);
+    }
+    send_parameter({w.id, 0x300, 10, nullptr, std::move(w.cfg)});  // WakeupByExit
+}
+
+// The game's MiiSelectorConf, held until the player picks a Mii or cancels. The list is the console's Miis and whatever else the game's Mii
+// Maker holds. The 3DS whitelist addresses 100 database slots. An unrestricted request can also select the Wii U's extra Miis.
 namespace {
+struct MiiRow {
+    int console;                // which of console_miis(), or -1: one only the game's Mii Maker has
+    std::array<u8, 0x60> data;  // that one
+};
 std::mutex mii_m;  // guards the immutable request published to the port
 std::shared_ptr<const mii_select::Request> mii_req;
-std::vector<u32> mii_rows;  // the list's rows: which of console_miis() each is
+std::vector<MiiRow> mii_rows;  // the list's rows
 u32 mii_wait_id = 0;
 }  // namespace
 
@@ -219,7 +253,8 @@ static void mii_select_run(u32 id, const std::vector<u8> &cfg) {
     const bool show = mii_select_shown();
     const u8 *allowed = cfg.size() >= 0xFE ? cfg.data() + 0x9A : nullptr;
     const bool all_allowed = !allowed || std::all_of(allowed, allowed + 100, [](u8 flag) { return flag != 0; });
-    if ((!show && all_allowed) || miis.empty() || cfg.size() < 0x94) {
+    const auto others = mii_maker_others();
+    if ((!show && all_allowed) || (miis.empty() && others.empty()) || cfg.size() < 0x94) {
         LOG("[apt] Mii selector: returning the player's Mii\n");
         const auto mii = player_mii();
         send_parameter({id, 0x300, 10, nullptr, mii_selector_result(&mii)});
@@ -229,44 +264,50 @@ static void mii_select_run(u32 id, const std::vector<u8> &cfg) {
     std::u16string title;
     for (size_t o = 0x08; o + 1 < 0x88 && (cfg[o] | cfg[o + 1]); o += 2) title += (char16_t)(cfg[o] | cfg[o + 1] << 8);
     r.title = utf8(title);
-    std::vector<int> slots(miis.size());
-    std::vector<u32> rows;
-    rows.reserve(miis.size());
-    for (u32 i = 0; i < miis.size(); i++) {
-        const int slot = slots[i] = mii_maker_place(i);
-        if (all_allowed || (slot >= 0 && slot < 100 && allowed[slot])) rows.push_back(i);
-    }
-    if (rows.empty()) {
+    struct Row { int slot, console; const std::array<u8, 0x60> *mii; };
+    std::vector<Row> rows;
+    rows.reserve(miis.size() + others.size());
+    const auto add = [&](int slot, int console, const std::array<u8, 0x60> &mii) {
+        if (all_allowed || (slot >= 0 && slot < 100 && allowed[slot])) rows.push_back({slot, console, &mii});
+    };
+    for (u32 i = 0; i < miis.size(); i++) add(mii_maker_place(i), (int)i, miis[i]);
+    for (const auto &[slot, mii] : others) add(slot, -1, mii);
+    if (rows.empty()) LOG("[apt] Mii selector: the game takes none of the %zu Miis\n", miis.size() + others.size());
+    if (rows.empty() && !show) {
         send_parameter({id, 0x300, 10, nullptr, mii_selector_result(nullptr)});
         return;
     }
     // Bounded guest database order first, followed by overflow in console order.
-    const auto place = [&](u32 i) { return slots[i] < 0 ? INT_MAX : slots[i]; };
-    std::stable_sort(rows.begin(), rows.end(), [&](u32 a, u32 b) { return place(a) < place(b); });
+    const auto place = [](const Row &row) { return row.slot < 0 ? INT_MAX : row.slot; };
+    std::stable_sort(rows.begin(), rows.end(), [&](const Row &a, const Row &b) { return place(a) < place(b); });
     const u32 first = cfg[0x90] | cfg[0x91] << 8 | cfg[0x92] << 16 | (u32)cfg[0x93] << 24;
     std::vector<int> places;
     places.reserve(rows.size());
-    for (const u32 i : rows) places.push_back(slots[i]);
-    const auto own = std::find(rows.begin(), rows.end(), (u32)personal);
+    for (const auto &row : rows) places.push_back(row.slot);
+    const auto own = std::find_if(rows.begin(), rows.end(), [&](const Row &row) { return row.console >= 0 && row.console == personal; });
     r.initial = mii_select::initial_row(places, first, (int)(own - rows.begin()));
     if (!show) {
-        const auto mii = console_mii(rows[r.initial]);
+        const Row &row = rows[r.initial];
+        const auto mii = row.console >= 0 ? console_mii((u32)row.console) : *row.mii;
         send_parameter({id, 0x300, 10, nullptr, mii_selector_result(&mii)});
         return;
     }
+    std::vector<MiiRow> held;
+    held.reserve(rows.size());
     r.entries.reserve(rows.size());
-    for (const u32 i : rows) {
-        const auto &m = miis[i];
+    for (const auto &row : rows) {
+        const auto &m = *row.mii;
         std::u16string name;
         for (size_t o = 0x1A; o < 0x2E && (m[o] | m[o + 1]); o += 2) name += (char16_t)(m[o] | m[o + 1] << 8);
         r.entries.push_back({utf8(name), m});
+        held.push_back({row.console, m});
     }
-    r.can_cancel = cfg[0] != 0;
+    r.can_cancel = cfg[0] != 0 || rows.empty();  // an empty list can only be left
     LOG("[apt] Mii selector: waiting for the player (%zu Miis, \"%s\")\n", rows.size(), r.title.c_str());
     mii_wait_id = id;
-    mii_rows = std::move(rows);
     auto request = std::make_shared<const mii_select::Request>(std::move(r));
     std::lock_guard<std::mutex> g(mii_m);
+    mii_rows = std::move(held);
     mii_req = std::move(request);
 }
 
@@ -309,6 +350,11 @@ void swkbd::finish(const std::string &text, bool ok) {
     std::u16string t = utf16(text);
     run_when_quiescent([w, t, ok] {
         swkbd_result(w->cfg, w->mem, t, ok);
+        if (ok && (w->cfg[0x18] & SWKBD_CALLBACK)) {
+            swkbd_wait = *w;
+            send_parameter({w->id, 0x300, 5, nullptr, std::move(w->cfg)});  // Message: swkbd_answer gets the reply
+            return;
+        }
         send_parameter({w->id, 0x300, 10, nullptr, std::move(w->cfg)});  // WakeupByExit
     });
     schedule_async();
@@ -323,7 +369,7 @@ void mii_select::finish(const Request &request, int index) {
     using namespace kernel;
     Lock lk(kmutex);
     std::string name;
-    int mii = -1;  // which of console_miis()
+    MiiRow mii{-1, {}};
     {
         std::lock_guard<std::mutex> g(mii_m);
         if (mii_req.get() != &request || index < -1 ||
@@ -332,14 +378,15 @@ void mii_select::finish(const Request &request, int index) {
         mii_req.reset();
         if (index >= 0) {
             name = request.entries[index].name;
-            mii = (int)mii_rows[index];
+            mii = mii_rows[index];
         }
+        std::vector<MiiRow>().swap(mii_rows);
     }
-    LOG("[apt] Mii selector: %s\n", mii >= 0 ? name.c_str() : "cancelled");
+    LOG("[apt] Mii selector: %s\n", index >= 0 ? name.c_str() : "cancelled");
     const u32 id = mii_wait_id;
-    run_when_quiescent([id, mii] {
-        const auto data = mii >= 0 ? console_mii((u32)mii) : std::array<u8, 0x60>{};
-        send_parameter({id, 0x300, 10, nullptr, mii_selector_result(mii >= 0 ? &data : nullptr)});  // WakeupByExit
+    run_when_quiescent([id, mii, picked = index >= 0] {
+        const auto data = mii.console >= 0 ? console_mii((u32)mii.console) : mii.data;
+        send_parameter({id, 0x300, 10, nullptr, mii_selector_result(picked ? &data : nullptr)});  // WakeupByExit
     });
     schedule_async();
 }

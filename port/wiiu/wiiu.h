@@ -100,6 +100,7 @@ extern std::atomic<bool> heap_low;
 void heap_relieved();
 bool heap_spend_reserve();  // gives the reserve back to the heap now; false if it was spent already
 void gfx_relieve_heap();  // (GPU thread only) empty the caches now
+void *gfx_memalign(u32 align, u32 size);  // (GPU thread only) memalign that empties the caches when the heap is full
 bool tv_shot(u32 step, std::vector<u8> &ppm, u32 addr = 0);  // (net thread) the TV or a target or texture at a guest address, at 1/step size, by the next present
 bool gfx_set(const char *name, u32 v);  // (net thread) a renderer switch: uberall, uberfb, cpuvs, trace
 void gfx_list();  // (net thread) every target, in the log
@@ -134,10 +135,10 @@ bool menu_wants_reset();  // the DS Virtual Console menu's reset, or a restore p
 // (input thread) the GamePad as the DS Virtual Console menu reads it: what's held (VPAD_BUTTON_*), the sticks (-1 to 1, y up), a touch
 void menu_pad(u32 held, float lx, float ly, float rx, float ry, bool touch, u16 x, u16 y);
 void menu_quit_now();  // as choosing Quit there: a test route's "KEY quit", so a run in Cemu ends the way a player ends one
-// the game's software keyboard and Mii selector (GamePad pixels)
+// the game's software keyboard (the Wii U's own) and Mii selector (GamePad pixels)
 // the log to storage at the card thread's next pass, not only when the game ends: for what happens once and is worth knowing (which keyboard opened)
 extern volatile bool log_soon;
-void keyboard_input(u32 pressed, bool touch_began, u16 x, u16 y);
+void keyboard_input();
 bool keyboard_open();
 void mii_selector_input(u32 pressed, bool touch_began, u16 x, u16 y);
 bool mii_selector_open();

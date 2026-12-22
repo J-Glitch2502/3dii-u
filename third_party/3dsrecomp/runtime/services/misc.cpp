@@ -43,7 +43,10 @@ u16 mii_crc16(const u8 *p, size_t n) {
 bool mii_3ds(const std::array<u8, 0x60> &h, std::array<u8, 0x60> &m) {
     if (mii_crc16(h.data(), 0x5E) != (u16)(h[0x5E] << 8 | h[0x5F])) return false;  // the host's own copy must check out
     m = h;
-    if (m[0] != 3 && m[3] == 3) {
+    // One made with the console's camera can carry version 0 (read_mii_maker in frontend_wiiu.cpp); the 3DS expects 3.
+    if (m[0] == 0 && (m[3] & 0x70) == 0x40) m[0] = 3;
+    else if (m[0] != 3 && (m[3] == 3 || (m[3] == 0 && (m[0] & 0x70) == 0x40))) {
+        m[3] = 3;
         std::reverse(m.begin(), m.begin() + 4);
         for (size_t at = 0x18; at < 0x5C; at += 2)
             if (at != 0x2E) std::swap(m[at], m[at + 1]);  // height and build are a byte each
@@ -79,6 +82,7 @@ struct ConsoleMiis {
                 list[at] = m;
             }
         }
+        std::vector<std::array<u8, 0x60>>().swap(g_host_miis);  // converted: a full Mii Maker's 280 KB needn't be held twice
     }
 };
 }  // namespace
@@ -94,7 +98,7 @@ const std::vector<std::array<u8, 0x60>> &console_miis(int *mine) {
 // placeholder MAC; games mostly check the flags and the checksum).
 std::array<u8, 0x60> console_mii(u32 n) {
     std::array<u8, 0x60> mii = console_miis(nullptr)[n];
-    if (const int place = mii_maker_place(n); place >= 0) mii[0x02] = (u8)(place / 10 | place % 10 << 4);
+    if (const int place = mii_maker_keep(n); place >= 0) mii[0x02] = (u8)(place / 10 | place % 10 << 4);
     const u16 crc = mii_crc16(mii.data(), 0x5E);
     mii[0x5E] = (u8)(crc >> 8);
     mii[0x5F] = (u8)crc;

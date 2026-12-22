@@ -615,11 +615,8 @@ static u32 map_buttons(u32 h, bool z_too) {
     return b;
 }
 
-// whether the last read found a GamePad, which the keyboard and the Mii list are drawn on
-static std::atomic<bool> gamepad_there{true};
-
-// Without a GamePad the game gets the player's Mii at once, as it does from ports without a list (services/apt.cpp)
-bool mii_select_shown() { return gamepad_there; }
+// The list is on the TV too, and every controller works it
+bool mii_select_shown() { return true; }
 
 static int hid_thread(int, void *) {
     wiiu::profile_this_core();
@@ -673,12 +670,12 @@ static int hid_thread(int, void *) {
         if (remote_touching) touch = false;  // last time's touch by the pointer: the GamePad's own reading or the pointer's anew
         VPADReadError err = VPAD_READ_SUCCESS;
         VPADRead(VPAD_CHAN_0, &st, 1, &err);
-        gamepad_there = err != VPAD_READ_INVALID_CONTROLLER;
         if (err == VPAD_READ_INVALID_CONTROLLER) {  // no GamePad: nothing held on it
             pad_held = 0;
             pad_x = pad_y = pad_rx = pad_ry = 0;
             touch = touch_was = false;
             network_touch=false;
+            wiiu::network_keyboard::no_gamepad();
             wiiu::mic_blow(false);
         }
         if (err == VPAD_READ_SUCCESS) {
@@ -713,6 +710,8 @@ static int hid_thread(int, void *) {
             tap = down && !touch_was;
             touch_was = down;
         }
+        const u32 pad_presses = presses;  // the other controllers' apart, for the Wii U's keyboard
+        presses = 0;
         const bool z_too = !kernel::extra_pad_connected();
         buttons = map_buttons(pad_held, z_too);
         float sx = pad_x, sy = pad_y;
@@ -802,11 +801,10 @@ static int hid_thread(int, void *) {
             buttons |= map_pro(hold, z_too);
             if (std::fabs(pro_x[i]) + std::fabs(pro_y[i]) > std::fabs(sx) + std::fabs(sy)) sx = pro_x[i], sy = pro_y[i];
         }
-        {   // the Wii U's keyboard reads the GamePad alone: without one nobody could type on it, or close it
-            u32 others = 0;
-            for (const u32 h : pro_hold) others |= pro_as_gamepad(h);
-            wiiu::network_keyboard::controllers(others, presses);
-        }
+        u32 other_hold = 0;
+        for (const u32 hold : pro_hold) other_hold |= pro_as_gamepad(hold);
+        wiiu::network_keyboard::buttons(presses, other_hold);
+        presses |= pad_presses;
         if (!pointed) wiiu::pointer_to_bottom(false, 0, 0, touch_x, touch_y);  // no cursor
         remote_touching = remote_touch;
         if (remote_touch) touch = true, tx = touch_x, ty = touch_y;
@@ -840,7 +838,7 @@ static int hid_thread(int, void *) {
         if (tap && !presses && !toggle_menu && menu_was_open && wiiu::menu_open() && !wiiu::network_menu::active()) wiiu::menu_touch(px, py);
         const bool menu_took_input = menu_was_open || wiiu::menu_open();
         if (!menu_took_input || wiiu::network_keyboard::active()) {
-            wiiu::keyboard_input(presses, tap, px, py);
+            wiiu::keyboard_input();
             wiiu::mii_selector_input(presses, tap, px, py);
         }
         if (!leaving && wiiu::menu_wants_quit()) {
@@ -853,10 +851,6 @@ static int hid_thread(int, void *) {
         }
         if (autoplay || kernel::g_live_path || wiiu::test_run()) {
             tick++;
-            if (tick % 500 == 0 && wiiu::keyboard_open()) {
-                wiiu::keyboard_input(VPAD_BUTTON_PLUS, false, 0, 0);
-                if (wiiu::keyboard_open()) wiiu::keyboard_input(0, true, 117, 250);  // a letter or the first digit
-            }
             if (!hold_mii_picker && wiiu::mii_selector_open()) wiiu::mii_selector_input(VPAD_BUTTON_A, false, 0, 0);
         }
         if (autoplay) {
@@ -1290,11 +1284,21 @@ static char recovery_path[192];
 static bool recovery_file_open;
 
 static void recovery_prepare() {
+    // the folder isn't there on a new card, and without it no crash left a report
+    for (const char *dir : {"fs:/vol/external01/wiiu", "fs:/vol/external01/wiiu/3dii-u", "fs:/vol/external01/wiiu/3dii-u/reports"}) mkdir(dir, 0777);
     snprintf(recovery_path, sizeof recovery_path,
         "/vol/external01/wiiu/3dii-u/reports/%016llx_%016llx.bin",
         (unsigned long long)g_game.program_id, (unsigned long long)OSGetSystemTime());
     recovery_file_open = recovery_file.open(recovery_path, "w");
     OSReport("[3dii-u safety] report storage %s: %s\n", recovery_file_open ? "ready" : "unavailable", recovery_path);
+}
+
+// Nothing went wrong: the empty report made at the start goes again, or the card would gather one for every time a game was played.
+static void recovery_discard() {
+    if (recovery_kind.load(std::memory_order_acquire) || !recovery_file_open) return;
+    recovery_file_open = false;
+    recovery_file.close();
+    remove((std::string("fs:") + recovery_path).c_str());
 }
 
 static void recovery_write_report(u32 kind) {
@@ -1563,6 +1567,7 @@ void frontend_run() {
     // The storage worker owns all final I/O too: a plugin or device stalled in
     // a filesystem call must not turn the earlier bounded wait into a hang.
     closing("the last of the storage", 40);
+    recovery_discard();
     let_card_catch_up(saved ? 30000 : 3000);  // storage that didn't answer in all that time won't now
 }
 

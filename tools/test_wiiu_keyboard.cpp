@@ -1,4 +1,4 @@
-// Exercise the production Wii U native and fallback keyboard handlers without the console SDK runtime.
+// Exercise the production Wii U keyboard handlers without the console SDK runtime.
 #include <atomic>
 #include <cassert>
 #include <cstdlib>
@@ -12,10 +12,16 @@ static void *test_memalign(size_t, size_t size) { return std::malloc(size); }
 #undef memalign
 
 namespace {
-bool cemu;
+bool cemu, memory_full, no_japan;
+int game_language = 1;
+nn::swkbd::RegionType region;
+nn::swkbd::ConfigArg config;
+VPADStatus seen;
+bool up, muted;  // the form is on the screen; no sounds
+int fade, destroyed;
 enum class Decision { none, ok, cancel };
 Decision decision;
-std::u16string input_text;
+std::u16string input_text, hint_shown;
 bool enabled;
 int dismissed;
 bool waiting;
@@ -27,10 +33,12 @@ struct { int keyboard = 1; } g_settings;
 }
 
 void rt_log(const char *, ...) {}
+namespace kernel { int cfg_language() { return game_language; } }
 namespace wiiu {
 bool debug_flag(const char *) { return cemu; }
 volatile bool log_soon;
-#include "keyboard_overlay.inc"
+void *gfx_memalign(u32, u32 size) { return memory_full ? nullptr : std::malloc(size); }
+#include "keyboard_requests.inc"
 }
 namespace swkbd {
 bool pending(Request *out) {
@@ -58,31 +66,23 @@ FSStatus FSDelClient(FSClient *, FSErrorFlag) { return FS_STATUS_OK; }
 BOOL GX2DrawDone() { return true; }
 
 namespace nn::swkbd {
-static State state;
-static int frames_closing, destroyed;
-static bool stuck;
 uint32_t GetWorkMemorySize(uint32_t) { return 64; }
-bool Create(const CreateArg &) { return true; }
-void Destroy() { assert(state == State::Hidden || frames_closing > 100); ++destroyed; }
-State GetStateInputForm() { return state; }
-void MuteAllSound(bool) {}
+bool Create(const CreateArg &arg) { region = arg.regionType; return !no_japan || region != RegionType::Japan; }
+void Destroy() { assert(!up || fade == 0); assert(muted); up = false; ++destroyed; }
 bool AppearInputForm(const AppearArg &args) {
+    config = args.keyboardArg.configArg;
     input_text = args.inputFormArg.initialText;
-    enabled = true;
-    state = State::Visible;
-    frames_closing = 0;
+    hint_shown = args.inputFormArg.hintText ? args.inputFormArg.hintText : u"";
+    enabled = up = true;
     return true;
 }
 void SetEnableOkButton(bool enable) { enabled = enable; }
-bool DisappearInputForm() { ++dismissed; frames_closing = 1; state = State::FadeOut; return true; }
-u32 calc_hold, calc_trigger;
-void Calc(const ControllerInfo &info) {  // the fade out takes 20 frames, or never ends
-    calc_hold = info.vpad->hold;
-    calc_trigger = info.vpad->trigger;
-    if (frames_closing) {
-        assert(!info.vpad->trigger && !info.vpad->hold && !info.vpad->tpNormal.touched);
-        if (++frames_closing == 20 && !stuck) state = State::Hidden;
-    }
+bool DisappearInputForm() { ++dismissed; fade = 30; return true; }
+State GetStateInputForm() { return up && fade ? State::FadeOut : up ? State::Visible : State::Hidden; }
+void MuteAllSound(bool mute) { muted = mute; }
+void Calc(const ControllerInfo &info) {
+    seen = *info.vpad;
+    if (fade && !--fade) up = false;
 }
 bool IsNeedCalcSubThreadFont() { return false; }
 bool IsNeedCalcSubThreadPredict() { return false; }
@@ -97,58 +97,44 @@ void DrawDRC() {}
 
 using namespace wiiu;
 
-// a frame, and when the player was done in it the frames of the keyboard's fade: no reply before it is gone
-static bool draw() {
-    const int before = dismissed, gone = nn::swkbd::destroyed;
-    const bool shown = network_keyboard::draw();
-    int frames = 0;
-    if (dismissed != before) {
-        VPADStatus held{};
-        held.hold = held.trigger = VPAD_BUTTON_A;
-        for (; nn::swkbd::destroyed == gone; ++frames) {
-            std::string early;
-            bool accepted;
-            assert(frames < 200 && network_keyboard::active() && !network_keyboard::take(early, accepted) && !network_keyboard::take(early, accepted, true));
-            network_keyboard::input(held);
-            assert(network_keyboard::draw());
-        }
-        assert(frames >= 15 && nn::swkbd::destroyed == gone + 1);
-    }
-    return shown;
-}
+static void press() { keyboard_input(); }
 
-static void press(u32 button = 0) { keyboard_input(button, false, 0, 0); }
-static void touch(u16 x, u16 y) { keyboard_input(0, true, x, y); }
+// one frame, and the ones the keyboard needs to go away once the player is done
+static bool shown() {
+    const int before = dismissed;
+    const bool r = network_keyboard::draw();
+    for (int i = 0; i < 200 && dismissed != before && destroyed != dismissed; ++i) {
+        std::string early;
+        bool accepted;
+        assert(!network_keyboard::take(early, accepted) && !network_keyboard::take(early, accepted, true));  // no reply before it is gone
+        assert(network_keyboard::draw());
+    }
+    assert(destroyed == dismissed);
+    return r;
+}
 
 int main() {
     guest.valid = 1;
     waiting = true;
     press();
-    assert(draw());
+    assert(shown());
     assert(!enabled);
 
-    // without a GamePad, another controller's buttons reach the keyboard: a press once, a held button for as long as it is held
-    network_keyboard::controllers(VPAD_BUTTON_DOWN, VPAD_BUTTON_DOWN);
-    assert(draw() && nn::swkbd::calc_hold == VPAD_BUTTON_DOWN && nn::swkbd::calc_trigger == VPAD_BUTTON_DOWN);
-    assert(draw() && nn::swkbd::calc_hold == VPAD_BUTTON_DOWN && !nn::swkbd::calc_trigger);
-    network_keyboard::controllers(0, 0);
-    assert(draw() && !nn::swkbd::calc_hold);
-
     decision = Decision::cancel;
-    assert(draw());
+    assert(shown());
     press();
     assert(waiting && keyboard_open() && !replies && !dismissed);
 
     decision = Decision::ok;
-    assert(draw());
+    assert(shown());
     press();
     assert(waiting && !replies && !dismissed);
 
     input_text = u"Link";
     decision = Decision::none;
-    assert(draw() && enabled && waiting);
+    assert(shown() && enabled && waiting);
     decision = Decision::ok;
-    assert(draw());
+    assert(shown());
     assert(network_keyboard::active() && dismissed == 1);
     std::string text;
     bool accepted;
@@ -161,7 +147,7 @@ int main() {
     decision = Decision::cancel;
     waiting = true;
     press();
-    assert(draw());
+    assert(shown());
     press();
     assert(!guest_ok && guest_text.empty() && replies == 2);
 
@@ -173,97 +159,126 @@ int main() {
     waiting = true;
     decision = Decision::none;
     press();
-    assert(draw());
+    assert(shown());
     decision = Decision::ok;
     for (const auto *invalid : {u"a@", u"a\\", u"x", u"\U0001F600a"}) {
         input_text = invalid;
-        assert(draw());
+        assert(shown());
         press();
         assert(waiting && !enabled && dismissed == 2 && replies == 2);
     }
     input_text = u"\U0001F600";
-    assert(draw());
+    assert(shown());
     press();
     assert(!waiting && guest_ok && guest_text == "\xf0\x9f\x98\x80" && replies == 3);
 
+    // A Japanese game gets the Japanese keyboard, or the American one on a console without it.
+    game_language = 0;
+    for (const bool missing : {false, true}) {
+        no_japan = missing;
+        guest = {};
+        guest.valid = 1;
+        waiting = true;
+        decision = Decision::none;
+        press();
+        assert(shown());
+        assert(region == (missing ? nn::swkbd::RegionType::USA : nn::swkbd::RegionType::Japan));
+        assert(config.languageType == (missing ? nn::swkbd::LanguageType::English : nn::swkbd::LanguageType::Japanese));
+        assert(config.keyboardMode == nn::swkbd::KeyboardMode::Full);
+        // The other controllers work it, and each press counts once.
+        VPADStatus pad{};
+        pad.hold = VPAD_BUTTON_B;
+        network_keyboard::input(pad);
+        network_keyboard::buttons(VPAD_BUTTON_A, VPAD_BUTTON_A);
+        assert(shown() && seen.trigger == VPAD_BUTTON_A && seen.hold == (VPAD_BUTTON_A | VPAD_BUTTON_B));
+        assert(shown() && !seen.trigger);
+        network_keyboard::buttons(0, 0);
+        network_keyboard::no_gamepad();
+        assert(shown() && !seen.hold);
+        input_text = u"\u3042";
+        decision = Decision::ok;
+        assert(shown());
+        press();
+        assert(!waiting && guest_ok && guest_text == "\xe3\x81\x82");
+    }
+    game_language = 1;
+    no_japan = false;
+
+    // Without the console's keyboard the game still goes on, with a text it takes.
+    const auto without = [&](const std::string &want) {
+        waiting = true;
+        press();
+        assert(!shown());
+        press();
+        assert(!waiting && guest_ok && guest_text == want && !keyboard_open() && !network_keyboard::active());
+        assert(swkbd::confirmable(guest, want));
+    };
+    guest = {};
+    guest.valid = 1;
+    cemu = true;
+    without("Player");
+    cemu = false;
+    memory_full = true;
+    guest.max_len = 4;
+    without("Play");
+    memory_full = false;
+    guest.max_len = 513;
+    guest.valid = 4;
+    without(std::string(513, 'A'));
     cemu = true;
     guest = {};
-    guest.initial = "A%1";
-    guest.digits_limited = true;
-    guest.max_digits = 1;
-    guest.no_percent = true;
-    guest.valid = 1;
-    waiting = true;
-    press();
-    assert(!draw() && network_keyboard::fallback_pending());
-    press();
-    press(VPAD_BUTTON_PLUS);  // Initial text still fails the game's percent filter.
-    touch(556, 400);        // The game's single OK button also disables Cancel in the fallback.
-    press(VPAD_BUTTON_B);
-    press(VPAD_BUTTON_B);
-    assert(waiting && keyboard_open() && replies == 3);
-    touch(110, 155);
-    touch(110, 155);
-    press(VPAD_BUTTON_PLUS);
-    press();
-    assert(!waiting && guest_ok && guest_text == "A1" && replies == 4);
-
-    cemu = false;
-    guest = {};
-    guest.max_len = 513;
-    const std::string tail = "\xf0\x9f\x98\x80" + std::string(63, 'x');
-    guest.initial = std::string(448, 'a') + tail;
     guest.valid = 4;
+    guest.max_len = 3;
+    guest.numpad = true;
+    without("111");
+    guest = {};
+    guest.initial = "Link";
+    without("Link");
+    cemu = false;
+
+    g_settings.keyboard = 2;  // Off
     waiting = true;
     press();
-    assert(!draw() && network_keyboard::fallback_pending());
+    assert(!waiting && guest_ok && guest_text == "Link" && !keyboard_open());
+    // A text the game refused: the player is asked again, also with the keyboard off, and without a
+    // keyboard our own text isn't offered a second time.
+    guest = {};
+    guest.refused = guest.can_cancel = waiting = true;
+    guest.hint = "No digits";
+    guest.initial = "12";
+    decision = Decision::none;
     press();
-    assert(kb_visible_text(kb_text, false) == tail);
-    assert(kb_visible_text(kb_text, true) == std::string(64, '*'));
-    press(VPAD_BUTTON_PLUS);
+    assert(waiting && keyboard_open() && shown() && hint_shown.empty() && input_text == u"12");
+    input_text = u"Zelda";
+    decision = Decision::ok;
+    assert(shown());
     press();
-    assert(!waiting && guest_ok && guest_text == guest.initial && replies == 5);
+    assert(!waiting && guest_ok && guest_text == "Zelda");
+    cemu = waiting = true;
+    press();
+    assert(!shown());
+    press();
+    assert(!waiting && !guest_ok && guest_text.empty());
+    cemu = false;
+    g_settings.keyboard = 1;
 
     network_keyboard::request("Room", "", 16);
     decision = Decision::ok;
-    assert(draw());
+    assert(shown());
     assert(network_keyboard::take(text, accepted) && accepted && text.empty());
-    nn::swkbd::stuck = true;  // a fade that never ends is not waited for for ever
     network_keyboard::request("Room", "", 16);
     decision = Decision::cancel;
-    assert(draw());
+    assert(shown());
     assert(network_keyboard::take(text, accepted) && !accepted && text.empty());
-
     cemu = true;
-    network_keyboard::request("Room", "keep", 16);
-    assert(!draw() && network_keyboard::fallback_pending());
-    press();
-    press(VPAD_BUTTON_B);
-    assert(network_keyboard::take(text, accepted) && !accepted && text.empty());
-
-    guest = {};
-    guest.valid = 1;
-    guest.initial = "Player";
     waiting = true;
     network_keyboard::request("Room", "keep", 16);
     press();  // The network menu started its request earlier in this input frame.
-    assert(!keyboard_open() && waiting);
-    assert(!network_keyboard::request(guest));
-    assert(!draw() && network_keyboard::fallback_pending());
-    press();
-    press(VPAD_BUTTON_PLUS);
-    assert(waiting && replies == 5);
+    assert(!keyboard_open() && waiting && !network_keyboard::request(guest));
+    assert(!shown());
     press();  // The completed network reply still belongs to the menu.
-    assert(!keyboard_open() && waiting && network_keyboard::active());
-    assert(!network_keyboard::request(guest));
-    assert(!network_keyboard::take(text, accepted, true));
-    assert(network_keyboard::take(text, accepted) && accepted && text == "keep");
-    press();
-    assert(!draw() && network_keyboard::fallback_pending());
-    press();
-    press(VPAD_BUTTON_PLUS);
-    press();
-    assert(!waiting && guest_ok && guest_text == "Player" && replies == 6);
+    assert(!keyboard_open() && waiting && !network_keyboard::take(text, accepted, true));
+    assert(network_keyboard::take(text, accepted) && !accepted && text.empty());
 
     guest = {};
     guest.valid = 2;

@@ -51,6 +51,16 @@ int main() {
     assert(last[0x1E] == 0x3D && last[0x1F] == 0xD8 && last[0x20] == 0 && last[0x21] == 0xDE);
     assert(kernel::mii_crc16(last.data(), last.size()) == 0);
 
+    // The account's own Mii can be a camera-made one too, in either layout.
+    std::array<u8, 0x60> camera{};
+    camera[0] = 0x40, camera[0x0C] = 0x98, camera[0x1B] = 'C';
+    const auto check = [](std::array<u8, 0x60> &m) { const u16 c = kernel::mii_crc16(m.data(), 0x5E); m[0x5E] = (u8)(c >> 8); m[0x5F] = (u8)c; };
+    check(camera);
+    assert(kernel::mii_3ds(camera, converted) && converted[0] == 3 && converted[3] == 0x30 && converted[0x1A] == 'C');
+    camera[0] = 0, camera[3] = 0x40;
+    check(camera);
+    assert(kernel::mii_3ds(camera, converted) && converted[0] == 3 && converted[0x1B] == 'C');
+
     // The account's Mii may also be in the library. Its original identity is used to deduplicate it.
     auto account = last;
     account[0x30] ^= 1; // The current account has an edited version of the same Mii.

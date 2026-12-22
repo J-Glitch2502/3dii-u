@@ -183,6 +183,19 @@ int main(int argc, char **) {
     assert(vtx_cache.size() == 3 && vtx_cache.at(0).used == 100);
     assert(!vtx_cache.contains(4));
     clear();
+    // A mesh nobody drew for a long time goes even when the cache is far from full.
+    st_flips = 4000;
+    for (u32 i = 0; i < 2; ++i) {
+        VtxEntry e{};
+        e.buf = malloc(64);
+        e.size = 64;
+        e.used = st_flips - kVtxIdleFlips - i;
+        vtx_cache.emplace(i, e);
+        vtx_cache_size += e.size;
+    }
+    vtx_cache_flip();
+    assert(vtx_cache.size() == 1 && vtx_cache.contains(0) && vtx_cache_size == 64 && vtx_retired.size() == 1);
+    clear();
     puts("vertex cache: list reuse, unannounced writes, indices, overlap, retirement, fallback and cache off agree");
 
     // A stream draws from a range once before the guest flushes and writes it again.

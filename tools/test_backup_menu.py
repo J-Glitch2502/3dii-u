@@ -203,21 +203,26 @@ int main(int argc, char **argv) {
     g_settings = Settings{}; settings_load();
     CHECK(!g_settings.smooth);
 
-    // KEYBOARD: 3Dii U, Wii U, Off, around again; kept in settings.ini
+    // KEYBOARD: Wii U, Off, around again; kept in settings.ini
     CHECK(rows.keyboard == rows.smooth + 1 && rows.keyboard < rows.states);
     g_settings = Settings{};
     tap(rows.keyboard);
     CHECK(menu_item == rows.keyboard && g_settings.keyboard == 1);  // the Wii U's own keyboard by default
-    for (int want : {2, 0, 1, 2}) {
+    for (int want : {2, 1, 2}) {
         settings_due = false; menu_input(VPAD_BUTTON_RIGHT, 0);
         CHECK(g_settings.keyboard == want && settings_due);
     }
-    menu_input(VPAD_BUTTON_LEFT, 0); menu_input(VPAD_BUTTON_LEFT, 0);
-    CHECK(g_settings.keyboard == 0);
-    settings_save();  // the overlay, chosen: kept
+    settings_save();  // Off, chosen: kept
     g_settings = Settings{}; settings_load();
-    CHECK(g_settings.keyboard == 0);
-    {  // a settings.ini from before: keyboard=0 was written whether chosen or not, and goes to the new default
+    CHECK(g_settings.keyboard == 2);
+    menu_input(VPAD_BUTTON_LEFT, 0);
+    CHECK(g_settings.keyboard == 1);
+    {  // a settings.ini from before: the GamePad keyboard of our own is gone, whichever way it was written down
+        FILE *chosen = fopen(settings_path().c_str(), "w");
+        fputs("keyboard_choice=0\n", chosen);
+        fclose(chosen);
+        g_settings = Settings{}; settings_load();
+        CHECK(g_settings.keyboard == 1);
         FILE *old = fopen(settings_path().c_str(), "w");
         fputs("keyboard=0\n", old);
         fclose(old);

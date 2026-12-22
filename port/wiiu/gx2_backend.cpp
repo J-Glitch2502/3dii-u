@@ -75,6 +75,10 @@
 #include "tex_pack.h"
 #include "shadergen.h"
 #include "mii_face.h"
+#include "mii_accounts.h"
+#include "mii_picker_pack.h"
+#include "vcmenu_pack.h"
+#include "mii_heads.h"
 #include "mii_select.h"
 #include "swkbd.h"
 #include "ui_font.h"
@@ -1388,6 +1392,7 @@ u64 vtx_cache_size, st_vtx_hits, st_vtx_misses;
 u64 st_vtx_alloc_failures, st_vtx_failed_bytes;
 u32 vtx_list;
 constexpr u64 kVtxCacheMax = 48u << 20;
+constexpr u32 kVtxIdleFlips = 1800;  // half a minute or more: what a left room or menu drew goes, full cache or not
 
 void vtx_retire(VtxEntry &e) {
     if (e.buf) vtx_retired.push_back({e.buf, (u32)st_flips + 4});
@@ -1420,7 +1425,7 @@ void vtx_cache_flip() {
     const bool trim_buffers = vtx_cache_size > kVtxCacheMax;
     if (trim_buffers || (now & 7) == 0) {
         for (auto it = vtx_cache.begin(); it != vtx_cache.end();)
-            if (now - it->second.used > 2 && (vtx_cache_size > kVtxCacheMax || !it->second.buf)) {
+            if (const u32 idle = now - it->second.used; idle > 2 && (vtx_cache_size > kVtxCacheMax || !it->second.buf || idle > kVtxIdleFlips)) {
                 vtx_retire(it->second);
                 it = vtx_cache.erase(it);
             } else ++it;
@@ -1935,6 +1940,21 @@ void relieve_memory(u32 wanted) {
     }
     LOG("[gx2] memory full (%u bytes wanted): textures %u KB -> %u KB, the vertex cache now %u KB\n", wanted, (u32)(tex_before >> 10), (u32)(tex_memory >> 10),
         (u32)(vtx_cache_size >> 10));
+}
+
+// Now and then: textures the game hasn't drawn with for a minute or more go, instead of staying until the limit is reached. The GPU was done
+// with them long ago, and a game that comes back to one has it made again from its own memory.
+constexpr u32 TEX_IDLE_PRESENTS = 3600;
+void expire_textures() {
+    if (use_counter & 63) return;
+    std::erase_if(textures, [](const auto &e) {
+        if (use_counter - e->last_use <= TEX_IDLE_PRESENTS) return false;
+        tex_memory -= e->spare ? 2ull * e->mem : e->mem;
+        mem::host_free(e->t.surface.image);
+        mem::host_free(e->spare);
+        tex_index.erase(tex_key(e->addr, e->w, e->h, e->fmt, e->levels));
+        return true;
+    });
 }
 
 void evict_textures(u64 keep = TEX_MEMORY_LIMIT) {
@@ -4451,6 +4471,7 @@ void present() {
     gt_flip(cur_color ? cur_color->addr : 0);
     dyn_res_update();
     vtx_cache_flip();
+    expire_textures();
     if (kMeasure) {  // how long the last new picture stayed up: a steady game's are all alike (2 at thirty a second), 0 never reached the TV
         static u64 seen;
         static u32 since;
@@ -4732,7 +4753,7 @@ void draw_fps() {
     snprintf(text, sizeof text, "%u FPS", fps);
     const float wide = 6 * 3 * strlen(text);
     for (GX2ColorBuffer *cb : {tv_cb, drc_cb}) {
-        if (cb == drc_cb && wiiu::mii_selector_open()) continue;
+        if (wiiu::mii_selector_open()) continue;
         GX2SetColorBuffer(cb, GX2_RENDER_TARGET_0);
         cur_color = nullptr;
         begin_blit();
@@ -6125,7 +6146,7 @@ void menu_input(u32 pressed, bool toggle) {
         wiiu::settings_due = true;
     }
     if (menu_item == rows.keyboard && (dir || (pressed & VPAD_BUTTON_A))) {  // the keyboard a game asks for, from its next request
-        g_settings.keyboard = (std::clamp(g_settings.keyboard, 0, 2) + (dir < 0 ? 2 : 1)) % 3;
+        g_settings.keyboard = g_settings.keyboard == 2 ? 1 : 2;
         wiiu::settings_due = true;
     }
 #endif
@@ -6315,9 +6336,9 @@ static void draw_menu_on(GX2ColorBuffer *cb) {
 #endif
     labels[rows.smooth] = "Screen Filter";
     values[rows.smooth] = screen_smooth.load(std::memory_order_relaxed) ? "Smooth" : "Sharp";
-    static const char *const k_keyboards[3] = {"3Dii U", "Wii U", "Off (Game's Text)"};
+    static const char *const k_keyboards[2] = {"Wii U", "Off (Game's Text)"};
     labels[rows.keyboard] = "Keyboard";
-    values[rows.keyboard] = k_keyboards[std::clamp(g_settings.keyboard, 0, 2)];
+    values[rows.keyboard] = k_keyboards[g_settings.keyboard == 2];
     labels[rows.network] = "Network Settings";
     labels[rows.backup] = "Back Up Save to SD Card";
     labels[rows.restore] = confirm == rows.restore ? "Confirm Restore Next Start" : "Restore Newest Backup Next Start";
@@ -6600,12 +6621,28 @@ static const char *vc_language() {
     return l >= 0 && l < 12 ? k_folders[l] : "en";
 }
 
+// where the pack is: in the title (the Builder's copy), or on the SD card, made from a DS Virtual Console title on the console (vcmenu_pack.h)
+static bool vc_on_card;
+// (in the background, vcmenu_pack) the card's pack being made, to be taken once it's done and no menu is open
+static bool vc_waiting;
+
+static std::vector<u8> vc_read(const std::string &path) {
+    if (!vc_on_card) {
+        wiiu::romfs_begin();
+        std::vector<u8> d = read_whole(("fs:/vol/content/vcmenu/" + path).c_str(), 0);
+        wiiu::romfs_end();
+        return d;
+    }
+    wiiu::fs_begin(0xC016);
+    std::vector<u8> d = read_whole((std::string(vcmenu_pack::folder) + "/" + path).c_str(), 0);
+    wiiu::fs_end();
+    return d;
+}
+
 // what the menu asks of the game (GPU thread, as it draws)
 struct ConsoleHost : vcmenu::Host {
     std::string read(const std::string &path) override {
-        wiiu::romfs_begin();
-        const std::vector<u8> d = read_whole(("fs:/vol/content/vcmenu/" + path).c_str(), 0);
-        wiiu::romfs_end();
+        const std::vector<u8> d = vc_read(path);
         return std::string((const char *)d.data(), d.size());
     }
     // the newest backup on the card is its restore point, as the card thread last found it: this thread draws, and never waits on the card
@@ -6677,15 +6714,66 @@ struct ConsoleHost : vcmenu::Host {
 
 // (GPU thread, at start) the pack's data, if the title has one: the menu itself is made as it opens, its pictures at the first
 static void vc_load() {
-    wiiu::romfs_begin();
-    const std::vector<u8> data = read_whole("fs:/vol/content/vcmenu/data.lua", 0);
-    wiiu::romfs_end();
-    if (data.empty()) return;
+    vc_on_card = false;
+    std::vector<u8> data = vc_read("data.lua");
+    if (data.empty()) {
+        // none in the title: the Builder's word that it's to come from a DS Virtual Console title on the console
+        wiiu::romfs_begin();
+        FILE *mark = fopen(vcmenu_pack::wanted, "rb");
+        const bool wanted = mark != nullptr;
+        if (mark) fclose(mark);
+        wiiu::romfs_end();
+        if (!wanted) return;
+        if (!vcmenu_pack::ready()) {
+            vc_waiting = true;  // made once the game is well under way (vc_take); the options menu until then
+            return;
+        }
+        vc_on_card = true;
+        data = vc_read("data.lua");
+        if (data.empty()) return;
+    }
     vc_data.assign((const char *)data.data(), data.size());
     vc_enabled = !wiiu::debug_flag("novcmenu");
     GX2InitSampler(&vc_point, GX2_TEX_CLAMP_MODE_CLAMP, GX2_TEX_XY_FILTER_MODE_POINT);
     GX2InitSampler(&vc_repeat, GX2_TEX_CLAMP_MODE_WRAP, GX2_TEX_XY_FILTER_MODE_LINEAR);
     LOG("[vcmenu] the DS Virtual Console menu: %u KB of data, in %s%s\n", (u32)(vc_data.size() >> 10), vc_language(), vc_enabled ? "" : " (off: novcmenu)");
+}
+
+// (GPU thread, each frame) the pack made in the background, taken once it's done, between openings of the menu
+static void vc_take() {
+    static bool read;
+    static OSTime first;
+    static bool started;
+    if (!vc_waiting) return;
+    const OSTime now = OSGetSystemTime();
+    if (!first) first = now;
+    // started 30 s in, never as the game starts and loads its save
+    if (!started && now - first >= OSSecondsToTicks(30)) {
+        started = true;
+        LOG("[vcmenu] making the DS Virtual Console menu, in the background\n");
+        vcmenu_pack::start();
+    }
+    if (menu_is_open || !vcmenu_pack::made()) return;
+    if (!read) {
+        read = true;
+        vc_on_card = true;
+        const std::vector<u8> data = vc_read("data.lua");
+        if (data.empty()) {
+            vc_waiting = false;
+            return;
+        }
+        vc_data.assign((const char *)data.data(), data.size());
+    }
+    // the input thread decides at an opening which menu it is: should it have opened one just now, the options menu stays, until it closes
+    vc_enabled = !wiiu::debug_flag("novcmenu");
+    if (menu_is_open) {
+        vc_enabled = false;
+        return;
+    }
+    vc_waiting = false;
+    GX2InitSampler(&vc_point, GX2_TEX_CLAMP_MODE_CLAMP, GX2_TEX_XY_FILTER_MODE_POINT);
+    GX2InitSampler(&vc_repeat, GX2_TEX_CLAMP_MODE_WRAP, GX2_TEX_XY_FILTER_MODE_LINEAR);
+    LOG("[vcmenu] the DS Virtual Console menu, made from the console: %u KB of data, in %s\n", (u32)(vc_data.size() >> 10), vc_language());
 }
 
 // the menu made anew, from its start: its scripts begin with its opening animation
@@ -6768,9 +6856,7 @@ static bool vc_make_textures() {
     size_t bytes = 0;
     bool ok = true;
     for (size_t i = 0; i < made.size() && ok; i++) {
-        wiiu::romfs_begin();
-        const std::vector<u8> b = read_whole(("fs:/vol/content/vcmenu/" + vc_scene->textures[i].file).c_str(), 0);
-        wiiu::romfs_end();
+        const std::vector<u8> b = vc_read(vc_scene->textures[i].file);
         bytes += b.size();
         ok = vc_texture(b, made[i], linear);
         if (!ok) LOG("[vcmenu] %s couldn't be made a texture\n", vc_scene->textures[i].file.c_str());
@@ -6860,314 +6946,196 @@ static void draw_menu() {
     state_lost = true;
 }
 
-// ---- the software keyboard the game asks for (names, mostly), on the GamePad: touch, or the D-pad and A
-static const char *const k_kb_rows[2][4] = {
-    {"1234567890", "qwertyuiop", "asdfghjkl'", "zxcvbnm,.-"},
-    {"!?()&+_:/%", "QWERTYUIOP", "ASDFGHJKL'", "ZXCVBNM,.-"},
-};
-static constexpr int KB_COLS = 10, KB_ROWS = 5;  // row 4: shift, space, delete, cancel, OK
-static constexpr float KB_X = 107, KB_Y = 150, KB_W = 64, KB_H = 62;
-static constexpr float KB_NUMPAD_OFFSET = 90;
-static constexpr int KB_MAX_GLYPHS = 64;
-static std::mutex kb_m;
-static std::atomic<bool> kb_active;
-static bool kb_network;
-// the game's request went to the Wii U's own keyboard (network_keyboard.cpp; the menu's KEYBOARD: WII U), which keeps it until taken
-static std::atomic<bool> kb_native;
-static int kb_row = 1, kb_col = 0;
-static bool kb_shift;
-static std::string kb_text;
-static swkbd::Request kb_req;
-static constexpr int kb_columns[] = {0, 2, 6, 7, 8, KB_COLS};
-static constexpr int kb_numeric_columns[] = {0, 3, 6, KB_COLS};
+// ---- the software keyboard the game asks for (swkbd.h): the Wii U's own (network_keyboard.cpp)
+static std::atomic<bool> kb_native;  // it has the game's request, until its reply is taken
 
-// row 4's keys, by column
-static int kb_special(int col) { return col < 2 ? 0 : col < 6 ? 1 : col < 7 ? 2 : col < 8 ? 3 : 4; }
+bool keyboard_open() { return kb_native; }
 
-static std::string kb_visible_text(const std::string &text, bool password) {
-    if (password) return std::string(std::min(swkbd::utf16_units(text), KB_MAX_GLYPHS), '*');
-    size_t start = text.size();
-    for (int count = 0; start && count < KB_MAX_GLYPHS; ++count) {
-        do { --start; } while (start && ((unsigned char)text[start] & 0xc0) == 0x80);
-    }
-    return text.substr(start);
-}
-
-static bool kb_accepts(const swkbd::Request &request, const std::string &text, char c) {
-    const int limit = kb_network && !kb_native ? network_keyboard::limit() :
-                      request.max_len > 0 ? request.max_len : 63;
-    if (swkbd::utf16_units(text) >= limit) return false;
-    if (c >= '0' && c <= '9') {
-        const auto digits = std::count_if(text.begin(), text.end(), [](char d) { return d >= '0' && d <= '9'; });
-        return !request.digits_limited || digits < request.max_digits;
-    }
-    return !request.numpad && !(c == '@' && request.no_at) &&
-           !(c == '%' && request.no_percent) && !(c == '\\' && request.no_backslash);
-}
-
-static int kb_press(int row, int col) {
-    if (row < 4) {
-        const char c = k_kb_rows[kb_shift][row][col];
-        if (kb_accepts(kb_req, kb_text, c)) {
-            kb_text += c;
-            if (row > 0) kb_shift = false;
-        }
-        return 0;
-    }
-    switch (kb_special(col)) {
-    case 0: if (!kb_req.numpad) kb_shift = !kb_shift; break;
-    case 1: if (kb_accepts(kb_req, kb_text, ' ')) kb_text += ' '; break;
-    case 2:
-        if (!kb_text.empty()) {
-            size_t end = kb_text.size() - 1;
-            while (end && ((unsigned char)kb_text[end] & 0xc0) == 0x80) --end;
-            kb_text.resize(end);
-        }
-        break;
-    case 3: return kb_req.can_cancel ? -1 : 0;
-    default: return swkbd::confirmable(kb_req, kb_text) ? 1 : 0;
-    }
-    return 0;
-}
-
-bool keyboard_open() { return kb_active || kb_native; }
-
-void keyboard_input(u32 pressed, bool touch_began, u16 x, u16 y) {
-    int choice = 0;
-    std::string result;
-    if (kb_native) {  // the Wii U's keyboard (or the overlay standing in for it, below) has the game's text
+void keyboard_input() {
+    if (kb_native) {
+        std::string result;
         bool ok = false;
         if (network_keyboard::take(result, ok, true)) {
             kb_native = false;
             swkbd::finish(result, ok);
-            return;
         }
+        return;
     }
-    bool skip = false;  // KEYBOARD: OFF: the game's own text, at once
-    {
-        std::lock_guard<std::mutex> lock(kb_m);
-        if (!kb_active) {
-            if (network_keyboard::fallback_pending()) {
-                if (!kb_native) {
-                    kb_req={};kb_req.hint=network_keyboard::label();kb_req.initial=network_keyboard::initial();
-                    kb_req.max_len=network_keyboard::limit();kb_req.password=network_keyboard::secret();kb_req.numpad=network_keyboard::numeric();kb_req.can_cancel=true;
-                }
-                kb_text=kb_req.initial;kb_network=true;kb_active=true;kb_row=kb_req.numpad?0:1;kb_col=0;kb_shift=false;
-            } else if (!kb_native && !network_keyboard::active() && swkbd::pending(&kb_req)) {
-                kb_network=false;
-                const int mode = g_settings.keyboard;
-                if (mode == 2 && swkbd::confirmable(kb_req, kb_req.initial)) {
-                    result = kb_req.initial;  // (finished below, out of the lock)
-                    skip = true;
-                } else if (mode == 1) {
-                    kb_native = network_keyboard::request(kb_req);
-                } else {
-                    kb_text = kb_req.initial;
-                    kb_row = kb_req.numpad ? 0 : 1;
-                    kb_col = 0;
-                    kb_shift = !kb_req.numpad;
-                    kb_active = true;
-                }
-            }
-            if (!skip) return;
-            choice = 1;  // confirmed as it came
-        }
-        if (skip) {
-        } else if (touch_began) {
-            const float top = KB_Y + (kb_req.numpad ? KB_NUMPAD_OFFSET : 0);
-            if (x >= KB_X && x < KB_X + KB_COLS * KB_W && y >= top) {
-                const int c = (int)((x - KB_X) / KB_W), r = (int)((y - top) / KB_H);
-                if (kb_req.numpad && r == 1) {
-                    kb_row = 4;
-                    kb_col = kb_columns[2 + std::min(c / 3, 2)];
-                    choice = kb_press(kb_row, kb_col);
-                } else if (r < (kb_req.numpad ? 1 : KB_ROWS)) {
-                    kb_row = r;
-                    kb_col = c;
-                    choice = kb_press(r, c);
-                }
-            }
-        } else {
-            const int dy = !!(pressed & VPAD_BUTTON_DOWN) - !!(pressed & VPAD_BUTTON_UP);
-            const int dx = !!(pressed & VPAD_BUTTON_RIGHT) - !!(pressed & VPAD_BUTTON_LEFT);
-            if (dy) {
-                kb_row = kb_req.numpad ? (kb_row == 0 ? 4 : 0) : (kb_row + KB_ROWS + dy) % KB_ROWS;
-                if (kb_req.numpad && kb_row == 4) kb_col = std::max(kb_col, kb_columns[2]);
-            }
-            if (dx) {
-                if (kb_row != 4) kb_col = (kb_col + KB_COLS + dx) % KB_COLS;
-                else if (kb_req.numpad) kb_col = kb_columns[2 + (kb_special(kb_col) + 1 + dx) % 3];
-                else kb_col = kb_columns[(kb_special(kb_col) + 5 + dx) % 5];
-            }
-            if (pressed & VPAD_BUTTON_A) choice = kb_press(kb_row, kb_col);
-            else if (pressed & VPAD_BUTTON_B) choice = kb_network && kb_req.can_cancel ? -1 : kb_press(4, 6);
-            else if (pressed & VPAD_BUTTON_Y) choice = kb_press(4, 0);    // shift
-            else if (pressed & VPAD_BUTTON_X) choice = kb_press(4, 2);    // space
-            else if (pressed & VPAD_BUTTON_PLUS) choice = kb_press(4, 8); // OK
-        }
-        if (choice && !skip) {
-            if (choice > 0) result = std::move(kb_text);
-            else kb_text.clear();
-            kb_active = false;
-        }
-    }
-    if (choice) {if(kb_network){kb_network=false;network_keyboard::fallback_finish(result,choice>0);}else swkbd::finish(result,choice>0);}
+    swkbd::Request request;
+    if (network_keyboard::active() || !swkbd::pending(&request)) return;
+    // Keyboard: Off gives the game its own text at once, if it will take that
+    if (g_settings.keyboard == 2 && !request.refused && swkbd::confirmable(request, request.initial)) swkbd::finish(request.initial, true);
+    else kb_native = network_keyboard::request(request);
 }
 
-// the TV's or the GamePad's buffer, cleared to the keyboard's blue, for the Wii U's keyboard to draw on. With a GPU state of its own: what
-// it sets would otherwise stay in the game's, pointing at shaders that are freed with the keyboard. (The caller goes back to the game's.)
-static void native_keyboard_target(bool tv) {
+// the GamePad's buffer, cleared to the keyboard's blue, for the Wii U's keyboard to draw on. With a GPU state of its own: what it sets would
+// otherwise stay in the game's, pointing at shaders that are freed with the keyboard.
+static void native_keyboard_target() {
     static GX2ContextState *own;
-    GX2ColorBuffer *cb = tv ? tv_cb : drc_cb;
-    GX2ClearColor(cb, 0.11f, 0.17f, 0.35f, 1);
+    GX2ClearColor(drc_cb, 0.11f, 0.17f, 0.35f, 1);
     if (own) {
         GX2SetContextState(own);
-        shader_mode();
     } else if ((own = (GX2ContextState *)gpu_memalign(GX2_CONTEXT_STATE_ALIGNMENT, sizeof(GX2ContextState)))) {
         GX2SetupContextStateEx(own, TRUE);
         GX2SetContextState(own);
-        shader_mode();
     } else {
         restore_context();
     }
-    GX2SetColorBuffer(cb, GX2_RENDER_TARGET_0);
-    GX2SetViewport(0, 0, (float)cb->surface.width, (float)cb->surface.height, 0, 1);
-    GX2SetScissor(0, 0, cb->surface.width, cb->surface.height);
+    shader_mode();
+    GX2SetColorBuffer(drc_cb, GX2_RENDER_TARGET_0);
+    GX2SetViewport(0, 0, (float)drc_cb->surface.width, (float)drc_cb->surface.height, 0, 1);
+    GX2SetScissor(0, 0, drc_cb->surface.width, drc_cb->surface.height);
 }
 
-static bool draw_keyboard() {
-    if (!kb_active) return false;
-    swkbd::Request request;
-    std::string value;
-    int row, col;
-    bool shifted, confirm;
-    {
-        std::lock_guard<std::mutex> lock(kb_m);
-        if (!kb_active) return false;
-        request = kb_req;
-        value = kb_visible_text(kb_text, request.password);
-        row = kb_row;
-        col = kb_col;
-        shifted = kb_shift;
-        confirm = swkbd::confirmable(request, kb_text);
+// The TV shows the GamePad's picture: the Wii U's keyboard draws nothing for the TV while the GamePad works it
+static void tv_shows_pad() {
+    static GX2Texture tex;
+    if (tex.surface.image != drc_cb->surface.image || tex.surface.width != drc_cb->surface.width) {
+        tex = {};
+        tex.surface = drc_cb->surface;
+        tex.viewNumMips = tex.viewNumSlices = 1;
+        tex.compMap = surface_comp_map(0);
+        GX2InitTextureRegs(&tex);
     }
-    const u32 w = drc_cb->surface.width, h = drc_cb->surface.height;
-    GX2SetColorBuffer(drc_cb, GX2_RENDER_TARGET_0);
+    GX2Invalidate((GX2InvalidateMode)(GX2_INVALIDATE_MODE_COLOR_BUFFER | GX2_INVALIDATE_MODE_TEXTURE), tex.surface.image, tex.surface.imageSize);
+    GX2SetColorBuffer(tv_cb, GX2_RENDER_TARGET_0);
     cur_color = nullptr;
     begin_blit();
-    GX2SetViewport(0, 0, (float)w, (float)h, 0, 1);
-    GX2SetScissor(0, 0, w, h);
-    GX2SetColorControl(GX2_LOGIC_OP_COPY, 1, FALSE, TRUE);
-    GX2SetBlendControl(GX2_RENDER_TARGET_0, GX2_BLEND_MODE_SRC_ALPHA, GX2_BLEND_MODE_INV_SRC_ALPHA, GX2_BLEND_COMBINE_MODE_ADD, FALSE,
-                       GX2_BLEND_MODE_ONE, GX2_BLEND_MODE_ZERO, GX2_BLEND_COMBINE_MODE_ADD);
-
-    GX2SetPixelTexture(&disk_tex, 0);
+    GX2SetViewport(0, 0, (float)tv_cb->surface.width, (float)tv_cb->surface.height, 0, 1);
+    GX2SetScissor(0, 0, tv_cb->surface.width, tv_cb->surface.height);
+    const float data[16] = {-1, 1, 0, 0, 1, 1, 1, 0, -1, -1, 0, 1, 1, -1, 1, 1};
+    float *q = (float *)ring_alloc(sizeof data, 64);
+    memcpy(q, data, sizeof data);
+    DCFlushRange(q, sizeof data);
+    GX2SetAttribBuffer(0, sizeof data, 16, q);
+    GX2SetPixelTexture(&tex, 0);
     GX2SetPixelSampler(&blit_sampler, 0);
-    const float right = KB_X + KB_COLS * KB_W;
-    const float offset = request.numpad ? KB_NUMPAD_OFFSET : 0;
-    const float bottom = request.numpad ? 289 + offset : 476;
-    const auto paint = [&](float r, float g, float b) { set_blit_colors(r, g, b, 0, 0, 0); };
-    const auto fill = [&](float x0, float y0, float x1, float y1) {
-        draw_rect(w, h, x0, y0, x1, y1, 0.5f, 0.5f, 0.5f, 0.5f);
-    };
-    for (int band = 0; band < 16; ++band) {
-        const float f = band / 15.0f;
-        paint(0.45f - 0.18f * f, 0.59f - 0.20f * f, 0.86f - 0.16f * f);
-        fill(0, 30.0f * band, (float)w, 30.0f * (band + 1));
-    }
-    paint(0.47f, 0.58f, 0.84f);
-    draw_round_rect(w, h, KB_X - 16, 20 + offset, right + 16, bottom, 16);
-    paint(0.11f, 0.17f, 0.35f);
-    draw_round_rect(w, h, KB_X - 13, 23 + offset, right + 13, bottom - 3, 13);
-    paint(0.96f, 0.97f, 1.0f);
-    draw_round_rect(w, h, KB_X + 6, 64 + offset, right - 6, 134 + offset, 10);
-
-    const auto key = [&](float x0, float y0, float x1, bool selected, bool enabled) {
-        if (selected) {
-            paint(0.18f, 0.76f, 1.0f);
-            draw_round_rect(w, h, x0 + 2, y0 + 3, x1 - 2, y0 + KB_H - 3, 9);
-        }
-        if (enabled) paint(0.93f, 0.94f, 0.97f);
-        else paint(0.26f, 0.32f, 0.48f);
-        fill(x0 + 6, y0 + 7, x1 - 6, y0 + KB_H - 7);
-    };
-    const int rows = request.numpad ? 1 : 4;
-    for (int r = 0; r < rows; ++r)
-        for (int c = 0; c < KB_COLS; ++c)
-            key(KB_X + c * KB_W, KB_Y + offset + r * KB_H, KB_X + (c + 1) * KB_W, r == row && c == col, true);
-    const float y4 = KB_Y + offset + (request.numpad ? 1 : 4) * KB_H;
-    const auto action_x = [&](int i) { return KB_X + (request.numpad ? kb_numeric_columns[i - 2] : kb_columns[i]) * KB_W; };
-    const int first_action = request.numpad ? 2 : 0;
-    const bool enabled[5] = {!request.numpad, !request.numpad, !value.empty(), request.can_cancel, confirm};
-    for (int i = first_action; i < 5; ++i)
-        key(action_x(i), y4, action_x(i + 1), row == 4 && kb_special(col) == i, enabled[i]);
-
-    const bool font = ui_font::load();
-    GX2SetPixelTexture(font ? &ui_font::texture() : &font_tex, 0);
-    GX2SetPixelSampler(font ? &blit_sampler : &lut_sampler, 0);
-    const auto pixel_scale = [](float size) { return std::max(1.0f, std::floor(size / 8)); };
-    const auto width = [&](const char *s, float size) { return font ? ui_font::width(s, size) : strlen(s) * 6 * pixel_scale(size); };
-    const auto text = [&](const char *s, float x, float y, float size) {
-        if (!font) {
-            draw_text(w, h, s, x, y + (size - 7 * pixel_scale(size)) / 2, pixel_scale(size));
-            return;
-        }
-        ui_font::Quad glyphs[KB_MAX_GLYPHS];
-        const int count = ui_font::quads(s, size, x, y, glyphs, KB_MAX_GLYPHS);
-        for (int i = 0; i < count; ++i) {
-            const auto &q = glyphs[i];
-            draw_rect(w, h, q.x0, q.y0, q.x1, q.y1, q.u0, q.v0, q.u1, q.v1);
-        }
-    };
-    paint(1, 1, 1);
-    GX2SetScissor((u32)(KB_X + 10), (u32)(30 + offset), (u32)(right - KB_X - 20), 30);
-    const char *hint = request.hint.empty() ? (request.numpad ? "Enter a number" : "Enter text") : request.hint.c_str();
-    text(hint, KB_X + 10, 35 + offset, 23);
-    GX2SetScissor((u32)(KB_X + 18), (u32)(69 + offset), (u32)(right - KB_X - 36), 60);
-    paint(0.08f, 0.12f, 0.25f);
-    text(value.c_str(), std::min(KB_X + 18, right - 22 - width(value.c_str(), 32)), 83 + offset, 32);
-    GX2SetScissor(0, 0, w, h);
-    for (int r = 0; r < rows; ++r)
-        for (int c = 0; c < KB_COLS; ++c) {
-            const char label[2] = {k_kb_rows[shifted][r][c], 0};
-            text(label, KB_X + (c + 0.5f) * KB_W - width(label, 29) / 2, KB_Y + offset + r * KB_H + 16, 29);
-        }
-    const char *actions[5] = {shifted ? "ABC" : "abc", "Space", "Delete", request.cancel.empty() ? "Cancel" : request.cancel.c_str(),
-                              request.ok.empty() ? "OK" : request.ok.c_str()};
-    for (int i = first_action; i < 5; ++i) {
-        const float x0 = action_x(i), x1 = action_x(i + 1);
-        const float size = !request.numpad && (i == 2 || i == 3) ? 16.0f : 21.0f;
-        const float label_width = width(actions[i], size);
-        if (enabled[i]) paint(0.08f, 0.12f, 0.25f);
-        else paint(0.78f, 0.83f, 0.94f);
-        GX2SetScissor((u32)(x0 + 7), (u32)y4, (u32)(x1 - x0 - 14), (u32)KB_H);
-        text(actions[i], std::max(x0 + 7, (x0 + x1 - label_width) / 2), y4 + (KB_H - size) / 2, size);
-    }
-    GX2SetScissor(0, 0, w, h);
-    GX2Invalidate(GX2_INVALIDATE_MODE_COLOR_BUFFER, drc_cb->surface.image, drc_cb->surface.imageSize);
+    GX2DrawEx(GX2_PRIMITIVE_MODE_TRIANGLE_STRIP, 4, 0, 1);
+    GX2Invalidate(GX2_INVALIDATE_MODE_COLOR_BUFFER, tv_cb->surface.image, tv_cb->surface.imageSize);
     state_lost = true;
-    return true;
 }
 
-// ---- the Mii selector the game asks for (mii_select.h), on the GamePad
+// ---- the Mii selector the game asks for (mii_select.h), on the GamePad and the TV
+static u32 ms_clock() { return (u32)OSTicksToMilliseconds(OSGetSystemTime()); }
 static constexpr float MS_X = 28, MS_Y = 66, MS_W = 152, MS_H = 172, MS_GAP = 10;
 static constexpr float MS_FOOTER = 442, MS_L = 28, MS_R = 199, MS_SORT = 512, MS_BACK = 641, MS_CHOOSE = 741;
 static constexpr int MS_COLS = 5, MS_ROWS = 2, MS_PAGE = MS_COLS * MS_ROWS;
+// With the Wii U's own pictures (builder/miipicker.py) the list is laid out as amiibo Settings' Mii picker is, in its 1280x720 and with its
+// layouts' numbers: five cards a row, the corners' buttons, and a button at the left edge.
+static constexpr float MP_UP_Y = 300, MP_DOWN_Y = 414, MP_SIDE_HALF = 52;  // the left edge's two buttons: larger cards, smaller ones
+static constexpr float MP_SORT_Y = 360;                                  // and ours, at the right edge
+// The picker's four sizes of grid (its layout MiiButtonPane): the first card's middle, the steps to the next, and the cards' scale
+struct MsGrid {
+    int cols, rows;
+    float x, y, dx, dy, k;
+};
+static constexpr MsGrid k_ms_grids[] = {{MS_COLS, MS_ROWS, 242, 255.5f, 199, 201, 0.9f}, {7, 3, 211, 212.2f, 143, 145, 0.64f},
+                                        {10, 4, 190, 204.25f, 100, 102, 0.45f}, {12, 5, 178, 184.9f, 84, 86, 0.38f}};
+static constexpr int MS_GRIDS = sizeof k_ms_grids / sizeof k_ms_grids[0], MS_PAGE_MOST = 60;
+static constexpr u32 MS_LEAVE = 420;   // ms the list stays once a Mii is chosen or the player backs out, for its animation
+static std::atomic<bool> ms_pictures;  // the list is drawn with them
+static int ms_grid;                    // the size the player chose last, for the next list too
 static std::mutex ms_m;
 static u32 ms_next_layout;
 static std::atomic<u32> ms_presented_layout;
-static struct {
+struct MiiList {
     std::shared_ptr<const mii_select::Request> request;
     std::shared_ptr<const std::vector<int>> by_name;
     u32 layout = 0;
     int sel = 0;
+    int grid = 0;               // k_ms_grids; the plain look has the first only
+    int bump = 0, bumps = 0;    // the last push past the first page (-1) or the last (1), and how many there were
+    int picked = -2;            // chosen (a row, or -1 for none): the list is leaving
+    u32 picked_at = 0;
     int row(int pos) const { return by_name ? (*by_name)[pos] : pos; }
-    int top() const { return sel / MS_PAGE * MS_PAGE; }
-} ms;
+    int page() const { return k_ms_grids[grid].cols * k_ms_grids[grid].rows; }
+    int top() const { return sel / page() * page(); }
+};
+static MiiList ms;
 
 bool mii_selector_open() {
     std::lock_guard<std::mutex> lock(ms_m);
     return !!ms.request;
+}
+
+// (with ms_m) what the buttons and the touch do to the open list: a row chosen, -1 for none, or -2 for nothing yet
+static int ms_work(const mii_select::Request &request, u32 pressed, bool touch_began, u16 x, u16 y) {
+    const int n = (int)request.entries.size();
+    const bool layout_visible = ms.layout == ms_presented_layout.load();
+    const bool pictures = ms_pictures.load();
+    if (touch_began && pictures) {
+        const float px = x * 1.5f, py = y * 1.5f;  // the GamePad's pixels as the layout's
+        const auto corner = [&](float from_side) {  // a quarter of an ellipse
+            const float ex = (from_side + 56) / 240, ey = (720 - py) / 180;
+            return ex * ex + ey * ey < 1;
+        };
+        const auto side = [&](float from_side, float middle) { return from_side < 120 && std::abs(py - middle) < MP_SIDE_HALF; };
+        const MsGrid &g = k_ms_grids[ms.grid];
+        if (corner(px)) pressed |= VPAD_BUTTON_B;
+        else if (corner(1280 - px)) pressed |= layout_visible ? VPAD_BUTTON_A : 0;
+        else if (side(px, MP_UP_Y)) pressed |= VPAD_BUTTON_ZL;
+        else if (side(px, MP_DOWN_Y)) pressed |= VPAD_BUTTON_ZR;
+        else if (side(1280 - px, MP_SORT_Y)) pressed |= VPAD_BUTTON_Y;
+        else if (px > 540 && px < 740 && py < 119) pressed |= VPAD_BUTTON_L;
+        else if (px > 540 && px < 740 && py > 601) pressed |= VPAD_BUTTON_R;
+        else if (layout_visible)
+            for (int i = 0; i < std::min(ms.page(), n - ms.top()); ++i)
+                if (std::abs(px - (g.x + i % g.cols * g.dx)) < 100 * g.k && std::abs(py - (g.y + i / g.cols * g.dy)) < 100 * g.k) {
+                    ms.sel = ms.top() + i;
+                    return ms.row(ms.sel);
+                }
+    }
+    if (touch_began && !pictures && layout_visible && x >= MS_X && y >= MS_Y && y < MS_FOOTER) {
+        const float dx = x - MS_X, dy = y - MS_Y;
+        const int col = (int)(dx / (MS_W + MS_GAP)), row = (int)(dy / (MS_H + MS_GAP));
+        const int pos = ms.top() + row * MS_COLS + col;
+        if (col < MS_COLS && row < MS_ROWS && pos < n &&
+            dx - col * (MS_W + MS_GAP) < MS_W && dy - row * (MS_H + MS_GAP) < MS_H)
+            return ms.row(pos);
+    }
+    if (touch_began && !pictures && y >= MS_FOOTER && y < 480) {
+        if (x >= MS_L && x < MS_L + 36) pressed |= VPAD_BUTTON_L;
+        if (x >= MS_R && x < MS_R + 36) pressed |= VPAD_BUTTON_R;
+        if (x >= MS_SORT && x < MS_BACK) pressed |= VPAD_BUTTON_Y;
+        if (x >= MS_BACK && x < MS_CHOOSE) pressed |= VPAD_BUTTON_B;
+        if (layout_visible && x >= MS_CHOOSE && x < 828) pressed |= VPAD_BUTTON_A;
+    }
+    // the game takes none of the Miis there are: the list says so until the player leaves it
+    if (!n) return pressed & (VPAD_BUTTON_A | VPAD_BUTTON_B) ? -1 : -2;
+    const auto old_order = ms.by_name;
+    const int old_top = ms.top(), old_grid = ms.grid;
+    if ((pressed & VPAD_BUTTON_Y) && n > 1) {
+        const int row = ms.row(ms.sel);
+        if (ms.by_name) {
+            ms.by_name.reset();
+            ms.sel = row;
+        } else {
+            auto sorted = std::make_shared<std::vector<int>>(n);
+            for (int i = 0; i < n; ++i) (*sorted)[i] = i;
+            std::stable_sort(sorted->begin(), sorted->end(), [&](int a, int b) {
+                return request.entries[a].name < request.entries[b].name;
+            });
+            ms.sel = (int)(std::find(sorted->begin(), sorted->end(), row) - sorted->begin());
+            ms.by_name = std::move(sorted);
+        }
+    }
+    if (pictures) ms.grid = ms_grid = std::clamp(ms.grid + !!(pressed & VPAD_BUTTON_ZR) - !!(pressed & VPAD_BUTTON_ZL), 0, MS_GRIDS - 1);
+    const int cols = k_ms_grids[ms.grid].cols, page = ms.page(), last_page = (n - 1) / page;
+    const int dx = !!(pressed & VPAD_BUTTON_RIGHT) - !!(pressed & VPAD_BUTTON_LEFT);
+    const int dy = !!(pressed & VPAD_BUTTON_DOWN) - !!(pressed & VPAD_BUTTON_UP);
+    const int pos = ms.sel % page;
+    const int rows = (std::min(page, n - ms.top()) - 1) / cols + 1;
+    const int row = std::clamp(pos / cols + dy, 0, rows - 1);
+    const int col = std::clamp(pos % cols + dx, 0, cols - 1);
+    ms.sel = std::min(ms.top() + row * cols + col, n - 1);
+    int turn = !!(pressed & VPAD_BUTTON_R) - !!(pressed & VPAD_BUTTON_L), place = ms.sel % page;
+    if (pictures && !turn && dy && pos / cols + dy != row) turn = dy, place = col + (dy < 0 ? page - cols : 0);  // past the page, as its arrows say
+    const int next_page = ms.sel / page + turn;
+    if (next_page >= 0 && next_page <= last_page) ms.sel = std::min(next_page * page + place, n - 1);
+    else ms.bump = turn, ms.bumps++;
+    if (old_top != ms.top() || old_order != ms.by_name || old_grid != ms.grid) ms.layout = ++ms_next_layout;
+    if (pressed & VPAD_BUTTON_A) return ms.row(ms.sel);
+    return (pressed & VPAD_BUTTON_B) && request.can_cancel ? -1 : -2;
 }
 
 void mii_selector_input(u32 pressed, bool touch_began, u16 x, u16 y) {
@@ -7177,96 +7145,553 @@ void mii_selector_input(u32 pressed, bool touch_began, u16 x, u16 y) {
         std::lock_guard<std::mutex> lock(ms_m);
         if (request != ms.request) {
             ms = {};
-            if (request && !request->entries.empty()) {
+            if (request) {
                 ms.request = request;
                 ms.layout = ++ms_next_layout;
-                ms.sel = std::clamp(request->initial, 0, (int)request->entries.size() - 1);
+                ms.sel = std::clamp(request->initial, 0, std::max(0, (int)request->entries.size() - 1));
+                ms.grid = ms_grid;
             }
             return;
         }
         if (!request) return;
-        const int n = (int)request->entries.size();
-        const bool layout_visible = ms.layout == ms_presented_layout.load();
-        if (touch_began && layout_visible && x >= MS_X && y >= MS_Y && y < MS_FOOTER) {
-            const float dx = x - MS_X, dy = y - MS_Y;
-            const int col = (int)(dx / (MS_W + MS_GAP)), row = (int)(dy / (MS_H + MS_GAP));
-            const int pos = ms.top() + row * MS_COLS + col;
-            if (col < MS_COLS && row < MS_ROWS && pos < n &&
-                dx - col * (MS_W + MS_GAP) < MS_W && dy - row * (MS_H + MS_GAP) < MS_H)
-                pick = ms.row(pos);
-        }
-        if (touch_began && y >= MS_FOOTER && y < 480) {
-            if (x >= MS_L && x < MS_L + 36) pressed |= VPAD_BUTTON_L;
-            if (x >= MS_R && x < MS_R + 36) pressed |= VPAD_BUTTON_R;
-            if (x >= MS_SORT && x < MS_BACK) pressed |= VPAD_BUTTON_Y;
-            if (x >= MS_BACK && x < MS_CHOOSE) pressed |= VPAD_BUTTON_B;
-            if (layout_visible && x >= MS_CHOOSE && x < 828) pressed |= VPAD_BUTTON_A;
-        }
-        if (pick == -2) {
-            const auto old_order = ms.by_name;
-            const int top = ms.top();
-            if ((pressed & VPAD_BUTTON_Y) && n > 1) {
-                const int row = ms.row(ms.sel);
-                if (ms.by_name) {
-                    ms.by_name.reset();
-                    ms.sel = row;
-                } else {
-                    auto sorted = std::make_shared<std::vector<int>>(n);
-                    for (int i = 0; i < n; ++i) (*sorted)[i] = i;
-                    std::stable_sort(sorted->begin(), sorted->end(), [&](int a, int b) {
-                        return request->entries[a].name < request->entries[b].name;
-                    });
-                    ms.sel = (int)(std::find(sorted->begin(), sorted->end(), row) - sorted->begin());
-                    ms.by_name = std::move(sorted);
-                }
+        if (ms.picked != -2) {  // the game has its answer once the list has gone
+            if (ms_clock() - ms.picked_at < MS_LEAVE) return;
+            pick = ms.picked;
+        } else {
+            pick = ms_work(*request, pressed, touch_began, x, y);
+            if (pick != -2 && ms_pictures.load()) {
+                ms.picked = pick;
+                ms.picked_at = ms_clock();
+                return;
             }
-            const int dx = !!(pressed & VPAD_BUTTON_RIGHT) - !!(pressed & VPAD_BUTTON_LEFT);
-            const int dy = !!(pressed & VPAD_BUTTON_DOWN) - !!(pressed & VPAD_BUTTON_UP);
-            const int pos = ms.sel % MS_PAGE;
-            const int rows = (std::min(MS_PAGE, n - ms.top()) - 1) / MS_COLS + 1;
-            const int row = std::clamp(pos / MS_COLS + dy, 0, rows - 1);
-            const int col = std::clamp(pos % MS_COLS + dx, 0, MS_COLS - 1);
-            ms.sel = std::min(ms.top() + row * MS_COLS + col, n - 1);
-            const int page = !!(pressed & VPAD_BUTTON_R) - !!(pressed & VPAD_BUTTON_L);
-            const int next_page = std::clamp(ms.sel / MS_PAGE + page, 0, (n - 1) / MS_PAGE);
-            ms.sel = std::min(next_page * MS_PAGE + ms.sel % MS_PAGE, n - 1);
-            if (top != ms.top() || old_order != ms.by_name) ms.layout = ++ms_next_layout;
-            if (pressed & VPAD_BUTTON_A) pick = ms.row(ms.sel);
-            else if ((pressed & VPAD_BUTTON_B) && request->can_cancel) pick = -1;
         }
         if (pick != -2) ms = {};
     }
     if (pick != -2) mii_select::finish(*request, pick);
 }
 
-static bool draw_mii_selector(u32 &layout) {
-    const auto view = [] {
-        std::lock_guard<std::mutex> lock(ms_m);
-        return ms;
-    }();
-    if (!view.request) return false;
-    layout = view.layout;
-    const auto &request = *view.request;
-    const u32 w = drc_cb->surface.width, h = drc_cb->surface.height;
-    const int n = (int)request.entries.size(), top = view.top(), count = std::min(MS_PAGE, n - top);
-    std::array<const char *, MS_PAGE + 1> labels{};
-    labels[0] = request.title.empty() ? "Choose a Mii" : request.title.c_str();
-    for (int i = 0; i < count; ++i) {
-        const auto &name = request.entries[view.row(top + i)].name;
-        labels[1 + i] = name.empty() ? "Unnamed Mii" : name.c_str();
+// a rectangle as draw_rect's, turned about a point with the card it belongs to
+struct MsTurn {
+    float x = 0, y = 0, c = 1, s = 0;
+    bool on() const { return s != 0; }
+};
+static MsTurn ms_turn;
+static void ms_rect(u32 w, u32 h, float x0, float y0, float x1, float y1, float u0, float v0, float u1, float v1) {
+    if (!ms_turn.on()) return draw_rect(w, h, x0, y0, x1, y1, u0, v0, u1, v1);
+    const float px[4] = {x0, x1, x0, x1}, py[4] = {y0, y0, y1, y1}, u[4] = {u0, u1, u0, u1}, v[4] = {v0, v0, v1, v1};
+    float data[16];
+    for (int i = 0; i < 4; i++) {
+        const float dx = px[i] - ms_turn.x, dy = py[i] - ms_turn.y;
+        data[i * 4] = (ms_turn.x + dx * ms_turn.c + dy * ms_turn.s) / w * 2 - 1;
+        data[i * 4 + 1] = 1 - (ms_turn.y - dx * ms_turn.s + dy * ms_turn.c) / h * 2;
+        data[i * 4 + 2] = u[i];
+        data[i * 4 + 3] = v[i];
     }
-#ifdef RECOMP_FFL_TRIAL
-    std::array<const mii_select::Request::Entry *, MS_PAGE> entries;
-    for (int i = 0; i < count; ++i) entries[i] = &request.entries[view.row(top + i)];
-    if (mii_face::prepare(view.layout, entries.data(), count)) restore_context();
-#endif
-    const bool font = ui_font::load();
-    if (font) ui_font::prepare(labels.data(), count + 1);
-    GX2SetColorBuffer(drc_cb, GX2_RENDER_TARGET_0);
+    float *q = (float *)ring_alloc(sizeof data, 64);
+    memcpy(q, data, sizeof data);
+    DCFlushRange(q, sizeof data);
+    GX2SetAttribBuffer(0, sizeof data, 16, q);
+    GX2DrawEx(GX2_PRIMITIVE_MODE_TRIANGLE_STRIP, 4, 0, 1);
+}
+
+// the list's words, on a buffer laid out as w x h: the console's font, or without it the menu's small one
+struct MsText {
+    u32 w, h;
+    bool font;
+    static float pixel_scale(float size) { return std::max(1.0f, size / 12); }
+    float width(const char *s, float size) const {
+        if (font) return ui_font::width(s, size);
+        int glyphs = 0;
+        for (; *s; ++s) glyphs += ((u8)*s & 0xC0) != 0x80;
+        return glyphs * 6 * pixel_scale(size);
+    }
+    void draw(const char *s, float x, float y, float size) const {
+        if (!font) {
+            std::string ascii;
+            for (; *s; ++s) {
+                const u8 c = (u8)*s;
+                if (c < 0x80) ascii += *s;
+                else if (c >= 0xC0) ascii += '?';
+            }
+            const float scale = pixel_scale(size);
+            draw_text(w, h, ascii.c_str(), x, y + (size - 7 * scale) / 2, scale);
+            return;
+        }
+        ui_font::Quad q[64];
+        const int count = ui_font::quads(s, size, x, y, q, 64);
+        for (int i = 0; i < count; ++i)
+            ms_rect(w, h, q[i].x0, q[i].y0, q[i].x1, q[i].y1, q[i].u0, q[i].v0, q[i].u1, q[i].v1);
+    }
+    void centered(const char *s, float x, float y, float size) const { draw(s, x - width(s, size) / 2, y, size); }
+};
+
+// ---- the list with the pictures of amiibo Settings' Mii picker, from the player's own copy: made in the game from the console's amiibo
+// Settings and kept on the SD card (mii_picker_pack.cpp), or packed by the Builder into content/miipicker (builder/miipicker.py), their
+// layers put together. In memory only while the list is open.
+enum MsPicture { MP_BG, MP_CARD, MP_CARD_ON, MP_HEAD, MP_CROWN_ME, MP_CROWN_ACCOUNT, MP_CROWN_FAVOURITE, MP_ARROW_UP, MP_ARROW_DOWN, MP_CORNER,
+                 MP_BACK, MP_NEXT, MP_KEY_A, MP_KEY_B, MP_SIDE, MP_SIDE_OFF, MP_LARGER, MP_SMALLER, MP_BALLOON, MP_BALLOON_TIP, MP_FRAME, MP_GLOW,
+                 MP_HALF,  // the cards' own at half their size, MP_CARD to MP_CROWN_FAVOURITE, for where they're drawn small
+                 MP_COUNT = MP_HALF + 6 };
+static const char *const k_ms_pictures[MP_COUNT] = {"bg", "card", "card_on", "head", "crown_me", "crown_account", "crown_favourite", "arrow_up",
+    "arrow_down", "corner", "back", "next", "key_a", "key_b", "side", "side_off", "larger", "smaller", "balloon", "balloon_tip", "frame", "glow",
+    "card_half", "card_on_half", "head_half", "crown_me_half", "crown_account_half", "crown_favourite_half"};
+static GX2Texture ms_tex[MP_COUNT], ms_face[13];  // the faces by their account's number
+static bool ms_face_tried[13];
+static std::vector<mii_accounts::Account> ms_accounts;
+
+// the other Miis' heads, by their row: the shown page's and those next to it, as mii_heads draws them
+struct MsHead {
+    GX2Texture tex{};
+    int side = 0;     // the picture's, 0 while there's none
+    bool none = false;  // it couldn't be drawn
+    OSTime made = 0;
+};
+static std::vector<MsHead> ms_heads;
+static MiiList ms_heads_of;  // the view they were last asked for
+
+static void ms_free_pictures() {
+    mii_heads::close();
+    for (MsHead &h : ms_heads) free(h.tex.surface.image);
+    ms_heads.clear();
+    ms_heads_of = {};
+    for (GX2Texture &t : ms_tex) free(t.surface.image), t = {};
+    for (GX2Texture &t : ms_face) free(t.surface.image), t = {};
+    memset(ms_face_tried, 0, sizeof ms_face_tried);
+}
+
+static const mii_accounts::Account *ms_account(const mii_select::Request::Entry &entry) {
+    for (const auto &a : ms_accounts)
+        if (!memcmp(&entry.store_data[0x0C], a.mii_id, sizeof a.mii_id)) return &a;
+    return nullptr;
+}
+
+// Asks for the heads a view needs, and makes pictures of those that are done. old: pictures to be freed once nothing draws them
+static void ms_load_heads(const MiiList &view, std::vector<void *> &linear, std::vector<void *> &old) {
+    const auto &entries = view.request->entries;
+    const int n = (int)entries.size();
+    if (view.request != ms_heads_of.request) {
+        mii_heads::close();
+        for (MsHead &h : ms_heads)
+            if (h.tex.surface.image) old.push_back(h.tex.surface.image);
+        ms_heads.assign(n, {});
+    }
+    if (view.request != ms_heads_of.request || view.by_name != ms_heads_of.by_name || view.grid != ms_heads_of.grid || view.top() != ms_heads_of.top()) {
+        ms_heads_of = view;
+        const int side = std::min(((int)(k_ms_grids[view.grid].k * 200 * 1.25f) + 15) & ~15, 192);
+        const int page = view.page(), first = std::max(view.top() - page, 0), last = std::min(view.top() + 2 * page, n);
+        std::vector<mii_heads::Want> want;
+        std::vector<bool> near(n);
+        const auto ask = [&](int from, int to) {
+            for (int i = std::max(from, 0); i < std::min(to, n); i++) {
+                const int row = view.row(i);
+                near[row] = true;
+                const auto *account = ms_account(entries[row]);
+                if ((account && ms_face[account->slot].surface.image) || ms_heads[row].none || ms_heads[row].side >= side) continue;
+                want.push_back({row, side, entries[row].store_data});
+            }
+        };
+        ask(view.top(), view.top() + page);
+        ask(view.top() + page, last);
+        ask(first, view.top());
+        for (int i = 0; i < n; i++)
+            if (!near[i] && ms_heads[i].tex.surface.image) {
+                old.push_back(ms_heads[i].tex.surface.image);
+                ms_heads[i] = {};
+            }
+        mii_heads::want(std::move(want));
+    }
+    mii_heads::Head head;
+    for (int i = 0; i < 3 && mii_heads::take(head); i++) {  // a few a picture, so the list stays smooth
+        if (head.row < 0 || head.row >= n) continue;
+        MsHead &h = ms_heads[head.row];
+        if (h.side >= head.side) continue;
+        GX2Texture made{};
+        if (head.tex.empty() || !vc_texture(head.tex, made, linear)) {
+            h.none = !h.side;
+            continue;
+        }
+        if (h.tex.surface.image) old.push_back(h.tex.surface.image);
+        else h.made = OSGetSystemTime();
+        h.tex = made;
+        h.side = head.side;
+        // (one that was asked for before the player went on is dropped when the next page is asked for)
+    }
+}
+
+// (GPU thread) the pictures, as the list opens, and the faces of the accounts whose Miis the page shows; gone again once it has closed
+static void ms_load_pictures(const MiiList *view) {
+    static bool none, told;
+    if (!view) {
+        if (!ms_pictures.load()) return;
+        draw_done();
+        ms_pictures = false;
+        ms_free_pictures();
+        return;
+    }
+    if (none) return;
+    const OSTime t0 = OSGetSystemTime();
+    std::vector<void *> linear;
+    bool ok = true;
+    const bool opening = !ms_pictures.load();
+    if (opening) {
+        // the Builder's (from amiibo Settings on the PC) where the title has them, else those made from this console's amiibo Settings
+        static int from = -1;  // 0 the title's, 1 the SD card's
+        if (from < 0) {
+            wiiu::romfs_begin();
+            from = read_whole("fs:/vol/content/miipicker/bg.tex", 0).empty() ? 1 : 0;
+            wiiu::romfs_end();
+            if (from && !mii_picker_pack::ready()) none = true;
+            if (none) return;
+        }
+        if (from) wiiu::fs_begin(0xC014);
+        else wiiu::romfs_begin();
+        for (int i = 0; i < MP_COUNT && ok; i++) {
+            const std::string path = std::string(from ? mii_picker_pack::folder : "fs:/vol/content/miipicker") + "/" + k_ms_pictures[i] + ".tex";
+            ok = vc_texture(read_whole(path.c_str(), 0), ms_tex[i], linear);
+            if (!ok) LOG("[mii] %s couldn't be made a picture: the list keeps its plain look\n", k_ms_pictures[i]);
+        }
+        if (from) wiiu::fs_end();
+        else wiiu::romfs_end();
+        if (ok) ms_accounts = mii_accounts::all();
+    }
+    const int top = view->top(), count = std::min(view->page(), (int)view->request->entries.size() - top);
+    for (int i = 0; i < count && ok; i++)
+        for (const auto &a : ms_accounts) {
+            if (memcmp(&view->request->entries[view->row(top + i)].store_data[0x0C], a.mii_id, sizeof a.mii_id) || ms_face_tried[a.slot]) continue;
+            ms_face_tried[a.slot] = true;
+            const bool made = vc_texture(mii_accounts::face(a.slot), ms_face[a.slot], linear);
+            LOG("[mii] account %u's face: %s\n", a.slot, made ? "shown" : "none from the console");
+        }
+    std::vector<void *> old;
+    if (ok) ms_load_heads(*view, linear, old);
+    if (!linear.empty() || !old.empty()) {  // the copies done, the linear rows go
+        restore_context();
+        state_lost = true;
+        draw_done();
+        for (void *p : linear) free(p);
+        for (void *p : old) free(p);
+    }
+    if (!ok) {
+        none = true;
+        ms_free_pictures();
+        return;
+    }
+    if (opening) {
+        ms_pictures = true;
+        if (!told) told = true, LOG("[mii] the list with the Wii U's own pictures, %u accounts, made in %u ms\n", (u32)ms_accounts.size(),
+                                    (u32)OSTicksToMilliseconds(OSGetSystemTime() - t0));
+    }
+}
+
+// The picker's animations, as amiibo Settings' layouts have them: values at frames (60 a second) with their slopes between
+struct MsKey {
+    float at, value, slope;
+};
+template <size_t N>
+static float ms_curve(const MsKey (&k)[N], float frame) {
+    if (frame <= k[0].at) return k[0].value;
+    for (size_t i = 1; i < N; i++) {
+        if (frame >= k[i].at) continue;
+        const float d = k[i].at - k[i - 1].at, t = (frame - k[i - 1].at) / d, t2 = t * t, t3 = t2 * t;
+        return k[i - 1].value * (2 * t3 - 3 * t2 + 1) + k[i].value * (3 * t2 - 2 * t3) +
+               d * (k[i - 1].slope * (t3 - 2 * t2 + t) + k[i].slope * (t3 - t2));
+    }
+    return k[N - 1].value;
+}
+static float ms_ramp(float frame, float frames) { return std::clamp(frame / frames, 0.0f, 1.0f); }
+static constexpr MsKey k_ms_card_chosen[] = {{0, 1, 0}, {5, 1, 0.02f}, {10, 1.1f, 0}}, k_ms_card_pressed[] = {{0, 10, 0}, {9, 0, -1.111f}},
+                       k_ms_face_hop[] = {{0, 0, 0}, {2, 0.02f, -0.0167f}, {6, -0.1f, -0.0025f}, {10, 0, 0}},
+                       k_ms_limit[] = {{0, 0, 3}, {4, 12, 0}, {11, -6, 0}, {16, 3, 0}, {19, 0, 0}},
+                       k_ms_frame_in[] = {{0, 1, 0.0178f}, {3, 1.0534f, 0}, {4, 1, 0}}, k_ms_frame_out[] = {{0, 1, 0.0091f}, {8, 1.0731f, 0}},
+                       k_ms_corner_in[] = {{0, 140, -15}, {10, -10, 0}, {20, 0, 0}}, k_ms_corner_out[] = {{0, 0, 0}, {10, -10, 0}, {20, 140, 15}},
+                       k_ms_corner_press[] = {{0, 1.1f, 0}, {3, 0.97f, 0}, {6, 1, 0}}, k_ms_arrow_press[] = {{0, 1.2f, -0.0575f}, {4, 0.97f, 0}, {8, 1, 0}},
+                       k_ms_side_in[] = {{0, 126, 0}, {10, -5, -8.4f}, {15, 0, 0}}, k_ms_side_out[] = {{0, 0, 0}, {5, -5, 0}, {15, 126, 0}},
+                       k_ms_side_press[] = {{0, -20, 0}, {3, 2, 0}, {6, 0, 0}};
+static constexpr float MS_SLIDE = 14;  // frames a page takes to make way for another
+
+// (GPU thread) what the list did and when, told from how it was at the picture before
+static struct MsShow {
+    MiiList now, was;  // was: the page sliding away
+    OSTime opened = 0, laid = 0, slid = 0, moved = 0, bumped = 0, left = 0, seen = 0, pressed[3] = {};  // pressed: larger, smaller, Sort
+    int way = 0, gone = -1;  // the slide's way, and the card the frame left
+    float arrow[2] = {0.35f, 0.35f};
+    static float since(OSTime t) { return t ? OSTicksToMicroseconds(OSGetSystemTime() - t) * 0.00006f : 1e6f; }
+    bool sliding() const { return since(slid) < MS_SLIDE; }
+    void follow(const MiiList &view) {
+        const OSTime t = OSGetSystemTime();
+        if (view.request != now.request) {
+            *this = {};
+            opened = laid = moved = t;
+        } else {
+            if (view.grid != now.grid) pressed[view.grid > now.grid] = t;
+            if (view.by_name != now.by_name) pressed[2] = t;
+            const bool anew = view.grid != now.grid || view.by_name != now.by_name;
+            if (anew) {
+                laid = moved = t;
+                slid = 0;
+                gone = -1;
+            } else if (view.top() != now.top()) {
+                was = now;
+                way = view.top() > now.top() ? 1 : -1;
+                slid = moved = t;
+                gone = -1;
+            } else if (view.sel != now.sel) {
+                gone = now.sel - now.top();
+                moved = t;
+            }
+            if (view.bumps != now.bumps) bumped = t;
+            if (view.picked != -2 && now.picked == -2) left = t;
+        }
+        const int n = (int)view.request->entries.size();
+        const float step = std::min(1.0f, since(seen) / 10) * 0.65f;  // an arrow goes faint, or comes back, in 10 frames
+        for (int i = 0; i < 2; i++) {
+            const float to = (i ? view.top() + view.page() < n : view.top() > 0) ? 1.0f : 0.35f;
+            arrow[i] = std::clamp(to, arrow[i] - step, arrow[i] + step);
+        }
+        seen = t;
+        now = view;
+    }
+} ms_show;
+
+static void draw_mii_pictures_on(GX2ColorBuffer *cb, const MiiList &view, const char *const *labels, bool font) {
+    const u32 w = 1280, h = 720;
+    const float kx = cb->surface.width / (float)w, ky = cb->surface.height / (float)h;
+    const auto clip = [&](float x, float y, float wide, float tall) {  // the part of it that is on the buffer
+        const float x0 = std::clamp(x, 0.0f, (float)w), y0 = std::clamp(y, 0.0f, (float)h);
+        const float x1 = std::clamp(x + wide, x0, (float)w), y1 = std::clamp(y + tall, y0, (float)h);
+        GX2SetScissor((u32)(x0 * kx), (u32)(y0 * ky), (u32)((x1 - x0) * kx), (u32)((y1 - y0) * ky));
+    };
+    const auto &request = *view.request;
+    const MsShow &show = ms_show;
+    const MsGrid &grid = k_ms_grids[view.grid];
+    const int n = (int)request.entries.size(), page = view.page(), top = view.top(), pages = std::max(0, n - 1) / page + 1, at = view.sel - top;
+    const bool leaving = view.picked != -2;
+    const float open = show.since(show.opened), left = show.since(show.left);
+    const float there = ms_ramp(open, 20) * (leaving ? 1 - ms_ramp(left, 20) : 1);  // what only fades in and out
+    GX2SetColorBuffer(cb, GX2_RENDER_TARGET_0);
     cur_color = nullptr;
     begin_blit();
-    GX2SetViewport(0, 0, (float)w, (float)h, 0, 1);
-    GX2SetScissor(0, 0, w, h);
+    GX2SetViewport(0, 0, (float)cb->surface.width, (float)cb->surface.height, 0, 1);
+    clip(0, 0, w, h);
+    GX2SetColorControl(GX2_LOGIC_OP_COPY, 1, FALSE, TRUE);
+    GX2SetBlendControl(GX2_RENDER_TARGET_0, GX2_BLEND_MODE_SRC_ALPHA, GX2_BLEND_MODE_INV_SRC_ALPHA, GX2_BLEND_COMBINE_MODE_ADD, FALSE,
+                       GX2_BLEND_MODE_ONE, GX2_BLEND_MODE_ZERO, GX2_BLEND_COMBINE_MODE_ADD);
+    GX2SetPixelSampler(&blit_sampler, 0);
+    const auto shade = [](float v, float a = 1) { set_blit_tint(v, v, v, a); };
+    const auto put = [&](const GX2Texture &t, float x0, float y0, float x1, float y1, float u0 = 0, float v0 = 0, float u1 = 1, float v1 = 1) {
+        GX2SetPixelTexture(&t, 0);
+        ms_rect(w, h, x0, y0, x1, y1, u0, v0, u1, v1);
+    };
+    const auto middle = [&](const GX2Texture &t, float x, float y, float wide, float tall) { put(t, x - wide / 2, y - tall / 2, x + wide / 2, y + tall / 2); };
+    const MsText type{w, h, font};
+    const auto words = [&] {
+        GX2SetPixelTexture(font ? &ui_font::texture() : &font_tex, 0);
+        GX2SetPixelSampler(font ? &blit_sampler : &lut_sampler, 0);
+    };
+    const auto pictures = [&] { GX2SetPixelSampler(&blit_sampler, 0); };
+    const auto fitted = [&](const char *t, float size, float wide, float least) {
+        return std::clamp(size * wide / std::max(1.0f, type.width(t, size)), least, size);
+    };
+    shade(1);
+    put(ms_tex[MP_BG], 0, 0, w, h);
+    if (pages > 1)  // faint where there is no page that way
+        for (int i = 0; i < 2; i++) {
+            const bool turned = show.sliding() && show.way == (i ? 1 : -1);
+            const float k = turned ? ms_curve(k_ms_arrow_press, show.since(show.slid)) : 1;
+            shade(1, show.arrow[i] * there);
+            middle(ms_tex[i ? MP_ARROW_DOWN : MP_ARROW_UP], 640, i ? 654 : 66, 212 * k, 106 * k);
+        }
+
+    // a card of a page: lift moves the page, alpha fades it
+    const auto card = [&](const MiiList &list, const char *name, int i, bool on, float lift, float alpha) {
+        const MsGrid &g = k_ms_grids[list.grid];
+        const auto &entry = request.entries[list.row(list.top() + i)];
+        const bool chosen = on && view.picked >= 0;
+        float k = g.k, x = g.x + i % g.cols * g.dx, y = g.y + i / g.cols * g.dy + lift;
+        ms_turn = {};
+        if (chosen) {
+            k *= ms_curve(k_ms_card_chosen, left);
+            y += ms_curve(k_ms_card_pressed, left) * g.k;
+        } else if (on && show.since(show.bumped) < 19) {  // no page further: it shakes
+            const float angle = ms_curve(k_ms_limit, show.since(show.bumped)) * -view.bump * 3.14159265f / 180;
+            ms_turn = {x, y, std::cos(angle), std::sin(angle)};
+        }
+        const auto art = [&](int picture) -> const GX2Texture & {  // the half-size one where it's drawn at less than that
+            return ms_tex[k * kx < 0.5f ? MP_HALF + picture - MP_CARD : picture];
+        };
+        const float laid = show.since(show.laid) - i * 0.5f;  // one after another
+        const float seen = alpha * ms_ramp(laid, 6), hop = ms_curve(k_ms_face_hop, laid);
+        pictures();
+        shade(1, alpha);
+        middle(art(chosen ? MP_CARD_ON : MP_CARD), x, y, 220 * k, 220 * k);
+        const mii_accounts::Account *account = ms_account(entry);
+        const MsHead &head = ms_heads[list.row(list.top() + i)];
+        if (account && ms_face[account->slot].surface.image) {
+            shade(1, seen);
+            put(ms_face[account->slot], x - 100 * k, y - 100 * k, x + 100 * k, y + 100 * k, 0, hop, 1, 1 + hop);
+        } else if (head.side) {
+            shade(1, seen * ms_ramp(show.since(head.made), 8));
+            put(head.tex, x - 100 * k, y - 100 * k, x + 100 * k, y + 100 * k, 0, hop, 1, 1 + hop);
+        } else if (head.none) {  // no picture of this one: a head's shape, and its name under it
+            const float want = std::max(27 * k, 15.0f), band = std::max(40 * k, want * 1.3f), bottom = y + 94 * k, side = 188 * k - band;
+            if (chosen) set_blit_tint(0.45f, 0.66f, 0.80f, seen);
+            else shade(0.80f, seen);
+            put(art(MP_HEAD), x - side / 2, bottom - band - side, x + side / 2, bottom - band, 0, hop, 1, 1 + hop);
+            const float wide = 182 * k, size = fitted(name, want, wide, std::min(want, 12.0f));
+            if (chosen) set_blit_tint(0.50f, 0.76f, 0.92f, alpha);
+            else shade(0.90f, alpha);
+            GX2SetPixelTexture(&disk_tex, 0);
+            ms_rect(w, h, x - 95 * k, bottom - band, x + 95 * k, bottom, 0.5f, 0.5f, 0.5f, 0.5f);
+            if (!ms_turn.on()) clip(x - wide / 2, bottom - band, wide, band);
+            shade(0.2f, alpha);
+            words();
+            type.centered(name, x, bottom - band / 2 - size * 0.6f, size);
+            pictures();
+            clip(0, 0, w, h);
+        }
+        const bool favourite = entry.store_data[0x19] & 0x40;
+        shade(1, alpha);
+        if (account || favourite)
+            middle(art(!account ? MP_CROWN_FAVOURITE : account->current ? MP_CROWN_ME : MP_CROWN_ACCOUNT), x + 65 * k, y - 80 * k, 100 * k, 100 * k);
+    };
+    // the frame about a card: four corners that breathe, and their glow
+    const auto frame = [&](int i, float lift, float scale, float alpha) {
+        const float x = grid.x + i % grid.cols * grid.dx, y = grid.y + i / grid.cols * grid.dy + lift, k = grid.k * scale;
+        const float beat = std::fmod(open, 80.0f), t = beat < 50 ? beat / 50 : (80 - beat) / 30, out = t * t * (3 - 2 * t);
+        pictures();
+        shade(1, alpha);
+        const struct {
+            int picture;
+            float inset, size;
+        } layers[] = {{MP_GLOW, 71 * (0.3f - 0.0657f - 0.1137f * out) / 1.6f, 71 / 1.6f}, {MP_FRAME, 68 * (0.6f - 0.02f - 0.1f * out) / 2.2f, 68 / 2.2f}};
+        for (const auto &l : layers)
+            for (int c = 0; c < 4; c++) {
+                const float sx = (c & 1 ? 1 : -1) * k, sy = (c & 2 ? 1 : -1) * k, o = 128 - l.inset;
+                put(ms_tex[l.picture], x + sx * o, y + sy * o, x + sx * (o - l.size), y + sy * (o - l.size));
+            }
+    };
+    float lift = 0, fresh = 1;
+    if (show.sliding()) {
+        const float t = show.since(show.slid) / MS_SLIDE, gone = t * t * (3 - 2 * t);
+        const int count = std::min(show.was.page(), n - show.was.top());
+        for (int i = 0; i < count; ++i) card(show.was, labels[1 + MS_PAGE_MOST + i], i, false, -show.way * gone * 420, 1 - gone);
+        fresh = gone;
+        lift = show.way * (1 - gone) * 420;
+    }
+    const int count = std::min(page, n - top);
+    for (int i = 0; i < count; ++i)
+        if (i != at) card(view, labels[1 + i], i, false, lift, fresh);
+    const float moved = show.since(show.moved);
+    if (n) {
+        card(view, labels[1 + at], at, true, lift, fresh);  // over its neighbours
+        if (show.gone >= 0 && show.gone < count && moved < 8) frame(show.gone, 0, ms_curve(k_ms_frame_out, moved), 1 - moved / 8);
+        if (!leaving) frame(at, lift, ms_curve(k_ms_frame_in, moved), fresh * ms_ramp(moved, 4));
+        else if (left < 8) frame(at, 0, ms_curve(k_ms_frame_out, left), 1 - left / 8);
+        ms_turn = {};
+    }
+
+    // the corners' buttons: in from outside, pressed, and out again
+    const bool back = request.can_cancel || !n;
+    const auto corner = [&](bool right) {
+        const bool pressed = leaving && (view.picked >= 0 || !n) == right;
+        const float gone = left - (pressed ? 4 : 0), away = leaving ? ms_curve(k_ms_corner_out, gone) : ms_curve(k_ms_corner_in, open);
+        const float k = pressed ? ms_curve(k_ms_corner_press, left) : 1, way = right ? 1 : -1, pivot = right ? 1336 : -56;
+        const float alpha = leaving ? 1 - ms_ramp(gone, 19) : ms_ramp(open - 1, 19);
+        const auto px = [&](float x) { return pivot + (x - pivot) * k + way * away; };
+        const auto py = [&](float y) { return 720 + (y - 720) * k + away; };
+        pictures();
+        shade(1, alpha);
+        put(ms_tex[MP_CORNER], pivot + way * away, py(520), px(right ? 1090 : 190), py(720));
+        middle(ms_tex[right ? MP_NEXT : MP_BACK], px(right ? 1216 : 64), py(641), 70 * k, 70 * k);
+        middle(ms_tex[right ? MP_KEY_A : MP_KEY_B], px(right ? 1179 : 101), py(655), 37 * k, 39 * k);
+        shade(0.25f, alpha);
+        words();
+        type.centered(right ? "Choose" : "Back", px(right ? 1196 : 84), py(675), 25 * k);
+    };
+    if (back) corner(false);
+    if (n) corner(true);
+
+    // the sides' buttons: the cards' size at the left, Sort at the right
+    const auto side = [&](bool right, int button, float y, bool works, const char *key) {
+        const float in = leaving ? ms_curve(k_ms_side_out, left) : ms_curve(k_ms_side_in, open);
+        const float off = in + ms_curve(k_ms_side_press, show.since(show.pressed[button]));
+        const float x = right ? 1280 + off : -off, way = right ? -1 : 1;
+        pictures();
+        shade(1);
+        const float x0 = x - way * 196.5f, x1 = x + way * 122.5f;
+        put(ms_tex[works ? MP_SIDE : MP_SIDE_OFF], x0, y - 56, x1, y + 56);
+        if (!right) {
+            shade(1, works ? 1 : 0.39f);
+            middle(ms_tex[button ? MP_SMALLER : MP_LARGER], x + 62, y, 64, 64);
+        }
+        if (!works) return;
+        const float kx = x + way * (right ? 58 : 104), kyy = right ? y - 17 : y + 33, size = right ? 25.0f : 16.0f;
+        shade(0.36f);
+        middle(disk_tex, kx, kyy, right ? 38 : 30, right ? 38 : 30);
+        shade(1);
+        words();
+        type.centered(key, kx, kyy - size * 0.57f, size);
+        if (!right) return;
+        shade(0.25f);
+        type.centered(view.by_name ? "Reset" : "Sort", kx, y + 6, 24);
+    };
+    if (n > 1) {
+        side(false, 0, MP_UP_Y, view.grid > 0, "ZL");
+        side(false, 1, MP_DOWN_Y, view.grid < MS_GRIDS - 1, "ZR");
+        side(true, 2, MP_SORT_Y, true, "Y");
+    }
+    words();
+    shade(0.25f, there);
+    char number[48];
+    if (pages > 1) snprintf(number, sizeof number, "%d / %d", top / page + 1, pages);
+    else snprintf(number, sizeof number, n == 1 ? "%d Mii" : "%d Miis", n);
+    type.draw(number, 1240 - type.width(number, 28), 34, 28);
+    const float room = pages > 1 ? 480 : 1000;
+    clip(40, 0, room, 120);
+    type.draw(labels[0], 40, 32, fitted(labels[0], 34, room, 20));
+    clip(0, 0, w, h);
+
+    if (!n) return;
+    // the chosen one's name in a balloon, over its card or, in the grid's lower half, under it
+    const int row = at / grid.cols;
+    const bool under = row * 2 >= grid.rows;
+    const char *name = labels[1 + at];
+    constexpr float k = 0.62f;
+    const float size = fitted(name, 46 * k, 560, 18), half = std::max(60.0f, type.width(name, size) / 2 + 24), cap = 35 * k, tall = 146 * k;
+    const float x = grid.x + at % grid.cols * grid.dx, x0 = std::max(8.0f, x - half), x1 = std::min(w - 8.0f, x + half);
+    const float reach = 111 * grid.k;                                      // where it points: the frame's edge
+    const float tip = grid.y + row * grid.dy + (under ? reach : -reach) + lift;
+    const float y0 = under ? tip + 6 + tall : tip - 6 - tall, y1 = under ? tip + 6 : tip - 6;  // upside down under the card
+    const float empty = 22 * k;                                            // the rows under the balloon in its picture
+    const float s = under ? -1 : 1, alpha = ms_ramp(moved, 10) * (leaving ? 1 - ms_ramp(left, 10) : 1);
+    pictures();
+    shade(1, alpha);
+    put(ms_tex[MP_BALLOON], x0, y0 + s * empty, x0 + cap, y1 + s * empty);
+    put(ms_tex[MP_BALLOON], x0 + cap, y0 + s * empty, x1 - cap, y1 + s * empty, 34.0f / 35, 0, 34.0f / 35, 1);
+    put(ms_tex[MP_BALLOON], x1 - cap, y0 + s * empty, x1, y1 + s * empty, 1, 0, 0, 1);
+    put(ms_tex[MP_BALLOON_TIP], x - 12 * k, y1 - s * 1, x + 12 * k, y1 + s * 16 * k);
+    words();
+    type.centered(name, (x0 + x1) / 2, (y0 + s * empty + y1) / 2 - size * 0.6f, size);
+}
+
+static void draw_mii_selector_on(GX2ColorBuffer *cb, const MiiList &view, const char *const *labels, bool font) {
+    if (ms_pictures.load()) {
+        draw_mii_pictures_on(cb, view, labels, font);
+        GX2Invalidate(GX2_INVALIDATE_MODE_COLOR_BUFFER, cb->surface.image, cb->surface.imageSize);
+        return;
+    }
+    const u32 w = 854, h = 480;  // the GamePad's pixels, which the touches are in
+    const float kx = cb->surface.width / (float)w, ky = cb->surface.height / (float)h;
+    const auto clip = [&](float x, float y, float wide, float tall) {
+        GX2SetScissor((u32)(x * kx), (u32)(y * ky), (u32)(wide * kx), (u32)(tall * ky));
+    };
+    const auto &request = *view.request;
+    const int n = (int)request.entries.size(), top = view.top(), count = std::min(MS_PAGE, n - top);
+    GX2SetColorBuffer(cb, GX2_RENDER_TARGET_0);
+    cur_color = nullptr;
+    begin_blit();
+    GX2SetViewport(0, 0, (float)cb->surface.width, (float)cb->surface.height, 0, 1);
+    clip(0, 0, w, h);
     GX2SetColorControl(GX2_LOGIC_OP_COPY, 1, FALSE, TRUE);
     GX2SetBlendControl(GX2_RENDER_TARGET_0, GX2_BLEND_MODE_SRC_ALPHA, GX2_BLEND_MODE_INV_SRC_ALPHA, GX2_BLEND_COMBINE_MODE_ADD, FALSE,
                        GX2_BLEND_MODE_ONE, GX2_BLEND_MODE_ZERO, GX2_BLEND_COMBINE_MODE_ADD);
@@ -7321,52 +7746,31 @@ static bool draw_mii_selector(u32 &layout) {
     rounded(MS_CHOOSE, MS_FOOTER + 5, 25, 25, 12);
     GX2SetPixelTexture(font ? &ui_font::texture() : &font_tex, 0);
     GX2SetPixelSampler(font ? &blit_sampler : &lut_sampler, 0);
-    const auto pixel_scale = [](float size) { return std::max(1.0f, size / 12); };
-    const auto width = [&](const char *s, float size) {
-        if (font) return ui_font::width(s, size);
-        int glyphs = 0;
-        for (; *s; ++s) glyphs += ((u8)*s & 0xC0) != 0x80;
-        return glyphs * 6 * pixel_scale(size);
-    };
-    const auto text = [&](const char *s, float x, float y, float size) {
-        if (!font) {
-            std::string ascii;
-            for (; *s; ++s) {
-                const u8 c = (u8)*s;
-                if (c < 0x80) ascii += *s;
-                else if (c >= 0xC0) ascii += '?';
-            }
-            const float scale = pixel_scale(size);
-            draw_text(w, h, ascii.c_str(), x, y + (size - 7 * scale) / 2, scale);
-            return;
-        }
-        ui_font::Quad q[64];
-        const int count = ui_font::quads(s, size, x, y, q, 64);
-        for (int i = 0; i < count; ++i)
-            draw_rect(w, h, q[i].x0, q[i].y0, q[i].x1, q[i].y1, q[i].u0, q[i].v0, q[i].u1, q[i].v1);
-    };
-    const auto centered = [&](const char *s, float x, float y, float size) { text(s, x - width(s, size) / 2, y, size); };
+    const MsText type{w, h, font};
+    const auto width = [&](const char *t, float size) { return type.width(t, size); };
+    const auto text = [&](const char *t, float x, float y, float size) { type.draw(t, x, y, size); };
+    const auto centered = [&](const char *t, float x, float y, float size) { type.centered(t, x, y, size); };
     char number[32];
     if (n >= 1000) snprintf(number, sizeof number, "%d,%03d Miis", n / 1000, n % 1000);
     else snprintf(number, sizeof number, n == 1 ? "%d Mii" : "%d Miis", n);
     const float xnumber = w - MS_X - width(number, 24);
     paint(0.09f, 0.17f, 0.32f);
     text(number, xnumber, 15, 24);
-    GX2SetScissor((u32)MS_X, 0, (u32)(xnumber - MS_X - 16), 49);
+    clip(MS_X, 0, xnumber - MS_X - 16, 49);
     text(labels[0], MS_X, 11, 30);
     for (int i = 0; i < count; ++i) {
         const char *name = labels[1 + i];
         const float x = MS_X + i % MS_COLS * (MS_W + MS_GAP), y = MS_Y + i / MS_COLS * (MS_H + MS_GAP);
         const float size = std::clamp(24 * (MS_W - 16) / std::max(1.0f, width(name, 24)), 14.0f, 24.0f);
-        GX2SetScissor((u32)(x + 8), (u32)(y + 120), (u32)(MS_W - 16), (u32)(MS_H - 120));
+        clip(x + 8, y + 120, MS_W - 16, MS_H - 120);
         centered(name, x + MS_W / 2, y + 131 + (24 - size) / 2, size);
     }
-    GX2SetScissor(0, 0, w, h);
+    clip(0, 0, w, h);
     snprintf(number, sizeof number, "Page %d / %d", top / MS_PAGE + 1, (n - 1) / MS_PAGE + 1);
     centered(number, (MS_L + 30 + MS_R) / 2, MS_FOOTER + 7, 19);
     if (n > 1) text(view.by_name ? "Reset" : "Sort", MS_SORT + 31, MS_FOOTER + 7, 19);
     if (request.can_cancel) text("Back", MS_BACK + 31, MS_FOOTER + 7, 19);
-    text("Choose", MS_CHOOSE + 31, MS_FOOTER + 7, 19);
+    text(n ? "Choose" : "OK", MS_CHOOSE + 31, MS_FOOTER + 7, 19);
     paint(1, 1, 1);
     if (n > MS_PAGE) {
         centered("L", MS_L + 15, MS_FOOTER + 7, 19);
@@ -7375,11 +7779,63 @@ static bool draw_mii_selector(u32 &layout) {
     if (n > 1) centered("Y", MS_SORT + 12.5f, MS_FOOTER + 7, 19);
     if (request.can_cancel) centered("B", MS_BACK + 12.5f, MS_FOOTER + 7, 19);
     centered("A", MS_CHOOSE + 12.5f, MS_FOOTER + 7, 19);
-    GX2Invalidate(GX2_INVALIDATE_MODE_COLOR_BUFFER, drc_cb->surface.image, drc_cb->surface.imageSize);
+    GX2Invalidate(GX2_INVALIDATE_MODE_COLOR_BUFFER, cb->surface.image, cb->surface.imageSize);
+}
+
+static bool draw_mii_selector(u32 &layout) {
+    const auto look = [] {
+        std::lock_guard<std::mutex> lock(ms_m);
+        return ms;
+    };
+    MiiList view = look();
+    ms_load_pictures(view.request ? &view : nullptr);
+    if (!view.request) {
+        ms_show = {};
+        return false;
+    }
+    if (view.grid && !ms_pictures.load()) {  // the pictures didn't come this time: the plain look has one size
+        {
+            std::lock_guard<std::mutex> lock(ms_m);
+            ms.grid = ms_grid = 0;
+            ms.layout = ++ms_next_layout;
+        }
+        view = look();
+        if (!view.request) return false;
+    }
+    layout = view.layout;
+    const bool pictures = ms_pictures.load();
+    if (pictures) {
+        ms_show.follow(view);
+        if (ms_show.sliding()) layout = 0;  // not to be touched until it's there
+    }
+    const auto &request = *view.request;
+    const int n = (int)request.entries.size(), count = std::min(view.page(), n - view.top());
+    std::array<const char *, 1 + 2 * MS_PAGE_MOST> labels{};  // the page's, then from 1 + MS_PAGE_MOST those of the page going away
+    labels[0] = !n ? "This game can't use any of your Miis" : request.title.empty() ? "Choose a Mii" : request.title.c_str();
+    const auto name = [](const MiiList &list, int at) {
+        const auto &text = list.request->entries[list.row(list.top() + at)].name;
+        return text.empty() ? "Unnamed Mii" : text.c_str();
+    };
+    for (int i = 0; i < count; ++i) labels[1 + i] = name(view, i);
+#ifdef RECOMP_FFL_TRIAL
+    const int faces = std::min(count, MS_PAGE);
+    std::array<const mii_select::Request::Entry *, MS_PAGE> entries;
+    for (int i = 0; i < faces; ++i) entries[i] = &request.entries[view.row(view.top() + i)];
+    if (mii_face::prepare(view.layout, entries.data(), faces)) restore_context();
+#endif
+    int words = 1 + count;
+    if (pictures && ms_show.sliding())
+        for (int i = 0; i < std::min(ms_show.was.page(), n - ms_show.was.top()); ++i) labels[1 + MS_PAGE_MOST + i] = name(ms_show.was, i), words = 2 + MS_PAGE_MOST + i;
+    for (int i = 1 + count; i < words; ++i)
+        if (!labels[i]) labels[i] = "";
+    const bool font = ui_font::load();
+    if (font) ui_font::prepare(labels.data(), words);
+    // laid out for the GamePad, and the same on the TV for who plays without one
+    for (GX2ColorBuffer *cb : {drc_cb, tv_cb}) draw_mii_selector_on(cb, view, labels.data(), font);
+    tv_layout_shown = -1;  // the game's next picture clears the TV first
     state_lost = true;
     return true;
 }
-
 static void mii_selector_scanout(u32 submitted_layout) {
     static u32 layout, layout_swap;
     if (submitted_layout == layout && layout == ms_presented_layout.load()) return;
@@ -7611,7 +8067,7 @@ void gfx_pump(bool quiet) {
     }
     if (!vblank_pending) {
         // the menu, the keyboard and the Mii list are drawn at a VBlank's look only, so while one is up nothing is shown in between
-        if (!menu_is_open && !kb_active && !kb_native && !mii_selector_open() && present_rule.between(quiet)) {
+        if (!menu_is_open && !kb_native && !mii_selector_open() && present_rule.between(quiet)) {
             screen_fresh = false;
             present();
         }
@@ -7634,18 +8090,21 @@ void gfx_pump(bool quiet) {
     if(chat_now || chat_was_visible)screen_fresh=true;
     chat_was_visible=chat_now;
     u32 mii_layout = 0;
+    vc_take();
     if (menu_is_open) {
         draw_menu();
         if(network_menu::active() && network_keyboard::active()) {
-            if(!network_keyboard::draw(native_keyboard_target)) draw_keyboard();
+            const bool shown = network_keyboard::draw(native_keyboard_target);
             restore_context();
+            if (shown) tv_shows_pad();
         }
         screen_fresh = true;
     } else if (kb_native && network_keyboard::active() && network_keyboard::draw(native_keyboard_target)) {
         restore_context();  // the Wii U's keyboard for the game's text, on both screens
+        tv_shows_pad();
         tv_layout_shown = -1;  // the game's next picture clears the TV first
         screen_fresh = true;
-    } else if (draw_keyboard() || draw_mii_selector(mii_layout)) {
+    } else if (draw_mii_selector(mii_layout)) {
         screen_fresh = true;
     }
 #ifdef RECOMP_RESUMABLE
@@ -7661,7 +8120,7 @@ void gfx_pump(bool quiet) {
         if (swaps != swaps_seen[s]) swapped |= 1u << s;
         swaps_seen[s] = swaps;
     }
-    if (present_rule.vblank(screen_fresh, swapped, menu_is_open || kb_active || mii_selector_open())) {
+    if (present_rule.vblank(screen_fresh, swapped, menu_is_open || kb_native || mii_selector_open())) {
         screen_fresh = false;
         present();
         if (mii_layout) mii_selector_scanout(mii_layout);
@@ -7728,6 +8187,7 @@ void gfx_reacquire() {
 void gfx_note_busy(u32 us) { gpu_busy_us = gpu_busy_us + us; }
 
 void gfx_relieve_heap() { gpu::relieve_memory(8u << 20); }
+void *gfx_memalign(u32 align, u32 size) { return gpu::gpu_memalign(align, size); }
 u64 gfx_flips() { return st_flips; }
 
 // (net thread) a switch from the PC, from now on
@@ -7976,17 +8436,29 @@ void touch_to_bottom(u16 x, u16 y, bool &touch, u16 &tx, u16 &ty) {
     tx = (u16)px;
     ty = (u16)py;
 }
-// The game gets nothing while the menu, the keyboard or the Mii list is up, nor the press or touch that closed one (an A that picked a Mii
-// would be the game's next A) until everything is let go
+// The game gets nothing while the menu, the keyboard or the Mii list is up, nor a press or touch that was held as one closed (an A that
+// picked a Mii would be the game's next A), each until it's let go. Each on its own: one that stays held (a stick a little off its middle
+// reads as a direction) must not keep the rest from the game, touches with them.
 void input_override(u32 &buttons, bool &touch, u16 &tx, u16 &ty) {
     (void)tx;
     (void)ty;
-    static bool held_back;
-    if (menu_is_open || kb_active || kb_native || mii_selector_open()) held_back = true;
-    else if (!buttons && !touch) held_back = false;
-    if (held_back) {
-        buttons = 0;
-        touch = false;
+    static u32 held;          // the buttons kept from the game
+    static bool touch_held;   // and the touch
+    static OSTime since;      // since the last one closed
+    static bool told;
+    if (menu_is_open || kb_native || mii_selector_open()) {
+        held = ~0u, touch_held = true, since = 0, told = false;
+    } else {
+        if (!since) since = OSGetSystemTime();
+        held &= buttons;
+        touch_held = touch_held && touch;
+        if ((held || touch_held) && !told && OSTicksToMilliseconds(OSGetSystemTime() - since) > 3000) {
+            told = true;
+            wiiu::log_soon = true;
+            LOG("[input] still held 3 s after a menu or list closed, kept from the game: buttons %08x%s\n", held, touch_held ? ", the touch" : "");
+        }
     }
+    buttons &= ~held;
+    if (touch_held) touch = false;
 }
 }  // namespace wiiu

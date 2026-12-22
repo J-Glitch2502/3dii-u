@@ -66,13 +66,8 @@ void settings_load() {
     num("pad_layout", s.pad_layout);
     num("resolution", s.resolution);
     num("smooth", s.smooth);
-    // the Wii U's own keyboard by default (2026-12-12): the GamePad overlay was the default before, and every menu wrote it down as
-    // keyboard=0 whether chosen or not, so a choice is kept as keyboard_choice and an old 0 goes to the new default
-    if (kv.count("keyboard_choice")) num("keyboard_choice", s.keyboard);
-    else {
-        num("keyboard", s.keyboard);
-        if (s.keyboard == 0) s.keyboard = 1;
-    }
+    // 0 was a keyboard of our own on the GamePad, no longer there: the Wii U's
+    num(kv.count("keyboard_choice") ? "keyboard_choice" : "keyboard", s.keyboard);
     s.scale = std::clamp(s.scale, 0, 4);
     s.layout = std::max(s.layout, 0);  // (the frontend clamps it to its layouts)
     s.speed = std::clamp(s.speed, 25, 400);
@@ -81,7 +76,7 @@ void settings_load() {
     s.pip_corner = std::clamp(s.pip_corner, 0, 3);
     s.pip_size = std::clamp(s.pip_size, 15, 80);
     s.hud = std::clamp(s.hud, 0, 2);
-    s.keyboard = std::clamp(s.keyboard, 0, 2);
+    s.keyboard = std::clamp(s.keyboard, 1, 2);
     s.language = std::clamp(s.language, -1, 11);
     s.tv_layout = std::max(s.tv_layout, 0);  // (the frontend clamps these to its layouts)
     s.pad_layout = std::max(s.pad_layout, 0);

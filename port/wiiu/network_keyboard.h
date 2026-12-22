@@ -5,18 +5,12 @@ namespace swkbd { struct Request; }
 namespace wiiu::network_keyboard {
 void request(const std::string &label,const std::string &initial,unsigned limit,bool secret=false,bool numeric=false);
 bool request(const swkbd::Request &guest);
-void input(const VPADStatus &);  // its touch calibrated
-void controllers(unsigned hold,unsigned trigger);  // every other controller's buttons, as VPAD_BUTTON_*
+void input(const VPADStatus &);  // the GamePad's, its touch calibrated
+void buttons(unsigned trigger,unsigned hold);  // the other controllers', as the GamePad's
+void no_gamepad();
 bool active();  // includes a reply waiting for its owner
 bool take(std::string &text,bool &accepted,bool guest=false);
-// GPU thread; tries the native keyboard, false if unavailable. target, if given, readies the TV's (true) or the GamePad's (false)
-// buffer before the keyboard is drawn on it (else both go on the bound one)
-bool draw(void (*target)(bool tv)=nullptr);
-bool fallback_pending();
-void fallback_finish(const std::string &,bool);
-std::string label();
-std::string initial();
-unsigned limit();
-bool secret();
-bool numeric();
+// GPU thread. False if the console has no such keyboard (Cemu): the request is then answered without one. target, if given, readies
+// the GamePad's buffer before the keyboard is drawn on it
+bool draw(void (*target)()=nullptr);
 }

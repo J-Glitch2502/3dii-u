@@ -1218,7 +1218,7 @@ class App(QObject):
             elif os.path.isfile(os.path.join(pipeline.VC_MENU, 'data.lua')):
                 text, ready = 'Ready: made from your DS Virtual Console game before', True
             else:
-                text, ready = "Not found. Choose the content folder of a DS Virtual Console game from your Wii U (copied with dumpling or FTP).", False
+                text, ready = "From the Wii U: the game makes it from a DS Virtual Console game installed there. Or choose such a game's content folder.", True
         # A picture of it, so the player sees what this style gives: drawn from their own copy (vcmenu.preview), in the window's language
         # where the menu has it, and kept beside the work folder's pack. Never in a build.
         picture = ''

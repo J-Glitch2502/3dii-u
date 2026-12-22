@@ -486,6 +486,7 @@
   "Virtual Console: the Wii U's DS Virtual Console menu, from your own copy": "Virtual Console: 내 사본으로 만드는 Wii U의 DS 버추얼 콘솔 메뉴",
   "DS Virtual Console game": "DS 버추얼 콘솔 게임",
   "Ready: made from your DS Virtual Console game before": "준비됨: 전에 DS 버추얼 콘솔 게임으로 만들었습니다",
+  "From the Wii U: the game makes it from a DS Virtual Console game installed there. Or choose such a game's content folder.": "Wii U에서: 게임이 그곳에 설치된 DS 버추얼 콘솔 게임으로 만듭니다. 또는 그런 게임의 content 폴더를 선택하세요.",
   "Not found. Choose the content folder of a DS Virtual Console game from your Wii U (copied with dumpling or FTP).": "찾지 못했습니다. Wii U에 있는 DS 버추얼 콘솔 게임의 content 폴더를 고르세요(dumpling이나 FTP로 복사).",
   "From {path}": "{path}에서",
   "Found: {path}": "찾음: {path}",
