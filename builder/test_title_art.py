@@ -231,3 +231,24 @@ with tempfile.TemporaryDirectory() as tmp:
         raise AssertionError('A full title silently omitted optimized fallback shaders')
     assert open(os.path.join(tmp, 'title', 'content', 'romfs.bin'), 'rb').read() == before
 print('title art: ok')
+
+# files a title shares with the build's folders: linked, or copied where the drive can't link (another drive, exFAT: issues #147, #314)
+with tempfile.TemporaryDirectory() as tmp:
+    src, dst = os.path.join(tmp, 'a.romfs'), os.path.join(tmp, 'content', 'a.romfs')
+    with open(src, 'wb') as f:
+        f.write(b'archive' * 9)
+    title.link(src, dst)
+    assert os.path.samefile(src, dst)
+    real = os.link
+    try:
+        def other_drive(*_):
+            raise OSError(18, 'cross-device link')
+        os.link = other_drive
+        title.link(src, dst)  # the link of an earlier build is there already: left as it is
+        assert os.path.samefile(src, dst)
+        os.remove(dst)
+        title.link(src, dst)
+        title.link(src, dst)  # and a copy is made anew
+    finally:
+        os.link = real
+    assert not os.path.samefile(src, dst) and open(dst, 'rb').read() == b'archive' * 9 and os.listdir(os.path.dirname(dst)) == ['a.romfs']

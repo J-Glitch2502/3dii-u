@@ -21,7 +21,16 @@ def link(src, dst):
         if os.path.samefile(src, dst):
             return
         os.remove(dst)
-    os.link(src, dst)
+    try:
+        os.link(src, dst)
+    except OSError:  # another drive than the folder games are built in, or a drive without hard links (exFAT): issues #147, #314
+        try:
+            shutil.copyfile(src, dst + '.part')
+            os.replace(dst + '.part', dst)
+        except BaseException:
+            if os.path.exists(dst + '.part'):
+                os.remove(dst + '.part')
+            raise
 
 
 def morton(x, y):

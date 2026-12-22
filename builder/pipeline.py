@@ -231,7 +231,7 @@ def make_title(game_dir, out, info, art=None, icon_art=None, style='picture', re
             f.write(f'{LANGUAGES.index(language)}\n')
     for f in os.listdir(game_dir):
         if f.startswith(('update_', 'dlc_')) or f == 'dlp_child.romfs':
-            os.link(os.path.join(game_dir, f), os.path.join(content, f))
+            tool('make_game_title').link(os.path.join(game_dir, f), os.path.join(content, f))
 
 
 @contextmanager

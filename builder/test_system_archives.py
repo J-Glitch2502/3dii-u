@@ -44,6 +44,17 @@ with tempfile.TemporaryDirectory() as tmp:
     assert dumps.archives_named(code) == ['0004009b00010202', '000400db00010302'], dumps.archives_named(code)
     assert dumps.archives_named(struct.pack('<I', 0x00010302) * 8) == []
 
+    # a RomFS with its IVFC header still on, and what's told when only some of the files are there (issue #158)
+    whole = os.path.join(tmp, 'ivfc')
+    romfs(os.path.join(whole, '0004009b', '00014002', 'content', '00000000.app.romfs'), b'font' * 16)
+    f = os.path.join(whole, '0004009b', '00014002', 'content', '00000000.app.romfs')
+    body = open(f, 'rb').read()
+    open(f, 'wb').write(b'IVFC' + bytes(0xFFC) + body)
+    part = os.path.join(tmp, 'part')
+    assert dumps.import_system_archives(whole, part, tmp) == ['0004009b00014002']
+    assert open(os.path.join(part, '0004009b00014002.romfs'), 'rb').read() == body
+    assert dumps.missing_archives(part) == ['the Mii data (0004009b/00010202)'], dumps.missing_archives(part)
+
     out = os.path.join(tmp, 'archives')
     got = dumps.import_system_archives(user, out, tmp)
     assert sorted(got) == sorted(dumps.ESSENTIAL_ARCHIVES), got

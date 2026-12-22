@@ -491,7 +491,7 @@ SYSTEM_ARCHIVES = ('0004009b00010202', '0004009b00010402', '0004009b00014002', '
 
 
 ESSENTIAL_ARCHIVES = ('0004009b00010202', '0004009b00014002')  # the Mii data, without which Mii games stop (Miitopia, Nov 9), and the shared font
-ARCHIVE_NAMES = {'0004009b00010202': 'the Mii data', '0004009b00010402': 'the list of regions', '000400db00010302': 'the bad-word list'}  # the others are fonts
+ARCHIVE_NAMES = {'0004009b00010202': 'the Mii data', '0004009b00014002': 'the shared font', '0004009b00010402': 'the list of regions', '000400db00010302': 'the bad-word list'}  # the others are fonts
 NAND_ID = '00000000000000000000000000000000'
 
 
@@ -548,6 +548,34 @@ def is_romfs(path):
         return os.path.getsize(path) > 0x28 and struct.unpack('<I', f.read(4))[0] == 0x28
 
 
+def romfs_start(path):
+    """where a RomFS file's level 3 image starts: at 0 as emulators keep it, or behind the IVFC header a dump may still have. None: neither"""
+    if is_romfs(path):
+        return 0
+    with open(path, 'rb') as f:
+        if f.read(4) == b'IVFC':
+            f.seek(0x1000)
+            if f.read(4) == struct.pack('<I', 0x28):
+                return 0x1000
+    return None
+
+
+def copy_system_archive(src, dst):
+    try:
+        with open(src, 'rb') as f, open(dst + '.part', 'wb') as o:
+            f.seek(romfs_start(src))
+            shutil.copyfileobj(f, o)
+        os.replace(dst + '.part', dst)  # whole or not at all: a copy cut short would pass for the archive from then on
+    finally:
+        if os.path.exists(dst + '.part'):
+            os.remove(dst + '.part')
+
+
+def missing_archives(folder):
+    """the names of the system files every game needs that aren't in folder yet"""
+    return [f'{ARCHIVE_NAMES[t]} ({t[:8]}/{t[8:]})' for t in ESSENTIAL_ARCHIVES if not have_system_archives(folder, (t,))]
+
+
 def unpack_system_app(app, tid, dst, work_dir):
     with open(app, 'rb') as f:
         p = FileSlice(f, 0, os.fstat(f.fileno()).st_size)
@@ -582,11 +610,10 @@ def import_system_archives(source, out_dir, work_dir):
         content = os.path.join(titles, tid[:8], tid[8:], 'content') if titles else ''
         names = sorted(os.listdir(content)) if os.path.isdir(content) else []
         ready = [os.path.join(content, n) for n in names if n.endswith('.app.romfs')] + ([flat] if os.path.isfile(flat) else [])
-        ready = [p for p in ready if os.path.isfile(p) and is_romfs(p)]
+        ready = [p for p in ready if os.path.isfile(p) and romfs_start(p) is not None]
         if ready:
             if os.path.abspath(ready[0]) != os.path.abspath(dst):
-                shutil.copyfile(ready[0], dst + '.part')  # whole or not at all: a copy cut short would pass for the archive from then on
-                os.replace(dst + '.part', dst)
+                copy_system_archive(ready[0], dst)
             got.append(tid)
             continue
         failed = None

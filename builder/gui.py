@@ -2890,6 +2890,10 @@ class App(QObject):
                     self.tell('Those files need your boot9.bin', 'That is the right folder, but a 3DS keeps these files encrypted, and they '
                               'open with boot9.bin from your own 3DS.\n\nPut boot9.bin in this folder and choose it again, or press "Folder" '
                               'next to 3DS keys and choose the folder boot9.bin is in.', 'warn')
+            elif got and not dumps.have_system_archives(pipeline.ARCHIVES):  # some of them: the light stayed red without a word (issue #158)
+                self.tell('Some 3DS system files are missing', f'{len(got)} system files came out of that folder and are kept, but games also need '
+                          + ' and '.join(dumps.missing_archives(pipeline.ARCHIVES)) + ', which it doesn\'t have or which can\'t be read.\n\n'
+                          + HELP['system'][1], 'warn')
             self.refresh_files()
 
     @Slot(str)

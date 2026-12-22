@@ -1,6 +1,7 @@
 """Synthetic DLP archive preservation, not inner-CIA validation or multiplayer support."""
 import hashlib
 from io import BytesIO
+import os
 from pathlib import Path
 import struct
 import tempfile
@@ -113,7 +114,7 @@ class DlpContentTest(unittest.TestCase):
         out = self.root / 'build'
         (out / 'title/content').mkdir(parents=True)
         info = dict(slug='test', title_id=TITLE, name='Synthetic', product='TEST')
-        with mock.patch.object(pipeline, 'tool', return_value=mock.Mock()):
+        with mock.patch.object(pipeline, 'tool', return_value=mock.Mock(link=os.link)):
             pipeline.make_title(str(self.root), str(out), info)
         self.assertEqual((out / 'title/content/dlp_child.romfs').read_bytes(), self.body)
 
