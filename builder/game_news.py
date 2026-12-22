@@ -8,7 +8,8 @@ import re
 # who it is for: '' every game, else program ids (16 hex digits) or the first three letters of game codes (CTR-P-xxxE);
 # whether it alone is worth building the game again; what it is
 CHANGES = (
-    ('2.3.2', (
+    ('2.4.0', (
+        ('', False, 'A new in-game menu, where you choose what each button does.'),
         ('', True, "Closing a game has a time limit, so that it shouldn't freeze the console any more."),
         ('', True, 'The game frees more memory when it runs full.'),
         ('', False, 'The Wii U keyboard closes properly, and its touch screen and every controller work.'),

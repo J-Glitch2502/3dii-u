@@ -214,22 +214,18 @@ LIBRARY_FILTERS = ('all', 'favorites', 'plays', 'built', 'notbuilt', 'outdated')
 COLOR_THEMES = ('default', 'ocean', 'forest', 'sunset', 'berry', 'console', 'handheld')
 # What's new: shown once, after an update, to a player who used an earlier version (never on a first start, which has the setup wizard).
 # English here; each window translates it (lang/<code>.json). 'cs': only in the C# window, the one it is about.
-NEWS_VERSION = '2.3.1'
+NEWS_VERSION = '2.4.0'
 NEWS = (
-    ('', 'Controller fixes',
-     "A Nunchuk's stick, Classic Controllers, Nintendo's GameCube adapter and the Wii Balance Board didn't work for some players in 2.3.0. This version fixes the faults we found. Build your games again to get the fixes, and tell us how it goes."),
-    ('', 'Updates on Linux',
-     'The Linux Builder now updates itself too: when a new version is out, choose Update, then Restart now. Your games and settings stay.'),
-    ('', 'Wii Remote and GameCube controllers',
-     "Play with a Wii Remote, alone or with a Nunchuk or Classic Controller, or with GameCube controllers on Nintendo's adapter. A Wii Remote's pointer touches the bottom screen on the TV. Tilting it, or leaning on a Wii Balance Board, moves the 3DS."),
-    ('', 'More screen layouts',
-     'New GamePad layouts: one large screen with the other small beside it, the touch screen stretched to fill the GamePad, and both screens turned like a book. The TV can show the book layouts too.'),
-    ('', 'Logs from your Wii U',
-     "Get logs, beside your Wii U's address, copies your games' logs and crash reports from the console to your PC, ready to send with a report."),
-    ('', "When a game's memory fills up",
-     'The game now makes room and keeps playing, where it used to stop with "Out of memory". Build your games again to get this and the new controllers.'),
-    ('', 'Single screen mod for Ocarina of Time 3D',
-     'The Single Screen Experience mod now builds, with its character and environment shadows. It has been played in Cemu; tell us how it runs on your Wii U.'),
+    ('', 'A new menu in your games',
+     "The in-game menu now follows the Wii U's System Settings: six pages, pictures of the screen layouts, and animations. Build your games again to get it."),
+    ('', 'Choose what each button does',
+     "In a game's menu, System > Buttons shows your controller with what each button works as. Change them for each game and each kind of controller."),
+    ('', 'Miis and the keyboard',
+     "Miis are chosen in the Wii U's own look, each with its own face. Names are typed on the Wii U's keyboard, with any controller."),
+    ('', 'What went wrong, in plain words',
+     "Get logs now reads the logs it copies, and says why a game stopped or couldn't save and what you can do. Your games also lists what a new build gives each game."),
+    ('', 'Fixes to try',
+     'Closing a game, long sessions that filled the memory, packed-in 3DS saves and motion with a Wii Remote were fixed. We checked these on a PC, not yet on a Wii U, so tell us how they go.'),
 )
 COMPAT_URL = 'https://raw.githubusercontent.com/J-Glitch2502/3dii-u/main/builder/compat.json'
 HISTORY_MAX = 40  # builds the Builds page remembers, besides each game's last one (trim_history)

@@ -4,6 +4,22 @@
 3Dii U Builder turns your own 3DS game dumps into games you install on your Wii U. There's nothing else to install: this folder is the whole program.
 
 
+NEW IN 2.4
+
+- A new menu in your games, in the style of the Wii U's System Settings: six pages, pictures of the screen layouts, and animations. The
+  Classic menu can still be chosen.
+- Choose what each button does. In a game's menu, System > Buttons shows your controller with what each button works as. Your choices are
+  kept for each game and each kind of controller.
+- The menu's icons and the hand that points with a Wii Remote come from your own Wii U, with Aroma. If the Builder finds your own copy of
+  Super Smash Bros. for Wii U in Cemu's games, Downloads, Documents or Desktop, the controllers' pictures come from it.
+- Miis are chosen in the Wii U's own look, and names are typed on the Wii U's own keyboard. The GamePad keyboard of our own is gone.
+- The DS Virtual Console menu can be made on the Wii U itself, from a DS Virtual Console game installed there.
+- Get logs says in plain words why a game stopped or couldn't save, and "What's new for your games" what a new build gives each game.
+- Fixes for closing a game, long sessions that filled the memory, 3DS saves packed into a build, and tilting a Wii Remote or Balance Board.
+  They haven't been checked on a Wii U yet.
+- Build your games again to get these changes in them.
+
+
 NEW IN 2.3.1
 
 - Controller fixes. A Nunchuk's stick, Classic Controllers, Nintendo's GameCube adapter and the Wii Balance Board didn't work for some
