@@ -98,6 +98,7 @@ u64 gfx_flips();  // frames shown so far, from any thread
 // thread empties the caches at its next picture (gfx_relieve_heap) and calls heap_relieved, which takes the reserve back.
 extern std::atomic<bool> heap_low;
 void heap_relieved();
+bool heap_spend_reserve();  // gives the reserve back to the heap now; false if it was spent already
 void gfx_relieve_heap();  // (GPU thread only) empty the caches now
 bool tv_shot(u32 step, std::vector<u8> &ppm, u32 addr = 0);  // (net thread) the TV or a target or texture at a guest address, at 1/step size, by the next present
 bool gfx_set(const char *name, u32 v);  // (net thread) a renderer switch: uberall, uberfb, cpuvs, trace

@@ -1071,6 +1071,8 @@ static bool mem1_relief;  // fast memory has been found full once (wiiu::relieve
 
 void relieve_memory(u32 wanted);  // below, where the caches are
 static u64 trim_idle_textures(u32 wanted, bool exhaust);
+static void *room_from_idle_targets(u32 align, u32 size);
+[[noreturn]] static void no_surface_memory(u32 size);
 
 // memalign for what the GPU reads, which on failure first makes room in the caches (relieve_memory) and tries again: after a long session through
 // Luigi's Mansion: Dark Moon's rooms a texture found the heap full ("out of memory for a 356352 byte texture", Senne's Wii U, 2026-11-11)
@@ -1090,7 +1092,8 @@ void *gpu_memalign(u32 align, u32 size) {
     return p;
 }
 
-void *alloc_surface_mem(u32 size, u32 align, bool &mem1, bool want_mem1) {
+// drop_idle: targets the game has left alone may go to make room. Only where nothing is going through the list of them (get_surface).
+void *alloc_surface_mem(u32 size, u32 align, bool &mem1, bool want_mem1, bool drop_idle = false) {
     if (want_mem1 && GfxHeapAllocMEM1) {
         void *p = GfxHeapAllocMEM1(size, align);
         if (!p && !mem1_relief) {  // the first time fast memory is full: make room, and try again
@@ -1104,7 +1107,10 @@ void *alloc_surface_mem(u32 size, u32 align, bool &mem1, bool want_mem1) {
     }
     mem1 = false;
     void *p = gpu_memalign(align, size);
-    if (!p) FATAL("out of memory for a %u byte surface\n", size);
+    if (!p && drop_idle) p = room_from_idle_targets(align, size);
+    if (!p && !want_mem1 && GfxHeapAllocMEM1 && (p = GfxHeapAllocMEM1(size, align))) mem1 = true;
+    if (!p && wiiu::heap_spend_reserve()) p = memalign(align, size);  // slow from here on, but the player can still save
+    if (!p) no_surface_memory(size);
     return for_gpu_writes(junk(p, size, 1), size);
 }
 
@@ -1254,7 +1260,7 @@ Surface *get_surface(u32 addr, u32 w, u32 h, u32 fmt, bool depth, const Surface 
         GX2CalcSurfaceSizeAndAlignment(&f);
         GX2InitDepthBufferRegs(&s->db);
         if (screen && mem1_relief && share_depth_block(f)) s->mem1 = s->shared_depth = true;
-        else f.image = alloc_surface_mem(f.imageSize, f.alignment, s->mem1, screen);
+        else f.image = alloc_surface_mem(f.imageSize, f.alignment, s->mem1, screen, true);
     } else {
         memset(&s->cb, 0, sizeof s->cb);
         GX2Surface &f = s->cb.surface;
@@ -1270,7 +1276,7 @@ Surface *get_surface(u32 addr, u32 w, u32 h, u32 fmt, bool depth, const Surface 
         s->cb.viewNumSlices = 1;
         GX2CalcSurfaceSizeAndAlignment(&f);
         GX2InitColorBufferRegs(&s->cb);
-        f.image = alloc_surface_mem(f.imageSize, f.alignment, s->mem1, screen);
+        f.image = alloc_surface_mem(f.imageSize, f.alignment, s->mem1, screen, true);
         memset(&s->tex, 0, sizeof s->tex);
         s->tex.surface = f;
         s->tex.viewNumMips = 1;
@@ -4292,6 +4298,61 @@ void forget_unused() {
         state_lost = true;
         return;
     }
+}
+
+// No block for a new target, though the vertex and texture caches gave up theirs. forget_unused keeps every target whose picture exists only
+// on the GPU, however long ago the game drew it, so over hours of new places those fill the heap: A Link Between Worlds stopped with "out of
+// memory for a 4718592 byte surface" (a player's Wii U, 2026-12-20). Idle targets go here, the longest unused first and one at a time until
+// the block fits: first those nothing is lost with, then the others, where the game would find what its memory held before if it ever came
+// back to that picture. The GPU has finished all its draws by now (relieve_memory).
+static void *room_from_idle_targets(u32 align, u32 size) {
+    if (wiiu::menu_open()) return nullptr;  // as in forget_unused
+    u32 dropped = 0, lost = 0;
+    u64 freed = 0;
+    void *p = nullptr;
+    for (const bool lossy : {false, true}) {
+        const u64 idle = lossy ? 120 : 8;  // presents
+        while (!p) {
+            size_t oldest = surfaces.size();
+            for (size_t i = 0; i < surfaces.size(); ++i) {
+                Surface &s = *surfaces[i];
+#ifdef RECOMP_RESUMABLE
+                if (s.checkpoint_pins) continue;
+#endif
+                if (s.mem1 || s.shared_depth || !s.image() || s.last_use + idle > use_counter || &s == cur_color || &s == cur_depth || s.in_list ||
+                    &s == depth_owner || transfer_source(s) || (oldest < surfaces.size() && surfaces[oldest]->last_use <= s.last_use)) continue;
+                if (!lossy && !s.depth && s.gpu_newer && !surface_readback::owned(s, surfaces).empty()) continue;
+                oldest = i;
+            }
+            if (oldest == surfaces.size()) break;
+            Surface &s = *surfaces[oldest];
+            if (!lossy) surface_readback::retire(s, surfaces);
+            flush_surface(s);
+            draw_done();
+            freed += s.image_size();
+            free(s.image());
+            surfaces.erase(surfaces.begin() + oldest);
+            ++dropped;
+            lost += lossy;
+            p = memalign(align, size);
+        }
+    }
+    if (dropped) {
+        state_sent_valid = false;
+        state_lost = true;
+    }
+    LOG("[gx2] %u idle targets let go for a %u byte surface (%u KB, %u with a picture only they held), %u left: %s\n", dropped, size,
+        (u32)(freed >> 10), lost, (u32)surfaces.size(), p ? "recovered" : "failed");
+    return p;
+}
+
+static void no_surface_memory(u32 size) {  // what filled the heap, for the photo of the screen
+    u64 held = 0;
+    for (const auto &s : surfaces) held += s->mem1 || s->shared_depth ? 0 : s->image_size();
+    const MEMHeapHandle h = MEMGetBaseHeapHandle(MEM_BASE_HEAP_MEM2);
+    FATAL("out of memory for a %u byte surface\n%u KB free, the largest block %u KB; %u surfaces %u KB, textures %u KB, vertices %u KB\n", size,
+          (u32)(MEMGetTotalFreeSizeForExpHeap(h) >> 10), (u32)(MEMGetAllocatableSizeForExpHeapEx(h, 64) >> 10), (u32)surfaces.size(), (u32)(held >> 10),
+          (u32)(tex_memory >> 10), (u32)(vtx_cache_size >> 10));
 }
 
 void draw_fps();  // the frame rate counter (below, beside the text it draws)

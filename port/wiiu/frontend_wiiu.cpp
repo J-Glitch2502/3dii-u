@@ -977,6 +977,13 @@ void wiiu::heap_relieved() {
     heap_reliefs.fetch_add(1);
     heap_low.store(!heap_reserve.load(), std::memory_order_release);
 }
+bool wiiu::heap_spend_reserve() {
+    void *r = heap_reserve.exchange(nullptr);
+    if (!r) return false;
+    free(r);
+    heap_low.store(true, std::memory_order_release);
+    return true;
+}
 static void on_out_of_memory() {  // the new handler: any thread, so nothing here may allocate
     if (void *r = heap_reserve.exchange(nullptr)) {
         free(r);
