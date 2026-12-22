@@ -105,6 +105,16 @@ int main() {
     };
     assert(!bad_child(fs::file_type::symlink, {}));
     assert(!bad_child(fs::file_type::none, std::errc::permission_denied));
+    // the account's mount refuses to tell of itself, and only that is let through (a console, 2026-12-22)
+    auto closed = [&](const Path &asked, const Path &refused) {
+        return checked_path(asked, &account, [&](const Path &p, std::error_code &ec) {
+            if (p != refused) return fsa_status(p, ec);
+            ec = std::make_error_code(std::errc::operation_not_permitted);
+            return fs::file_status(fs::file_type::none);
+        });
+    };
+    assert(closed(save, account) && closed(save / ".checkpoint-restore", account));
+    assert(!closed(account, account) && !closed(save, save) && !closed(save, save.parent_path()));
 
     const fs::path temp = fs::canonical(fs::temp_directory_path());
     const fs::path root = temp / ("3dii-u-backup-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));

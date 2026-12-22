@@ -100,6 +100,10 @@ bool checked_path(const Path &p, const std::string *account_mount, Stat status) 
     for (Path at = p; !at.empty(); ) {
         std::error_code ec;
         const auto st = status(at, ec);
+        // The system may refuse to tell of the account's mount itself while all that is in it is open to the game (2026-12-22, saves on USB:
+        // every backup said there was no save). What was asked for is below it, and was looked at on the way up.
+        if (account_mount && !account_mount->empty() && at == *account_mount && at != p &&
+            (ec == std::errc::operation_not_permitted || ec == std::errc::permission_denied)) return true;
         if (ec && ec != std::errc::no_such_file_or_directory) return false;
         if (!ec && fs::exists(st)) {
             if (!fs::is_directory(st) && !fs::is_regular_file(st)) return false;
