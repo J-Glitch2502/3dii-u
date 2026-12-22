@@ -83,10 +83,48 @@ void resize(const uint8_t *from, int stride, int w, int h, uint8_t *la, Cell to)
             o[1] = area > 0 ? (uint8_t)(a / area + 0.5f) : 0;
         }
 }
-void halve(uint8_t *la, Piece piece) {
-    if (piece > Close) return;
+void make_small(uint8_t *la, Piece piece) {
+    if (piece > Exit) return;
     const Cell c = kCells[piece];
     resize(la + (c.y * kWidth + c.x) * 2, kWidth, c.w, c.h, la, kCells[piece + GameSmall]);
+}
+
+// A picture made larger with its edges as sharp as they were. The console's icons are flat shapes, so each pixel is taken between the least and
+// the most around it, and the way from the one to the other, which enlarging stretches, is made as short again.
+std::vector<uint8_t> enlarge(const std::vector<uint8_t> &from, int w, int h, int to_w, int to_h) {
+    std::vector<uint8_t> out((size_t)to_w * to_h * 2);
+    const auto weigh = [](float t, float *k) {  // Catmull-Rom
+        k[0] = ((2 - t) * t - 1) * t / 2, k[1] = ((3 * t - 5) * t * t + 2) / 2, k[2] = ((4 - 3 * t) * t + 1) * t / 2, k[3] = (t - 1) * t * t / 2;
+    };
+    const float steep = 1.2f * to_w / w;
+    const auto sharp = [steep](float v, float low, float high) {
+        if (high - low < 32) return std::clamp(v, low, high);  // no edge: the grain of a flat part
+        return low + (high - low) * std::clamp(((v - low) / (high - low) - 0.5f) * steep + 0.5f, 0.0f, 1.0f);
+    };
+    for (int y = 0; y < to_h; y++) {
+        const float sy = (y + 0.5f) * h / to_h - 0.5f;
+        const int iy = (int)std::floor(sy);
+        float ky[4], kx[4];
+        weigh(sy - iy, ky);
+        for (int x = 0; x < to_w; x++) {
+            const float sx = (x + 0.5f) * w / to_w - 0.5f;
+            const int ix = (int)std::floor(sx);
+            weigh(sx - ix, kx);
+            float l = 0, a = 0, l0 = 255, l1 = 0, a0 = 255, a1 = 0;
+            for (int j = 0; j < 4; j++)
+                for (int i = 0; i < 4; i++) {
+                    const uint8_t *s = &from[((size_t)std::clamp(iy - 1 + j, 0, h - 1) * w + std::clamp(ix - 1 + i, 0, w - 1)) * 2];
+                    const float k = kx[i] * ky[j];
+                    a += s[1] * k, l += (float)s[0] * s[1] * k;
+                    a0 = std::min(a0, (float)s[1]), a1 = std::max(a1, (float)s[1]);
+                    if (s[1]) l0 = std::min(l0, (float)s[0]), l1 = std::max(l1, (float)s[0]);
+                }
+            uint8_t *o = &out[((size_t)y * to_w + x) * 2];
+            o[0] = a1 > 0 ? (uint8_t)(sharp(a > 1 ? std::clamp(l / a, l0, l1) : (l0 + l1) / 2, l0, l1) + 0.5f) : 0;
+            o[1] = (uint8_t)(sharp(a, a0, a1) + 0.5f);
+        }
+    }
+    return out;
 }
 }  // namespace
 
@@ -137,7 +175,7 @@ void draw_own(uint8_t *la) {
     draw(la, Close, 44, [&](Pixel &p) {
         p.put(std::max(segment(p.p, {13, 13}, {31, 31}, 4.2f), segment(p.p, {31, 13}, {13, 31}, 4.2f)), white);
     });
-    for (int i = Game; i <= Close; i++) halve(la, (Piece)i);
+    for (int i = Game; i <= Exit; i++) make_small(la, (Piece)i);
     draw(la, SideArrow, 78, [&](Pixel &p) {  // a wide arrow head to the right, its back hollow
         const float d = std::min(polygon(p.p, {{8, 6}, {70, 64}, {8, 122}}), std::hypot(p.p.x + 106, p.p.y - 64) - 128);
         p.put(polygon({p.p.x - 1, p.p.y - 3}, {{10, 8}, {70, 64}, {10, 120}}), 0.2f, 0.25f);
@@ -177,7 +215,9 @@ void place(uint8_t *la, Piece piece, const uint8_t *rgba, int w, int h) {
         grey[i * 2] = (uint8_t)((s[0] * 77 + s[1] * 150 + s[2] * 29) >> 8);
         grey[i * 2 + 1] = s[3];
     }
-    resize(grey.data(), w, w, h, la, kCells[piece]);
-    halve(la, piece);
+    const Cell c = kCells[piece];
+    if (c.w > w + w / 8) grey = enlarge(grey, w, h, c.w, c.h), w = c.w, h = c.h;
+    resize(grey.data(), w, w, h, la, c);
+    make_small(la, piece);
 }
 }  // namespace overlay::art

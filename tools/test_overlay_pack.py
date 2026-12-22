@@ -14,13 +14,13 @@ import build3ds  # noqa: E402
 from test_mii_picker_pack import sarc  # noqa: E402
 
 WORK = build3ds.WORK + '/selftest/overlay_pack'
-WIDTH = 1024
+WIDTH = 1280
 # picture: (its layout, its cell)
-WANTED = {'PictB_120': ('ConfigScrollTop_01', (0, 0, 128, 128)), 'PictB_239': ('ConfigScrollTop_01', (128, 0, 128, 128)),
-          'PictB_174': ('ConfigScrollTop_01', (256, 0, 128, 128)), 'PictB_171': ('ConfigScrollTop_01', (384, 0, 128, 128)),
-          'PictB_132': ('ConfigScrollTop_01', (512, 0, 128, 128)), 'PictB_500': ('ConfigScrollTop_01', (640, 0, 128, 128)),
-          'PictB_012': ('BtnCornerLB', (768, 0, 128, 128)), 'PictT_029': ('BtnCornerLB', (896, 0, 128, 128)), 'BtnKeyB_s': ('BtnCornerLB', (336, 192, 56, 60)),
-          'BtnKeyA_s': ('BtnCornerRB', (336, 128, 56, 60)), 'BtnLauncherR_00': ('BtnSlide_00', (256, 128, 78, 128))}
+WANTED = {'PictB_120': ('ConfigScrollTop_01', (0, 0, 192, 192)), 'PictB_239': ('ConfigScrollTop_01', (192, 0, 192, 192)),
+          'PictB_174': ('ConfigScrollTop_01', (384, 0, 192, 192)), 'PictB_171': ('ConfigScrollTop_01', (576, 0, 192, 192)),
+          'PictB_132': ('ConfigScrollTop_01', (768, 0, 192, 192)), 'PictB_500': ('ConfigScrollTop_01', (960, 0, 192, 192)),
+          'PictB_012': ('BtnCornerLB', (1152, 0, 96, 96)), 'PictT_029': ('BtnCornerLB', (1152, 96, 96, 96)), 'BtnKeyB_s': ('BtnCornerLB', (392, 256, 56, 60)),
+          'BtnKeyA_s': ('BtnCornerRB', (392, 192, 56, 60)), 'BtnLauncherR_00': ('BtnSlide_00', (272, 192, 114, 187))}
 
 
 def yaz0(d):  # with runs copied from just before, near and far lengths alike

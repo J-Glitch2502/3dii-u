@@ -5,26 +5,27 @@
 #include <cstdint>
 
 namespace overlay::art {
-constexpr int kWidth = 1024, kHeight = 256, kBytes = kWidth * kHeight * 2;
+constexpr int kWidth = 1280, kHeight = 416, kBytes = kWidth * kHeight * 2;
 
 struct Cell {
     short x, y, w, h;
 };
 enum Piece {
-    Game, Screens, Saves, Online, System, Exit, Back, Close,  // the icons, and each at half its size
-    GameSmall, ScreensSmall, SavesSmall, OnlineSmall, SystemSmall, ExitSmall, BackSmall, CloseSmall,
-    SideArrow, KeyA, KeyB,
+    Game, Screens, Saves, Online, System, Exit,  // the pages' icons, and each again for the small ones
+    GameSmall, ScreensSmall, SavesSmall, OnlineSmall, SystemSmall, ExitSmall,
+    Back, Close, SideArrow, KeyA, KeyB,
     Disk, Triangle, Shadow, Ramp, Curve,  // shapes: ours always
     kPieces
 };
+// Each about as large as the TV's 1280x720 shows it: the menu's own 854x480 is half as large again there, and a smaller picture looks blurred.
 constexpr Cell kCells[kPieces] = {
-    {0, 0, 128, 128}, {128, 0, 128, 128}, {256, 0, 128, 128}, {384, 0, 128, 128}, {512, 0, 128, 128}, {640, 0, 128, 128}, {768, 0, 128, 128}, {896, 0, 128, 128},
-    {0, 128, 64, 64}, {64, 128, 64, 64}, {128, 128, 64, 64}, {192, 128, 64, 64}, {0, 192, 64, 64}, {64, 192, 64, 64}, {128, 192, 64, 64}, {192, 192, 64, 64},
-    {256, 128, 78, 128}, {336, 128, 56, 60}, {336, 192, 56, 60},
-    {400, 128, 64, 64}, {464, 128, 32, 32}, {400, 192, 64, 64}, {500, 128, 8, 64}, {512, 208, 512, 32},
+    {0, 0, 192, 192}, {192, 0, 192, 192}, {384, 0, 192, 192}, {576, 0, 192, 192}, {768, 0, 192, 192}, {960, 0, 192, 192},
+    {0, 192, 88, 88}, {88, 192, 88, 88}, {176, 192, 88, 88}, {0, 280, 88, 88}, {88, 280, 88, 88}, {176, 280, 88, 88},
+    {1152, 0, 96, 96}, {1152, 96, 96, 96}, {272, 192, 114, 187}, {392, 192, 56, 60}, {392, 256, 56, 60},
+    {456, 192, 128, 128}, {456, 324, 32, 32}, {592, 192, 64, 64}, {668, 192, 8, 64}, {592, 264, 512, 32},
 };
 
 void draw_own(uint8_t *la);  // every piece; la: kBytes, a pixel's luminance then its alpha, the rows top first
-// a picture in RGBA over a piece, resized to its cell (and to its half's, if it has one)
+// a picture in RGBA over a piece, resized to its cell (a page's icon to its small one's too)
 void place(uint8_t *la, Piece piece, const uint8_t *rgba, int w, int h);
 }  // namespace overlay::art

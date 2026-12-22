@@ -229,7 +229,7 @@ void picture(Canvas &c, art::Piece p, float x, float y, float w, float h, Colour
     c.piece(p, x - w / 2, y - h / 2, x + w / 2, y + h / 2, mirrored ? 1 : 0, 0, mirrored ? 0 : 1, 1, black, white, alpha);
 }
 void icon(Canvas &c, int which, float x, float y, float size, Colour k, Colour white = k_white, float alpha = 1) {
-    picture(c, (art::Piece)(which + (size < 60 ? art::GameSmall : art::Game)), x, y, size, size, k, white, alpha);
+    picture(c, (art::Piece)(which <= art::Exit && size <= 60 ? which + art::GameSmall : which), x, y, size, size, k, white, alpha);
 }
 void triangle(Canvas &c, float x, float y, float size, bool left, Colour k) { picture(c, art::Triangle, x, y, size, size, k, k, 1, left); }
 

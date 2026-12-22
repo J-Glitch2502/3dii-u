@@ -887,7 +887,7 @@ bool ready() {
 namespace overlay::pack {
 namespace {
 constexpr char k_folder[] = "fs:/vol/external01/3dii-u/overlay", k_file[] = "fs:/vol/external01/3dii-u/overlay/pieces.bin";
-constexpr u8 k_head[8] = {'O', 'V', 'A', 'R', 0, 0, 0, 1};  // the last its version: another when overlay_art.h's cells or drawings change
+constexpr u8 k_head[8] = {'O', 'V', 'A', 'R', 0, 0, 0, 2};  // the last its version: another when overlay_art.h's cells or drawings change
 std::atomic<bool> done;
 
 bool there(FILE *f) {
