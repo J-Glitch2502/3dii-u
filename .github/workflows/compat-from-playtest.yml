@@ -1,5 +1,5 @@
 # A playtest report from the Builder ("How did it play?") that the team approves, by giving its issue the label compat-approved, goes
-# straight into builder/compat.json on main (tools/compat_from_issue.py), which every Builder fetches when it starts: no app update needed.
+# straight into builder/compat.json on main (tools/compat_queue.py), which every Builder fetches when it starts: no app update needed.
 # Only people who can label issues can approve; the label is the review. A report that can't be read gets a comment saying why.
 name: Compatibility from playtest
 
@@ -11,6 +11,8 @@ permissions:
   contents: write
   issues: write
 
+# One run at a time. When many reports are approved at once GitHub cancels all but the last waiting run, which is fine: each run puts in
+# every approved report that is still waiting (tools/compat_queue.py), so the last one takes the cancelled ones' reports along.
 concurrency:
   group: compat-from-playtest
   cancel-in-progress: false
@@ -23,51 +25,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: main
-      - name: Put the report in compat.json
-        id: apply
-        env:
-          BODY: ${{ github.event.issue.body }}  # passed as data, never pasted into the script
-          NUMBER: ${{ github.event.issue.number }}
-        run: |
-          printf '%s' "$BODY" > "$RUNNER_TEMP/body.md"
-          set +e
-          python3 tools/compat_from_issue.py --number "$NUMBER" --body-file "$RUNNER_TEMP/body.md" > "$RUNNER_TEMP/summary.md"
-          code=$?
-          set -e
-          echo "code=$code" >> "$GITHUB_OUTPUT"
-          cat "$RUNNER_TEMP/summary.md"
-          if [ "$code" != 0 ] && [ "$code" != 2 ] && [ "$code" != 3 ]; then exit "$code"; fi
-      - name: Put it on main
-        if: steps.apply.outputs.code == '0'
+      - name: Put the waiting reports in compat.json on main
         env:
           GH_TOKEN: ${{ github.token }}
-          NUMBER: ${{ github.event.issue.number }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          # someone may push to main meanwhile: then the report goes onto the newest main again, a few times at most
-          for try in 1 2 3; do
-            git add builder/compat.json
-            git commit -q -m "Compatibility: playtest report #$NUMBER"
-            if git push origin HEAD:main; then
-              sha=$(git rev-parse HEAD)
-              { printf 'Thanks! Your report is in the compatibility list now, and every Builder shows it from its next start.\n\n'
-                cat "$RUNNER_TEMP/summary.md"
-                printf '\n\nChange: %s\n' "$sha"; } > "$RUNNER_TEMP/comment.md"
-              gh issue comment "$NUMBER" --body-file "$RUNNER_TEMP/comment.md"
-              exit 0
-            fi
-            sleep $((try * 5))
-            git fetch -q origin main
-            git reset -q --hard origin/main
-            python3 tools/compat_from_issue.py --number "$NUMBER" --body-file "$RUNNER_TEMP/body.md" > "$RUNNER_TEMP/summary.md" || exit 0  # main has it already
-          done
-          exit 1
-      - name: Say why it couldn't be used
-        if: steps.apply.outputs.code == '2' || steps.apply.outputs.code == '3'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          NUMBER: ${{ github.event.issue.number }}
-        run: |
-          { printf 'This report could not be put in the compatibility list automatically:\n\n'; cat "$RUNNER_TEMP/summary.md"; } > "$RUNNER_TEMP/comment.md"
-          gh issue comment "$NUMBER" --body-file "$RUNNER_TEMP/comment.md"
+          python3 tools/compat_queue.py
