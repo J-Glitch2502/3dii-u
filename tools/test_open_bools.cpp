@@ -132,6 +132,72 @@ int main() {
     expect(!shader_glsl_spec(else_chain, 0, 0, iu, &inputs).empty(), "nested ELSE paths do not keep the IF stack slots");
     shader_free(else_chain);
 
+    // A program's key is made from the words its entry can run, and a subroutine is its CALL's words and no more. The console's shader
+    // memory keeps the end of a longer program loaded before (gpu.cpp's code_size only grows), where a build has the program alone:
+    // both must make the same key. The eleven-bool program above ends with its subroutine (word 27) and a NOP.
+    {
+        std::vector<u32> alone = program(11), after_longer = program(11);
+        // what a longer program left from word 29 on: ifs on bools 12 and 13, an instruction with another operand descriptor, its END
+        after_longer.insert(after_longer.end(), {flow(IFU, 12, 31, 0), mov(6, 1) | 5, flow(IFU, 13, 33, 0), mov(7, 2) | 6, NOP, END});
+        const u32 longer_words = (u32)after_longer.size();
+        alone.resize(512);
+        after_longer.resize(512);
+        u32 swz2[512] = {0x36F, 0, 0, 0, 0, 0x36F, 0x36F};
+        ShaderProgram *own = shader_decode(alone.data(), 29, swz2), *stale = shader_decode(after_longer.data(), longer_words, swz2);
+        expect(vs_variant_key(own, 0, some, slots) == vs_variant_key(stale, 0, some, slots) &&
+               vs_variant_key(own, 0, none, slots, 0x7FF) == vs_variant_key(stale, 0, none, slots, 0x7FF),
+               "a longer program's leftover words after the last subroutine don't change the key");
+        expect(vs_open_bools(stale, 0) == 0x7FF, "nor the bools the program is taken to read");
+        u32 in_own = 0, in_stale = 0;
+        expect(gen_vs_glsl(own, 0, 0, iu, slots, &in_own) == gen_vs_glsl(stale, 0, 0, iu, slots, &in_stale), "nor the shader written for it");
+        // the subroutine's own word still counts, as does one the main program runs
+        std::vector<u32> other_sub = program(11), other_main = program(11);
+        other_sub[27] = mov(5, 1);
+        other_main[7] = mov(2, 2);
+        other_sub.resize(512);
+        other_main.resize(512);
+        ShaderProgram *s1 = shader_decode(other_sub.data(), 29, swz2), *s2 = shader_decode(other_main.data(), 29, swz2);
+        expect(vs_variant_key(own, 0, some, slots) != vs_variant_key(s1, 0, some, slots), "a subroutine's words are in the key");
+        expect(vs_variant_key(own, 0, some, slots) != vs_variant_key(s2, 0, some, slots), "the main program's words are in the key");
+        // a subroutine called for two words has both
+        std::vector<u32> two = program(11), two_other = program(11);
+        two[5] = two_other[5] = flow(CALLU, 2, 27, 2);
+        two_other[28] = mov(6, 3);
+        two.resize(512);
+        two_other.resize(512);
+        ShaderProgram *t1 = shader_decode(two.data(), 29, swz2), *t2 = shader_decode(two_other.data(), 29, swz2);
+        expect(vs_variant_key(t1, 0, some, slots) != vs_variant_key(t2, 0, some, slots), "every word a CALL covers is in the key");
+        // A block that ends the program doesn't hide what comes after it: 0: if (b0) { 1: end } 2: o0 = v<n>; 3: end
+        std::vector<u32> e1 = {flow(IFU, 0, 2, 0), END, mov(0, 1), END}, e2 = {flow(IFU, 0, 2, 0), END, mov(0, 2), END};
+        e1.resize(512);
+        e2.resize(512);
+        ShaderProgram *b1 = shader_decode(e1.data(), 4, swz2), *b2 = shader_decode(e2.data(), 4, swz2);
+        expect(vs_variant_key(b1, 0, none, slots) != vs_variant_key(b2, 0, none, slots), "the words after an if whose block ends the program are in the key");
+        // A jump out of a subroutine never returns: what it lands on is read to the next END, like the main program.
+        // 0: call 3 for one word; 1: end; 2: nop; 3: jump to 5; 4: nop; 5: o0 = v<n>; 6: end
+        std::vector<u32> j1 = {flow(0x24, 0, 3, 1), END, NOP, flow(0x2c, 0, 5, 0), NOP, mov(0, 1), END}, j2 = j1;
+        j2[5] = mov(0, 2);
+        j1.resize(512);
+        j2.resize(512);
+        ShaderProgram *g1 = shader_decode(j1.data(), 7, swz2), *g2 = shader_decode(j2.data(), 7, swz2);
+        expect(vs_variant_key(g1, 0, none, slots) != vs_variant_key(g2, 0, none, slots), "the words a jump out of a subroutine lands on are in the key");
+        // So does an if that skips its block onto the subroutine's end: shader_run looks for the return only as it steps from one word to
+        // the next. 0: call 3 for two words; 1: end; 2: nop; 3: if (b0) { 4: nop } 5: o0 = v<n>; 6: end
+        std::vector<u32> k1 = {flow(0x24, 0, 3, 2), END, NOP, flow(IFU, 0, 5, 0), NOP, mov(0, 1), END}, k2 = k1;
+        k2[5] = mov(0, 2);
+        k1.resize(512);
+        k2.resize(512);
+        ShaderProgram *h1 = shader_decode(k1.data(), 7, swz2), *h2 = shader_decode(k2.data(), 7, swz2);
+        expect(vs_variant_key(h1, 0, none, slots) != vs_variant_key(h2, 0, none, slots), "the words an if skips to at a subroutine's end are in the key");
+        // A main program with no END of its own does run into what lies after it, on a 3DS too: those words stay in its key.
+        std::vector<u32> open_end = {mov(0, 0), mov(1, 1)}, open_tail = {mov(0, 0), mov(1, 1), mov(2, 2), END};
+        open_end.resize(512, 0);
+        open_tail.resize(512, 0);
+        ShaderProgram *n1 = shader_decode(open_end.data(), 2, swz2), *n2 = shader_decode(open_tail.data(), 4, swz2);
+        expect(vs_variant_key(n1, 0, none, slots) != vs_variant_key(n2, 0, none, slots), "a main program that doesn't end keeps the words it runs into");
+        for (ShaderProgram *x : {own, stale, s1, s2, t1, t2, b1, b2, g1, g2, h1, h2, n1, n2}) shader_free(x);
+    }
+
     printf(failures ? "open bools: %d failed\n" : "open bools: ok\n", failures);
     return failures ? EXIT_FAILURE : EXIT_SUCCESS;
 }
