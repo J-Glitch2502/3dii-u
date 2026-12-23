@@ -31,6 +31,12 @@ try:
         objs.append(obj)
     assert filecmp.cmp(objs[0], objs[1], shallow=False), 'the cached object differs'
     assert not filecmp.cmp(objs[0], objs[2], shallow=False), 'a changed header reused the old object'
+    # Verify single-pass helper strips preprocessor-only flags cleanly
+    stripped = b3._strip_pp_flags(['gcc', '-O2', '-I/inc', '-I', '/inc2', '-isystem', '/sys', '-include', 'pre.h', '-DFOO=1', '-D', 'BAR', '-UBAZ', '-MMD', '-MF', 'a.d', '-mcpu=750'])
+    assert stripped == ['gcc', '-O2', '-mcpu=750'], f'unexpected stripped flags: {stripped}'
+    k_only = b3.objcache.key(flags, src, os.path.join(tmp, 'k.d'))
+    k_pp, pp_bytes = b3.objcache.key_and_pp(flags, src, os.path.join(tmp, 'kpp.d'))
+    assert k_only == k_pp and pp_bytes and b'return a * 5;' in pp_bytes, 'key_and_pp mismatch'
     print('cache of compiled code: ok')
 finally:
     shutil.rmtree(tmp, ignore_errors=True)

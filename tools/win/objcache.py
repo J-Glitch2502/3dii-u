@@ -61,22 +61,28 @@ def _compiler_id(exe):
     return f'{os.path.basename(exe)} {st.st_size} {int(st.st_mtime)}'
 
 
-def key(argv, src, deps):
-    """the cache key for compiling src with argv (the compiler first, no -c/-o), or None if the preprocessor fails (the compile reports it).
-    The same pass writes the dependency file the compile would (deps), so a fetched object needs no compile at all. Line markers stay in when the
-    flags ask for debug information, whose line tables come from them."""
+def key_and_pp(argv, src, deps):
+    """Returns (cache_key, preprocessed_bytes) for compiling src with argv (the compiler first, no -c/-o), or (None, None) if the preprocessor
+    fails (the compile reports it). The same pass writes the dependency file the compile would (deps), so both cache hits and cache misses avoid
+    re-running the preprocessor. Line markers stay in when the flags ask for debug information, whose line tables come from them."""
     _checked(deps)  # the preprocessor writes this sidecar before a cache lookup
     flags = [a for a in argv[1:] if not a.startswith(('-I', '-isystem', '-MF', '-MMD')) and not os.path.isabs(a)]
     marks = [] if '-g' in argv else ['-P']
     pp = subprocess.run([argv[0]] + [a for a in argv[1:] if a != '-MMD'] + ['-E'] + marks + ['-MMD', '-MF', deps, src], stdout=subprocess.PIPE,
                         stderr=subprocess.DEVNULL)
     if pp.returncode:
-        return None
+        return None, None
     h = hashlib.sha256()
     h.update(_compiler_id(argv[0]).encode())
     h.update('\0'.join(flags).encode())
     h.update(pp.stdout)
-    return h.hexdigest()
+    return h.hexdigest(), pp.stdout
+
+
+def key(argv, src, deps):
+    """the cache key for compiling src with argv (the compiler first, no -c/-o), or None if the preprocessor fails (the compile reports it)."""
+    k, _ = key_and_pp(argv, src, deps)
+    return k
 
 
 def _path(cache, k, suffix='.o'):
