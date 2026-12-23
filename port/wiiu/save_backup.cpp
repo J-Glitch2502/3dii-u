@@ -29,6 +29,7 @@ namespace fs = std::filesystem;
 using Path = fs::path;
 struct Context { Path save, card; uint64_t id; std::string title; };
 constexpr char secure_part[] = "savedata.secure";
+constexpr char format_part[] = "extdata.format", format_end[] = ".format";
 constexpr unsigned secure_bit = 1u << 2;
 constexpr const char *parts[] = {"savedata", "extdata", secure_part};
 constexpr const char *card_mount = "fs:/vol/external01";
@@ -90,6 +91,11 @@ bool backup_name(const std::string &s) {
 bool ext_id(const std::string &s) {
     return s.size() == 16 && s.find_first_not_of("0123456789abcdef") == std::string::npos;
 }
+// What an extra data was made with, which the filesystem keeps beside its folder (fs.cpp, keep_format_info)
+bool format_file(const std::string &s) {
+    const size_t end = sizeof format_end - 1;
+    return s.size() == 16 + end && s.ends_with(format_end) && ext_id(s.substr(0, 16));
+}
 Path game(const Context &c, const char *kind) { return c.card / "3ds" / "Checkpoint" / kind / folder_name(c); }
 Path transaction(const Context &c) { return c.save / restore_journal; }
 
@@ -100,6 +106,10 @@ bool checked_path(const Path &p, const std::string *account_mount, Stat status) 
     for (Path at = p; !at.empty(); ) {
         std::error_code ec;
         const auto st = status(at, ec);
+        // The system may refuse to tell of the account's mount itself while all that is in it is open to the game (2026-12-22, saves on USB:
+        // every backup said there was no save). What was asked for is below it, and was looked at on the way up.
+        if (account_mount && !account_mount->empty() && at == *account_mount && at != p &&
+            (ec == std::errc::operation_not_permitted || ec == std::errc::permission_denied)) return true;
         if (ec && ec != std::errc::no_such_file_or_directory) return false;
         if (!ec && fs::exists(st)) {
             if (!fs::is_directory(st) && !fs::is_regular_file(st)) return false;
@@ -249,8 +259,12 @@ bool list_ids(const Path &p, std::vector<std::string> &ids) {
     fs::directory_iterator it(p, ec), end;
     while (!ec && it != end) {
         const std::string id = it->path().filename().string();
-        if (!ext_id(id) || !directory(it->path())) return false;
-        ids.push_back(id);
+        if (format_file(id)) {
+            if (!checked(it->path()) || directory(it->path())) return false;
+        } else {
+            if (!ext_id(id) || !directory(it->path())) return false;
+            ids.push_back(id);
+        }
         it.increment(ec);
     }
     std::sort(ids.begin(), ids.end());
@@ -305,6 +319,12 @@ bool export_backup(const Context &c, time_t now, std::string &message) {
     }
     if (ok) ok = put(temp / "meta" / "pair.txt", pairing);
     if (ok && present(secure)) ok = copy_tree(secure, temp / "meta" / secure_part);
+    // Beside the pairing, not with the game's files: Checkpoint has no such file
+    for (const auto &id : ids) {
+        const Path format = c.save / "extdata" / (id + format_end);
+        std::string made;
+        if (ok && present(format)) ok = read(format, made) && mkdirs(temp / "meta" / format_part) && put(temp / "meta" / format_part / (id + format_end), made);
+    }
     if (!ok) message = card_copy;
     // Save is published last: an incomplete pair cannot be selected by newest().
     if (ok) ok = move(ids.size() == 1 ? temp / "extra" / "data" : temp / "extra", extra / name);
@@ -474,6 +494,13 @@ Restore take(const Context &c, std::string &message) {
     bool ok = copy_tree(save, tx / "next" / "savedata");
     if (ok && !ids.empty()) ok = mkdirs(tx / "next" / "extdata");
     for (const auto &id : ids) if (ok) ok = copy_tree(ids.size() == 1 ? extra : extra / id, tx / "next" / "extdata" / id);
+    // Without it a game may call its extra data corrupted. A backup that has none leaves the one in place now.
+    for (const auto &id : ids) {
+        const Path kept = meta / format_part / (id + format_end), now = c.save / "extdata" / (id + format_end);
+        const Path &format = present(kept) ? kept : now;
+        std::string made;
+        if (ok && present(format)) ok = read(format, made) && put(tx / "next" / "extdata" / (id + format_end), made);
+    }
     if (ok && (p.after & secure_bit)) ok = copy_tree(secure, tx / "next" / secure_part);
     if (!ok || !publish(tx / "ready", plan_record(c, p)) || !flush()) return Restore::Deferred;
     for (unsigned i = 0; ok && i < std::size(parts); ++i) if (p.selected & (1u << i)) {

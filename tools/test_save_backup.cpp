@@ -105,6 +105,16 @@ int main() {
     };
     assert(!bad_child(fs::file_type::symlink, {}));
     assert(!bad_child(fs::file_type::none, std::errc::permission_denied));
+    // the account's mount refuses to tell of itself, and only that is let through (a console, 2026-12-22)
+    auto closed = [&](const Path &asked, const Path &refused) {
+        return checked_path(asked, &account, [&](const Path &p, std::error_code &ec) {
+            if (p != refused) return fsa_status(p, ec);
+            ec = std::make_error_code(std::errc::operation_not_permitted);
+            return fs::file_status(fs::file_type::none);
+        });
+    };
+    assert(closed(save, account) && closed(save / ".checkpoint-restore", account));
+    assert(!closed(account, account) && !closed(save, save) && !closed(save, save.parent_path()));
 
     const fs::path temp = fs::canonical(fs::temp_directory_path());
     const fs::path root = temp / ("3dii-u-backup-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -117,6 +127,7 @@ int main() {
         file(c.save / "savedata" / "nested" / "empty", "");
         file(c.save / "extdata" / id1 / "photo", "photo1" + binary);
         file(c.save / "extdata" / id2 / "file", "photo2");
+        file(c.save / "extdata" / (id1 + ".format"), "made" + binary);  // as the filesystem leaves beside each (2026-12-22, a console)
         file(c.save / secure_part / secure_slot, saved_value);
         file(c.save / secure_part / "00001001", std::string(8, '\0'));
         file(c.save / "settings.ini", "must stay");
@@ -161,6 +172,8 @@ int main() {
     const auto name = exported(c);
     assert(snapshot(game(c, "saves") / name) == saved);
     assert(snapshot(game(c, ".3dii-u") / name / secure_part) == secure);
+    assert(bytes(game(c, ".3dii-u") / name / format_part / (id1 + ".format")) == "made" + binary);
+    assert(!fs::exists(game(c, "extdata") / name / (id1 + ".format")));
     current_progress(c);
     assert(take(c, message) == Restore::Restored);
     assert(snapshot(c.save / "savedata") == saved && snapshot(c.save / "extdata") == extra);
@@ -230,6 +243,17 @@ int main() {
     fs::remove_all(c.save / "extdata");
     assert(take(c, message) == Restore::Restored);
     assert(bytes(c.save / "extdata" / id1 / "photo") == "photo1" + binary);
+
+    // A backup made without the extra data's format leaves the current one, and anything else beside the folders is still refused.
+    c = context();
+    const auto unformatted = exported(c);
+    fs::remove_all(game(c, ".3dii-u") / unformatted / format_part);
+    file(c.save / "extdata" / (id1 + ".format"), "now");
+    assert(take(c, message) == Restore::Restored && bytes(c.save / "extdata" / (id1 + ".format")) == "now");
+    for (const char *stray : {"notes.txt", "863.format", "0000000000000863.formats"}) {
+        c = context(); file(c.save / "extdata" / stray, "x");
+        assert(!export_backup(c, now, message) && message.find("unexpected file") != std::string::npos);
+    }
 
     // A paired snapshot with no extdata or secure values retires the later copies.
     c = context();
