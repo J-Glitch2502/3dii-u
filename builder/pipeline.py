@@ -698,6 +698,10 @@ def build(a):
         textures = os.path.join(game_dir, 'tex_pack.bin') if texpack.write(mod_list, os.path.join(game_dir, 'tex_pack.bin'), lambda s: print(s, flush=True)) else None
         for m in mod_list:
             m.close()
+        if not code_mods:
+            import oot3d_freecam_patch
+            if oot3d_freecam_patch.apply_oot3d_freecam(game_dir, game.title_id):
+                print('Ocarina of Time 3D Free Cam (Roberto-Nessy): native right-stick free camera enabled.', flush=True)
     except (dumps.DumpError, decrypt.DecryptError, mods.ModError) as e:
         fail(str(e))
     # patches to the game's code (mods.code_changes) leave what earlier runs learned about the rest of it true; new modules or a new program don't

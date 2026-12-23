@@ -20,6 +20,7 @@ namespace wiiu { bool av_timing_enabled(); }
 #include <set>
 
 #include "loader.h"
+#include "oot3d_freecam.h"
 #include "service.h"
 #include "services/services.h"
 
@@ -1652,6 +1653,10 @@ std::string kstats_report(u64 frames) {
 volatile u32 svcs;
 
 void svc_dispatch(CPU *c, u32 imm) {
+    if (imm == 0x7Eu) {
+        oot3d_freecam::svc_dispatch(c);
+        return;
+    }
 #ifdef __WIIU__
     const bool timed = detailed_diagnostics(current_thread());
     const u64 asked = timed ? real_ns() : 0;
