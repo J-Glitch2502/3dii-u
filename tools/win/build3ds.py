@@ -1001,6 +1001,11 @@ def prepare_vertex_logs(g, shadergen):
     inventory = observation_catalog.validate(ROOT)
     if not getattr(g, 'skip_catalog', False):
         observation_catalog.stage_own(ROOT, getattr(g, 'observation_slug', g.name), logs)
+        siblings = observation_catalog.stage_siblings(ROOT, getattr(g, 'observation_slug', g.name), logs)
+        if siblings:
+            print(f'Fragment observations of games on this engine: {len(siblings)} logs staged as this game\'s own', flush=True)
+    else:
+        observation_catalog.stage_siblings(ROOT, None, logs)  # a cold or modified build borrows nothing: what an earlier build staged goes
     print(f'Shader observation inventory: {len(inventory["files"])} files verified', flush=True)
     run_dir = f'{WORK}/run_{g.name}'
     for f in ('vs_log.bin', 'fs_log.bin'):
