@@ -1741,6 +1741,8 @@ static std::string glsl_text(std::string s, bool gs) {
     if (gs) replace_all("uInt[", "gInt[");
     replace_all("const float4", "vec4");
     replace_all("float4(1.0 / ", "vs_lim(1.0 / ");  // gen_vs_glsl says why
+    replace_all("float4(precise::log2(", "vs_lg2((");  // (shadergen.cpp's vs_registers says why)
+    replace_all("float4(precise::exp2(", "vs_ex2((");
     replace_all("float4", "vec4");
     replace_all("precise::", "");
     replace_all("P.f[", "f[");
