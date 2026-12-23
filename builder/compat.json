@@ -103,6 +103,7 @@
     "000400000018E800": {"name": "BOXBOXBOY!", "status": "Plays", "note": "Playtest report #485: played well. The game seems to play perfectly with no issues."},
     "000400000018F200": {"name": "Dragon Quest VIII", "status": "Plays", "note": "Playtest report #180: played well. Plays great so far (still in Prologue), early figting, entering and leaving houses, adjusting controls, quick save, and reloading quick saves, everything works as expected. Resolution is bumped up to 720p for the entire game, 29 to 30 FPS all of the time, except p…"},
     "000400000018FF00": {"name": "80's OVERDRIVE", "status": "Plays", "note": "Playtest report #193: played well. The game run almost perfect 57-60fps"},
+    "0004000000191000": {"name": "Yokai Watch 3 SUSHI", "status": "Plays", "note": "Playtest report #561: played with issues. 妖怪を友達にする際モデルの読み込みや、背景のぼかし処理により重くなっている"},
     "0004000000194200": {"name": "Corpse Party", "status": "Plays", "note": "Playtest report #194: played well. The game works at 30-45 fps but the character move a little slow"},
     "0004000000194400": {"name": "Conveni Dream", "status": "Plays", "note": "Playtest report #433: played well. It works fine, but its hard to install because you need the seed for he cia, but its a great game :D"},
     "0004000000197100": {"name": "MONSTER HUNTER XX", "status": "Limited", "note": "Playtest report #511: didn't work. It starts up fine, but it freezes when I try to create a character."},
