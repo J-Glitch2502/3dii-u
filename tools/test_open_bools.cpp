@@ -113,6 +113,21 @@ int main() {
     expect(gen_vs_glsl(l, 0, 1u << 0, iu, slots, &inputs).empty() && !gen_vs_glsl(l, 0, 0, iu, slots, &inputs).empty(),
            "a jump onto a loop's end isn't written as the loop's end");
 
+    // A power is exp2(log2(w) * p), and a GPU's log2(0) * 0 is NaN where a PICA's is 0: neither is written bare (shadergen.cpp's vs_registers)
+    {
+        std::vector<u32> power = {0x06u << 26 | 0 << 21 | 0 << 12, 0x05u << 26 | 1 << 21 | 1 << 12, 0x0Eu << 26 | 2 << 21 | 2 << 12, END};  // o0 = log2(v0); o1 = exp2(v1); o2 = 1 / v2
+        power.resize(512);
+        ShaderProgram *w = shader_decode(power.data(), 4, swizzle);
+        const std::string text = gen_vs_glsl(w, 0, 0, iu, slots, &inputs);
+        const std::string body = text.substr(text.find("void main()"));
+        expect(body.find("vs_lg2(") != std::string::npos && body.find("vs_ex2(") != std::string::npos && body.find("vs_lim(1.0 / ") != std::string::npos,
+               "a logarithm, a power of two and a reciprocal go through the helpers that stop short of infinity");
+        expect(body.find(" log2(") == std::string::npos && body.find("(log2(") == std::string::npos && body.find(" exp2(") == std::string::npos && body.find("(exp2(") == std::string::npos,
+               "and none of them is written bare");
+        expect(text.find("vec4 vs_lg2(float x)") != std::string::npos && text.find("vec4 vs_ex2(float x)") != std::string::npos, "the helpers are in the shader");
+        shader_free(w);
+    }
+
     std::vector<u32> deep(512, NOP);
     for (u32 i = 0; i < 8; i++) deep[i] = flow(IFU, 0, 20 - i, 0);
     deep[8] = flow(IFU, 1, 11, 0);
