@@ -11,6 +11,8 @@
 #include "../service.h"
 #include "services.h"
 #ifdef __WIIU__
+#include <coreinit/dynload.h>
+#include <nn/nfp.h>
 #include "uds_service.h"
 #endif
 
@@ -1230,6 +1232,499 @@ struct Am : Service {
     }
 };
 
+// Native 3DS nfc:u / nfc:m bridged to Wii U GamePad NFC reader (nn_nfp.rpl via OSDynLoad).
+struct NfcService : Service {
+    using Service::Service;
+    std::shared_ptr<Event> ev_activate = make_event(ONESHOT, "nfc activate");
+    std::shared_ptr<Event> ev_deactivate = make_event(ONESHOT, "nfc deactivate");
+    u32 state = 0;  // 0=Uninit, 1=Init/Stopped, 2=Scanning, 3=InRange, 4=OutOfRange, 5=Mounted, 6=MountedRom
+    u32 generation = 0;
+    bool initialized = false;
+    bool scanning = false;
+
+#ifdef __WIIU__
+    struct WiiUNfpApi {
+        bool tried = false;
+        bool ok = false;
+        nn::nfp::NfpState (*GetNfpState)() = nullptr;
+        nn::Result (*Initialize)() = nullptr;
+        nn::Result (*Finalize)() = nullptr;
+        nn::Result (*StartDetection)() = nullptr;
+        nn::Result (*StopDetection)() = nullptr;
+        nn::Result (*Mount)() = nullptr;
+        nn::Result (*MountRom)() = nullptr;
+        nn::Result (*Unmount)() = nullptr;
+        nn::Result (*Flush)() = nullptr;
+        nn::Result (*OpenApplicationArea)(uint32_t) = nullptr;
+        nn::Result (*CreateApplicationArea)(const nn::nfp::ApplicationAreaCreateInfo &) = nullptr;
+        nn::Result (*ReadApplicationArea)(void *, uint32_t) = nullptr;
+        nn::Result (*WriteApplicationArea)(const void *, uint32_t, const nn::nfp::TagId &) = nullptr;
+        nn::Result (*GetTagInfo)(nn::nfp::TagInfo *) = nullptr;
+        nn::Result (*GetNfpCommonInfo)(nn::nfp::CommonInfo *) = nullptr;
+        nn::Result (*GetNfpRegisterInfo)(nn::nfp::RegisterInfo *) = nullptr;
+        nn::Result (*GetNfpRomInfo)(nn::nfp::RomInfo *) = nullptr;
+        nn::Result (*InitializeCreateInfo)(nn::nfp::ApplicationAreaCreateInfo *) = nullptr;
+        nn::nfp::TagId last_tag_id{};
+
+        bool ensure() {
+            if (tried) return ok;
+            tried = true;
+            OSDynLoad_Module m = nullptr;
+            if (OSDynLoad_Acquire("nn_nfp.rpl", &m) != OS_DYNLOAD_OK || !m) {
+                LOG("[nfc] nn_nfp.rpl unavailable\n");
+                return false;
+            }
+            const struct { const char *sym; void **dst; } req[] = {
+                {"GetNfpState__Q2_2nn3nfpFv", (void **)&GetNfpState},
+                {"Initialize__Q2_2nn3nfpFv", (void **)&Initialize},
+                {"Finalize__Q2_2nn3nfpFv", (void **)&Finalize},
+                {"StartDetection__Q2_2nn3nfpFv", (void **)&StartDetection},
+                {"StopDetection__Q2_2nn3nfpFv", (void **)&StopDetection},
+                {"Mount__Q2_2nn3nfpFv", (void **)&Mount},
+                {"MountRom__Q2_2nn3nfpFv", (void **)&MountRom},
+                {"Unmount__Q2_2nn3nfpFv", (void **)&Unmount},
+                {"Flush__Q2_2nn3nfpFv", (void **)&Flush},
+                {"OpenApplicationArea__Q2_2nn3nfpFUi", (void **)&OpenApplicationArea},
+                {"CreateApplicationArea__Q2_2nn3nfpFRCQ3_2nn3nfp25ApplicationAreaCreateInfo", (void **)&CreateApplicationArea},
+                {"ReadApplicationArea__Q2_2nn3nfpFPvUi", (void **)&ReadApplicationArea},
+                {"WriteApplicationArea__Q2_2nn3nfpFPCvUiRCQ3_2nn3nfp5TagId", (void **)&WriteApplicationArea},
+                {"GetTagInfo__Q2_2nn3nfpFPQ3_2nn3nfp7TagInfo", (void **)&GetTagInfo},
+                {"GetNfpCommonInfo__Q2_2nn3nfpFPQ3_2nn3nfp10CommonInfo", (void **)&GetNfpCommonInfo},
+                {"GetNfpRegisterInfo__Q2_2nn3nfpFPQ3_2nn3nfp12RegisterInfo", (void **)&GetNfpRegisterInfo},
+                {"GetNfpRomInfo__Q2_2nn3nfpFPQ3_2nn3nfp7RomInfo", (void **)&GetNfpRomInfo},
+                {"InitializeCreateInfo__Q2_2nn3nfpFPQ3_2nn3nfp25ApplicationAreaCreateInfo", (void **)&InitializeCreateInfo},
+            };
+            for (const auto &e : req) {
+                if (OSDynLoad_FindExport(m, OS_DYNLOAD_EXPORT_FUNC, e.sym, e.dst) != OS_DYNLOAD_OK || !*e.dst) {
+                    LOG("[nfc] missing nn_nfp export: %s\n", e.sym);
+                    return false;
+                }
+            }
+            ok = true;
+            LOG("[nfc] nn_nfp.rpl loaded (Wii U GamePad Amiibo reader ready)\n");
+            return true;
+        }
+    };
+    static WiiUNfpApi &api() {
+        static WiiUNfpApi a;
+        return a;
+    }
+
+    static u32 map_nfp_result(nn::Result r) {
+        if (r.IsSuccess()) return RES_OK;
+        const uint32_t d = r.GetDescription();
+        if (d == nn::nfp::RESULT_APP_AREA_MISSING) return 0xC8A17620u;
+        if (d == nn::nfp::RESULT_APP_AREA_ACCESS_ID_MISMATCH) return 0xC8A17638u;
+        if (d == nn::nfp::RESULT_NO_REGISTER_INFO) return 0xC8A17628u;
+        if (d == nn::nfp::RESULT_INVALID_STATE) return 0xC8A17600u;
+        return 0xC8A17600u;
+    }
+
+    static u32 map_nfp_state(nn::nfp::NfpState s) {
+        switch (s) {
+        case nn::nfp::NfpState::Uninitialized: return 0;
+        case nn::nfp::NfpState::Initialized:   return 1;
+        case nn::nfp::NfpState::Searching:     return 2;
+        case nn::nfp::NfpState::Found:         return 3;
+        case nn::nfp::NfpState::Removed:       return 4;
+        case nn::nfp::NfpState::Mounted:       return 5;
+        case nn::nfp::NfpState::MountedROM:    return 6;
+        default:                               return 1;
+        }
+    }
+
+    void sync_state() {
+        if (!api().ok || !initialized) return;
+        const u32 prev = state;
+        state = map_nfp_state(api().GetNfpState());
+        if (state == 3 && prev != 3 && prev != 5 && prev != 6) {
+            if (ev_activate) ev_activate->signal();
+        } else if (state == 4 && prev != 4) {
+            if (ev_deactivate) ev_deactivate->signal();
+        }
+    }
+#else
+    void sync_state() {}
+#endif
+
+#ifdef RECOMP_RESUMABLE
+    bool persistent_supported() const override { return true; }
+    bool capture(checkpoint::Image &im) override {
+        im.take(ev_activate); im.take(ev_deactivate);
+        im.take(state); im.take(generation); im.take(initialized); im.take(scanning);
+        return true;
+    }
+    void persistent_timeout(u64 g, u32) override { poll(static_cast<u32>(g)); }
+#endif
+
+    void schedule() {
+        if (!scanning) return;
+        std::weak_ptr<Service> weak = shared_from_this();
+        const u32 g = generation;
+        add_timeout(now_ns() + 50000000ull, [weak, g] {
+            if (auto s = weak.lock()) static_cast<NfcService *>(s.get())->poll(g);
+        } STATE_TIMEOUT(TimeoutKind::Service, nullptr, shared_from_this(), g));
+    }
+
+    void poll(u32 g) {
+        if (g != generation || !scanning) return;
+        sync_state();
+        schedule();
+    }
+
+    static void put_bytes(IPC &ipc, int start_word, const u8 *src, size_t n) {
+        const size_t words = (n + 3) / 4;
+        for (size_t i = 0; i < words; i++) {
+            u32 w = 0;
+            for (size_t b = 0; b < 4 && i * 4 + b < n; b++)
+                w |= (u32)src[i * 4 + b] << (b * 8);
+            ipc.set(start_word + (int)i, w);
+        }
+    }
+
+    void handle(IPC &ipc) override {
+        switch (ipc.cmd()) {
+        case 0x0001: {  // Initialize(optype)
+            u32 res = RES_OK;
+#ifdef __WIIU__
+            if (api().ensure()) {
+                if (api().GetNfpState() == nn::nfp::NfpState::Uninitialized) {
+                    res = map_nfp_result(api().Initialize());
+                }
+                if (res == RES_OK) {
+                    initialized = true;
+                    state = map_nfp_state(api().GetNfpState());
+                }
+            } else {
+                initialized = true;
+                state = 1;
+            }
+#else
+            initialized = true;
+            state = 1;
+#endif
+            ipc.result(res);
+            break;
+        }
+        case 0x0002: {  // Finalize(optype)
+            scanning = false;
+            ++generation;
+#ifdef __WIIU__
+            if (api().ok && initialized) {
+                api().StopDetection();
+                api().Finalize();
+            }
+#endif
+            initialized = false;
+            state = 0;
+            ipc.ok();
+            break;
+        }
+        case 0x0003:  // Connect (Old3DS adapter)
+        case 0x0004:  // Disconnect
+            ipc.ok();
+            break;
+        case 0x0005:  // StartDetection(u16)
+        case 0x001F: {  // StartOtherTagScanning
+            u32 res = RES_OK;
+#ifdef __WIIU__
+            if (api().ok && initialized) {
+                const auto cur = api().GetNfpState();
+                if (cur == nn::nfp::NfpState::Removed || cur == nn::nfp::NfpState::Mounted || cur == nn::nfp::NfpState::MountedROM) {
+                    api().StopDetection();
+                }
+                res = map_nfp_result(api().StartDetection());
+                sync_state();
+            } else {
+                state = 2;
+            }
+#else
+            state = 2;
+#endif
+            if (res == RES_OK) {
+                scanning = true;
+                ++generation;
+                schedule();
+            }
+            ipc.result(res);
+            break;
+        }
+        case 0x0006: {  // StopDetection
+            scanning = false;
+            ++generation;
+#ifdef __WIIU__
+            if (api().ok && initialized) {
+                api().StopDetection();
+                sync_state();
+            } else {
+                state = 1;
+            }
+#else
+            state = 1;
+#endif
+            ipc.ok();
+            break;
+        }
+        case 0x0007: {  // Mount (LoadAmiiboData)
+            u32 res = 0xC8A17600u;
+#ifdef __WIIU__
+            if (api().ok && initialized) {
+                auto r = api().Mount();
+                if (!r.IsSuccess()) r = api().MountRom();
+                res = map_nfp_result(r);
+                sync_state();
+                if (res == RES_OK && state == 6) state = 5;  // LoadAmiiboData expects DataReady (5)
+            }
+#endif
+            ipc.result(res);
+            break;
+        }
+        case 0x0008: {  // Unmount (ResetTagScanState)
+            u32 res = RES_OK;
+#ifdef __WIIU__
+            if (api().ok && initialized) {
+                res = map_nfp_result(api().Unmount());
+                sync_state();
+            }
+#endif
+            ipc.result(res);
+            break;
+        }
+        case 0x0009: {  // Flush (UpdateStoredAmiiboData)
+            u32 res = RES_OK;
+#ifdef __WIIU__
+            if (api().ok && initialized) res = map_nfp_result(api().Flush());
+#endif
+            ipc.result(res);
+            break;
+        }
+        case 0x000B:  // GetActivateEvent
+            ipc.ok(1, 2);
+            ipc.handles(2, {ev_activate});
+            break;
+        case 0x000C:  // GetDeactivateEvent
+            ipc.ok(1, 2);
+            ipc.handles(2, {ev_deactivate});
+            break;
+        case 0x000D:  // GetStatus (GetTagState)
+            sync_state();
+            ipc.ok(2);
+            ipc.set(2, state);
+            break;
+        case 0x000F:  // GetTargetConnectionStatus
+            ipc.ok(2);
+            ipc.set(2, 2);  // Connected / Ready
+            break;
+        case 0x0010: {  // GetTagInfo2 (0x60 bytes = 24 words)
+            u8 out[0x60]{};
+            u32 res = 0xC8A17600u;
+#ifdef __WIIU__
+            if (api().ok && initialized) {
+                nn::nfp::TagInfo ti{};
+                res = map_nfp_result(api().GetTagInfo(&ti));
+                if (res == RES_OK) {
+                    api().last_tag_id = ti.id;
+                    const u16 sz = std::min<u16>(ti.id.size, 10);
+                    out[0] = (u8)(sz & 0xFF); out[1] = (u8)(sz >> 8);
+                    out[2] = 0; out[3] = 2;
+                    std::memcpy(out + 4, ti.id.uid, sz);
+                }
+            }
+#endif
+            ipc.result(res, 25);
+            put_bytes(ipc, 2, out, sizeof out);
+            break;
+        }
+        case 0x0011: {  // GetTagInfo (0x2C bytes = 11 words)
+            u8 out[0x2C]{};
+            u32 res = 0xC8A17600u;
+#ifdef __WIIU__
+            if (api().ok && initialized) {
+                nn::nfp::TagInfo ti{};
+                res = map_nfp_result(api().GetTagInfo(&ti));
+                if (res == RES_OK) {
+                    api().last_tag_id = ti.id;
+                    const u16 sz = std::min<u16>(ti.id.size, 10);
+                    out[0] = (u8)(sz & 0xFF); out[1] = (u8)(sz >> 8);
+                    out[2] = 0; out[3] = 2;
+                    std::memcpy(out + 4, ti.id.uid, sz);
+                }
+            }
+#endif
+            ipc.result(res, 12);
+            put_bytes(ipc, 2, out, sizeof out);
+            break;
+        }
+        case 0x0012:  // GetConnectResult
+            ipc.ok(2);
+            ipc.set(2, RES_OK);
+            break;
+        case 0x0013: {  // OpenApplicationArea(access_id)
+            u32 res = 0xC8A17620u;
+#ifdef __WIIU__
+            if (api().ok && initialized) res = map_nfp_result(api().OpenApplicationArea(ipc[1]));
+#endif
+            ipc.result(res);
+            break;
+        }
+        case 0x0014: {  // CreateApplicationArea(access_id=ipc[1], size=ipc[2], ..., static_buf=ipc[18])
+            u32 res = 0xC8A17600u;
+#ifdef __WIIU__
+            const u32 access_id = ipc[1], size = std::min<u32>(ipc[2], 0xD8u);
+            const u32 buf_addr = ipc[18];
+            if (api().ok && initialized && size && guest_readable_locked(buf_addr, size)) {
+                u8 tmp[0xD8]{};
+                for (u32 i = 0; i < size; i++) tmp[i] = r8(buf_addr + i);
+                nn::nfp::ApplicationAreaCreateInfo ci{};
+                api().InitializeCreateInfo(&ci);
+                ci.accessID = access_id;
+                ci.data = tmp;
+                ci.size = size;
+                res = map_nfp_result(api().CreateApplicationArea(ci));
+            }
+#endif
+            ipc.result(res);
+            break;
+        }
+        case 0x0015: {  // ReadApplicationArea(size=ipc[1]) -> static buffer 0
+            const u32 req_sz = std::min<u32>(ipc[1], 0xD8u);
+            u32 cap = 0;
+            const u32 dst = ipc.static_buffer(0, &cap);
+            const u32 sz = std::min(req_sz, cap);
+            u32 res = 0xC8A17620u;
+#ifdef __WIIU__
+            if (api().ok && initialized && sz && guest_writable(dst, sz)) {
+                u8 tmp[0xD8]{};
+                res = map_nfp_result(api().ReadApplicationArea(tmp, sz));
+                if (res == RES_OK) {
+                    for (u32 i = 0; i < sz; i++) w8(dst + i, tmp[i]);
+                }
+            }
+#endif
+            ipc.result(res, 1, 2);
+            ipc.static_desc(2, 0, res == RES_OK ? sz : 0);
+            break;
+        }
+        case 0x0016: {  // WriteApplicationArea(size=ipc[1], tag_id=ipc[2..9], static_buf=ipc[11])
+            u32 res = 0xC8A17600u;
+#ifdef __WIIU__
+            const u32 size = std::min<u32>(ipc[1], 0xD8u);
+            const u32 buf_addr = ipc[11];
+            if (api().ok && initialized && size && guest_readable_locked(buf_addr, size)) {
+                u8 tmp[0xD8]{};
+                for (u32 i = 0; i < size; i++) tmp[i] = r8(buf_addr + i);
+                nn::nfp::TagId tid = api().last_tag_id;
+                if (tid.size == 0) {
+                    nn::nfp::TagInfo ti{};
+                    if (api().GetTagInfo(&ti).IsSuccess()) tid = ti.id;
+                }
+                res = map_nfp_result(api().WriteApplicationArea(tmp, size, tid));
+            }
+#endif
+            ipc.result(res);
+            break;
+        }
+        case 0x0017: {  // GetNfpRegisterInfo (NFC_AmiiboSettings, 0xA8 bytes = 42 words)
+            u8 out[0xA8]{};
+            u32 res = 0xC8A17628u;
+#ifdef __WIIU__
+            if (api().ok && initialized) {
+                nn::nfp::RegisterInfo ri{};
+                res = map_nfp_result(api().GetNfpRegisterInfo(&ri));
+                if (res == RES_OK) {
+                    std::array<u8, 0x60> host_mii{}, ctr_mii{};
+                    std::memcpy(host_mii.data(), &ri.mii, 0x60);
+                    if (mii_3ds(host_mii, ctr_mii)) std::memcpy(out, ctr_mii.data(), 0x60);
+                    else std::memcpy(out, host_mii.data(), 0x60);
+                    std::memcpy(out + 0x60, ri.name, 22);  // UTF-16BE on both Wii U and 3DS NFC_AmiiboSettings
+                    out[0x76] = ri.fontRegion & 0x0Fu;
+                    out[0x77] = ri.country;
+                    const u16 yr = ri.registerDate.year;
+                    out[0x78] = (u8)(yr & 0xFF); out[0x79] = (u8)(yr >> 8);
+                    out[0x7A] = ri.registerDate.month;
+                    out[0x7B] = ri.registerDate.day;
+                }
+            }
+#endif
+            ipc.result(res, 43);
+            put_bytes(ipc, 2, out, sizeof out);
+            break;
+        }
+        case 0x0018: {  // GetNfpCommonInfo (NFC_AmiiboConfig, 0x40 bytes = 16 words)
+            u8 out[0x40]{};
+            u32 res = 0xC8A17600u;
+#ifdef __WIIU__
+            if (api().ok && initialized) {
+                nn::nfp::CommonInfo ci{};
+                res = map_nfp_result(api().GetNfpCommonInfo(&ci));
+                if (res == RES_OK) {
+                    const u16 yr = ci.lastWriteDate.year;
+                    out[0x00] = (u8)(yr & 0xFF); out[0x01] = (u8)(yr >> 8);
+                    out[0x02] = ci.lastWriteDate.month;
+                    out[0x03] = ci.lastWriteDate.day;
+                    const u16 wr = ci.writes;
+                    out[0x04] = (u8)(wr & 0xFF); out[0x05] = (u8)(wr >> 8);
+                    std::memcpy(out + 0x06, ci.characterID, 3);
+                    out[0x09] = ci.seriesID;
+                    // numberingID in NTAG215/3DS NFC_AmiiboConfig is stored big-endian on wire
+                    out[0x0A] = (u8)(ci.numberingID >> 8);
+                    out[0x0B] = (u8)(ci.numberingID & 0xFF);
+                    out[0x0C] = ci.figureType;
+                    out[0x0D] = ci.figureVersion;
+                    const u16 app_sz = ci.applicationAreaSize ? ci.applicationAreaSize : 0xD8u;
+                    out[0x0E] = (u8)(app_sz & 0xFF); out[0x0F] = (u8)(app_sz >> 8);
+                }
+            }
+#endif
+            ipc.result(res, 17);
+            put_bytes(ipc, 2, out, sizeof out);
+            break;
+        }
+        case 0x0019: {  // InitializeCreateInfo (0x3C bytes = 15 words)
+            u8 out[0x3C]{};
+            ipc.ok(16);
+            put_bytes(ipc, 2, out, sizeof out);
+            break;
+        }
+        case 0x001A: {  // MountRom (LoadAmiiboDataPartially)
+            u32 res = 0xC8A17600u;
+#ifdef __WIIU__
+            if (api().ok && initialized) {
+                res = map_nfp_result(api().MountRom());
+                sync_state();
+            }
+#endif
+            ipc.result(res);
+            break;
+        }
+        case 0x001B: {  // GetIdentificationBlock (0x34 bytes = 13 words)
+            u8 out[0x34]{};
+            u32 res = 0xC8A17600u;
+#ifdef __WIIU__
+            if (api().ok && initialized) {
+                nn::nfp::RomInfo ri{};
+                res = map_nfp_result(api().GetNfpRomInfo(&ri));
+                if (res == RES_OK) {
+                    std::memcpy(out + 0x00, ri.characterID, 3);
+                    out[0x03] = ri.seriesID;
+                    out[0x04] = (u8)(ri.numberingID >> 8);
+                    out[0x05] = (u8)(ri.numberingID & 0xFF);
+                    out[0x06] = ri.figureType;
+                }
+            }
+#endif
+            ipc.result(res, 14);
+            put_bytes(ipc, 2, out, sizeof out);
+            break;
+        }
+        default:
+            unimplemented(ipc);
+            break;
+        }
+    }
+};
+
+
 void register_misc() {
     register_service(std::make_shared<Ptm>("ptm:u"));
     register_service(std::make_shared<Ptm>("ptm:sysm"));
@@ -1243,6 +1738,8 @@ void register_misc() {
     register_service(std::make_shared<Mic>("mic:u"));
     register_service(std::make_shared<Ir>("ir:USER"));
     register_service(std::make_shared<Iru>("ir:u"));
+    register_service(std::make_shared<NfcService>("nfc:u"));
+    register_service(std::make_shared<NfcService>("nfc:m"));
     register_service(ir_rst = std::make_shared<IrRst>("ir:rst"));
 #ifdef __WIIU__
     if (!register_room_uds())
@@ -1255,7 +1752,7 @@ void register_misc() {
     register_cam();
     register_service(std::make_shared<Ssl>("ssl:C"));
     for (const char *n : {"news:u", "soc:U", "http:C",
-                          "pxi:dev", "act:u", "nim:aoc", "qtm:u", "csnd:SND", "nfc:u"})
+                          "pxi:dev", "act:u", "nim:aoc", "qtm:u", "csnd:SND"})
         register_service(std::make_shared<Generic>(n));
 #ifdef __WIIU__
     register_room_dlp();
