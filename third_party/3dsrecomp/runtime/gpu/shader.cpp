@@ -191,19 +191,26 @@ ShaderProgram *shader_decode(const u32 *code, u32 code_size, const u32 *swizzle)
 
 // What an entry point actually runs: instruction memory keeps the tail of longer programs loaded earlier, so the words it was
 // decoded from don't identify a program, only those reachable from the entry do. id doesn't depend on the host's byte order.
+// A subroutine is its CALL's own words and no more: it returns at fdst + fnum (shader_run), with no END of its own. Read on from there to
+// the next END and a program's last subroutine runs into whatever a longer program left behind it, which a build's copy of the program
+// (the shader binary's own words, tools/dvlb_to_log.py) doesn't have: the console would then make another key than the build for the same
+// program, and have no shader for it.
 void shader_entry_info(const ShaderProgram *pc, u32 entry, u64 *id, u32 *bmask, u32 *lmask) {
     auto *p = const_cast<ShaderProgram *>(pc);
     auto it = p->entries.find(entry);
     if (it == p->entries.end()) {
         const u32 n = (u32)p->ins.size();
-        std::vector<char> seen(n, 0);
-        std::vector<u32> todo{entry};
+        // each word with the end it was read towards (0: not read): [start, end) is the main program to the memory's end, or a
+        // subroutine to its return. A word met again is read again only towards a later end.
+        std::vector<u32> seen(n, 0);
+        std::vector<std::pair<u32, u32>> todo{{entry, n}};
         ShaderProgram::EntryInfo e{0xcbf29ce484222325ull, 0, 0, 0};
         while (!todo.empty()) {
-            u32 i = todo.back();
+            u32 i = todo.back().first;
+            const u32 end = todo.back().second < n ? todo.back().second : n;
             todo.pop_back();
-            while (i < n && !seen[i]) {
-                seen[i] = 1;
+            while (i < end && seen[i] < end) {
+                seen[i] = end;
                 const DInst &I = p->ins[i];
                 if (I.op == OP_END) break;
                 switch (I.op) {
@@ -215,11 +222,17 @@ void shader_entry_info(const ShaderProgram *pc, u32 entry, u64 *id, u32 *bmask, 
                     break;
                 default: break;
                 }
-                if (I.op == OP_JMPU || I.op == OP_JMPC || I.op == OP_CALL || I.op == OP_CALLC || I.op == OP_CALLU) todo.push_back(I.fdst);
-                if (I.op == OP_IFU || I.op == OP_IFC) {
-                    todo.push_back(I.fdst);
-                    todo.push_back(I.fdst + I.fnum);
+                // Where a run goes on other than at the next word, shader_run doesn't look for a subroutine's return (it does so only as it
+                // steps from one word to the next): what lands inside the subroutine still returns at its end, and what lands on that end or
+                // past it has left for good, and runs to the next END like the main program.
+                const auto lands = [&](u32 at) { todo.push_back({at, at < end ? end : n}); };
+                if (I.op == OP_JMPU || I.op == OP_JMPC) lands(I.fdst);
+                if (I.op == OP_CALL || I.op == OP_CALLC || I.op == OP_CALLU) todo.push_back({I.fdst, (u32)I.fdst + I.fnum});
+                if (I.op == OP_IFU || I.op == OP_IFC) {  // (a block that ends with END still has what comes after it)
+                    lands(I.fdst);
+                    lands((u32)I.fdst + I.fnum);
                 }
+                if (I.op == OP_LOOP) lands((u32)I.fdst + 1);
                 i++;
             }
         }
