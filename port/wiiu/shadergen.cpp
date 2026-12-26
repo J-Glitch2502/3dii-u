@@ -844,6 +844,12 @@ const char *const vs_registers =
     // On a PICA 0 * infinity is 0. Superstar Saga's menu program divides by a z of 0 and multiplies that by 0: NaN here put its text boxes nowhere. Every multiply
     // doing what a PICA does took up to 54 registers, over a real GPU's 48 (tools/shadergen_main.cpp checks), so reciprocals stop short of infinity instead: 1e20 is past any PICA float.
     "vec4 vs_lim(float x) { return vec4(clamp(x, -1e20, 1e20)); }\n"
+    // The same for a logarithm and a power of two, which a program makes a power from: exp2(log2(w) * p). log2(0) is -infinity, and times a
+    // p of 0 that is 0 on a PICA and in shader_run, so the power is 1; a GPU has NaN. Game Freak's sway program (Pokémon Y, Alpha Sapphire)
+    // has w and p both 0 at every vertex while the uniforms it takes them from are 0, and adds what it made to the vertex's position.
+    // Only the infinities stop short: the logarithm of a negative number stays NaN, as it is there.
+    "vec4 vs_lg2(float x) { return vec4(x == 0.0 ? -1e20 : log2(x)); }\n"
+    "vec4 vs_ex2(float x) { return vec4(x >= 128.0 ? 1e20 : exp2(x)); }\n"
     "int vs_s32(float x) { return int(x); }\n"
     // Fetch a valid uniform even for the constant-one range, then select the result. A conditional fetch makes CafeGLSL retain
     // many bone matrices across branches: MH4U's skinning shader needs 54 registers that way, but 32 with this equivalent lookup.
