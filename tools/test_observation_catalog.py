@@ -95,5 +95,62 @@ class CatalogTests(unittest.TestCase):
                 with self.assertRaises(ValueError):b.prepare_logs(g,'unused')
                 run.assert_not_called()
 
+    def test_engine_siblings_become_own_fragment_logs(self):
+        with tempfile.TemporaryDirectory() as t:
+            root=Path(t);state=struct.pack('<II',4,1024);tagged=b'FS  '+struct.pack('<II',4,1026)
+            vertex=b'VS  '+struct.pack('<3I',0,1,1)+bytes(8)+bytes(56)
+            inventory(root, {
+                'games/sib/shader_logs/cemu_1.bin': state,
+                'games/sib/shader_logs/misses.bin': tagged+state,
+                'games/sib/shader_logs/run.bin': vertex+state,           # another game's vertex programs stay where they are
+                'games/sib/shader_logs/variants.bin': state,             # a guess, not what a run met
+                'games/sib/shader_logs/preserved_fs.bin': state,
+                'games/sib/shader_logs/compile_only_console_fs.bin': state,
+                'games/sib/shader_logs/cemu_1.vsf': b'fingerprints',
+                'games/lone/shader_logs/fs_log.bin': state,
+            })
+            self.assertTrue(catalog.fragment_only(state) and catalog.fragment_only(tagged+state))
+            for bad in (b'',vertex+state,state[:-1],struct.pack('<II',6,1),struct.pack('<I',0)):
+                self.assertFalse(catalog.fragment_only(bad))
+            logs=root/'dump/shader_logs'
+            with patch.dict(catalog.ENGINE_SIBLINGS,{'a':('sib','absent')},clear=True):
+                self.assertEqual(catalog.stage_siblings(root,'lone',logs),[])
+                self.assertFalse(logs.exists())
+                self.assertEqual(catalog.stage_siblings(root,'a',logs),['catalog_sibling_sib_cemu_1.bin','catalog_sibling_sib_misses.bin'])
+                self.assertEqual(sorted(f.name for f in logs.iterdir()),['catalog_sibling_sib_cemu_1.bin','catalog_sibling_sib_misses.bin'])
+                self.assertEqual((logs/'catalog_sibling_sib_misses.bin').read_bytes(),tagged+state)
+                private=struct.pack('<II',4,1028)
+                (logs/'catalog_sibling_gone_old.bin').write_bytes(state);(logs/'fs_log.bin').write_bytes(private)
+                catalog.stage_siblings(root,'a',logs)
+                self.assertFalse((logs/'catalog_sibling_gone_old.bin').exists())
+                self.assertEqual((logs/'fs_log.bin').read_bytes(),private)
+                # the build: the siblings' states are the game's own for every prediction, and a cold build's are withdrawn
+                source=Path(__file__).resolve().parent/'win/build3ds.py'
+                shutil.copyfile(source.parent.parent/'fs_variants.py',root/'tools/fs_variants.py')
+                spec=importlib.util.spec_from_file_location('catalog_test_build3ds_siblings',source);b=importlib.util.module_from_spec(spec);spec.loader.exec_module(b)
+                b.ROOT=str(root);b.WORK=str(root/'work')
+                g=SimpleNamespace(dir=str(root/'dump'),name='a_v1024',observation_slug='a')
+                with (patch.object(b,'run',return_value=SimpleNamespace(stdout='',returncode=0)) as run,
+                      patch.object(fragment_neighborhood,'write',wraps=fragment_neighborhood.write) as neighborhood):
+                    b.prepare_logs(g,'unused-generator')
+                own={'catalog_sibling_sib_cemu_1.bin','catalog_sibling_sib_misses.bin','fs_log.bin'}
+                self.assertEqual({Path(f).name for f in neighborhood.call_args.args[1]},own)
+                self.assertTrue(own<={Path(f).name for f in run.call_args.args[0][5:]})
+                g.skip_catalog=True
+                with patch.object(b,'run',return_value=SimpleNamespace(stdout='',returncode=0)):
+                    b.prepare_logs(g,'unused-generator')
+                self.assertEqual([f.name for f in logs.glob('catalog_sibling_*')],[])
+
+    def test_sun_and_moon_take_the_ultra_games_observations(self):
+        root=Path(__file__).resolve().parents[1]
+        catalog.validate(root)
+        for slug in ('g_bnda','g_bnea'):
+            self.assertEqual(catalog.ENGINE_SIBLINGS[slug],('g_a2aa','g_a2ba'))
+        with tempfile.TemporaryDirectory() as t:
+            staged=catalog.stage_siblings(root,'g_bnda',Path(t)/'logs')
+            self.assertGreaterEqual(len(staged),60)
+            self.assertTrue(all(catalog.fragment_only((Path(t)/'logs'/name).read_bytes()) for name in staged))
+            self.assertEqual(catalog.stage_siblings(root,'g_a2ba',Path(t)/'ultra'),[])  # the Ultra games' builds are as they were
+
 
 if __name__=='__main__':unittest.main()
